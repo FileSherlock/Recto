@@ -1,0 +1,29 @@
+<!-- redaction_audit's Redaction Audit panel: pre-release check of a PDF's
+     redaction bars and document structure in a dedicated WebAssembly worker.
+     Reports only counts, geometry, finding codes and fixes — never hidden text
+     or candidate words. Shares the right side via 'sidepanel:shown'. -->
+<aside id="ra-panel" class="ra-panel hidden" aria-label="Redaction Audit" data-side-panel>
+  <div class="ra-resize" title="Drag to resize · double-click for the default size"></div>
+  <header class="ra-head">
+    <h2 class="ra-title">
+      <span class="material-symbols-outlined" aria-hidden="true">shield</span>
+      <span id="ra-title-text">Redaction Audit</span>
+    </h2>
+    <button id="ra-lang" class="ra-chip-btn" title="Switch language (English / Deutsch)">EN</button>
+    <button id="ra-overlay-toggle" class="icon-button ra-mini active" title="Highlight audited bars on the page">
+      <span class="material-symbols-outlined">visibility</span>
+    </button>
+    <button id="ra-export" class="icon-button ra-mini" title="Export JSON audit report" disabled>
+      <span class="material-symbols-outlined">download</span>
+    </button>
+    <button id="ra-run" class="icon-button ra-mini" title="Run the audit again">
+      <span class="material-symbols-outlined">refresh</span>
+    </button>
+    <button id="ra-close" class="icon-button ra-mini" title="Hide the panel">
+      <span class="material-symbols-outlined">close</span>
+    </button>
+  </header>
+  <div id="ra-status" class="ra-status" aria-live="polite">Open a PDF to check its redactions before release.</div>
+  <div id="ra-filter-bar" class="ra-filter-bar hidden" role="toolbar" aria-label="Filter bars by risk"></div>
+  <div id="ra-body" class="ra-body"></div>
+</aside>

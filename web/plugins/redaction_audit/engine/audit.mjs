@@ -1,0 +1,617 @@
+// audit.mjs — a pre-release check of a redacted PDF: every bar and the
+// document as a whole, scored by what a reader of the file could still learn.
+//
+// A bar is read four ways:
+//   1. Is there text or a clickable link under it? (painted before it, dark on
+//      top of it, invisible OCR text, or a /Link /URI annotation)
+//   2. Can the width of what it hides be measured? Either the visible text on
+//      both sides stayed where it was, or the bar itself was cut to the
+//      removed characters (Acrobat draws it from the first glyph's origin to
+//      the last glyph's advance, shifted 1 pt).
+//   3. How many words (and two-word pairs) of a word list would fit that
+//      width, in the line's own font, with the font's own widths and only the
+//      characters its embedded subset still holds — plus whether the surrounding
+//      context (@domain, salutation, header org tag) narrows candidates to a
+//      directory. Only counts and context codes are reported — never a word.
+//   4. Does another measurable bar in the document share the same normalized
+//      width? Repeated occurrences let a reader intersect constraints.
+
+import { analyzeDocument, openPdf } from './analyze.mjs';
+import { walkPage } from './page-walk.mjs';
+import { readFont, alphabetOf, fontKey, collectFonts, SUBSET_TAG } from './pdf-objects.mjs';
+import { finding, worst, rank } from './findings.mjs';
+
+const round = (x, d = 2) => (x == null || !Number.isFinite(x) ? x : Number(x.toFixed(d)));
+const isSpace = c => /\s/u.test(c);
+const isBoldFont = name => /bold|black|heavy|demi|-bd|bd$/i.test(String(name || ''));
+const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const LABEL = /\(b\)\s*\(\d\)|redact|geschwärzt|eingeschwärzt|caviard|anonymis|withheld|exempt/i;
+
+const NON_ORG = /^(?:CHF|EUR|USD|GBP|JPY|CNY|PDF|XML|CSV|ZIP|PNG|JPG|AG|SA|SARL|LTD|INC|LLC|GMBH|MIO|MRD|ART|ABS|BGE)$/i;
+
+// Surrounding text that narrows a bar's candidate pool to a small directory or
+// person list regardless of how many unrelated prose words share the width.
+export function barContext(before, after) {
+  const b = (before || '').normalize('NFKC'), a = (after || '').normalize('NFKC');
+  if (/^\s*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(a)) return 'email_localpart';
+  if (/(?:^|[\s,;:(«„"'])(?:Herrn?|Frau|Mr\.?|Ms\.?|Mrs\.?|Mme\.?|M\.|Dr\.?|Prof\.?)\s*$/u.test(b)) return 'salutation_name';
+  const orgMatch = a.match(/^\s*([A-ZÄÖÜ]{2,8})(?:[\s;,.)>]|$)/);
+  if (orgMatch && !NON_ORG.test(orgMatch[1])) {
+    if (/(?:^|[\s;|])(?:Von|From|An|To|Cc|Bcc|À|De)\s*:\s*$/i.test(b) || /;\s*$/.test(b)) return 'org_member';
+    if (!b.trim() && /^\s*[A-ZÄÖÜ]{2,6}\s*;?\s*$/.test(a)) return 'org_member';
+  }
+  return null;
+}
+
+// ── fast word-width index (O(log M) single-word + O(M) two-word pairs) ──────
+
+function buildWordIndex(words, widths, alphabet) {
+  const singles = [];
+  const multis = [];
+  let excluded = 0;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    let units = 0, spaceCount = 0, possible = true;
+    for (const c of w) {
+      if (isSpace(c)) { spaceCount++; continue; }
+      const cw = widths.get(c);
+      if (cw == null || (alphabet && !alphabet.has(c))) { possible = false; break; }
+      units += cw;
+    }
+    if (!possible) { excluded++; continue; }
+    if (spaceCount === 0) singles.push(units);
+    else multis.push([units, spaceCount]);
+  }
+  singles.sort((a, b) => a - b);
+  const singleUnits = Float64Array.from(singles);
+  const canSpace = [...widths.keys()].some(isSpace) && (!alphabet || [...alphabet].some(isSpace));
+  return { tested: words.length, excluded, singleUnits, multis, canSpace };
+}
+
+function lowerBound(arr, x) {
+  let lo = 0, hi = arr.length;
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (arr[mid] < x) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+function upperBound(arr, x) {
+  let lo = 0, hi = arr.length;
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (arr[mid] <= x) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
+// Exact count of ordered pairs (i, j) in sorted `U` with loSum <= U[i] + U[j] <= hiSum.
+function countTwoWordPairs(U, loSum, hiSum) {
+  const n = U.length;
+  if (n < 2 || hiSum < U[0] * 2 || loSum > U[n - 1] * 2) return 0;
+  let total = 0, l = n, r = n;
+  for (let i = 0; i < n; i++) {
+    const minJ = loSum - U[i], maxJ = hiSum - U[i];
+    while (l > 0 && U[l - 1] >= minJ) l--;
+    while (r > 0 && U[r - 1] > maxJ) r--;
+    if (r > l) total += r - l;
+  }
+  return total;
+}
+
+function countFitting(index, widthPt, scale, space, variants, tol, allowPhrases) {
+  const { tested, excluded, singleUnits, multis, canSpace } = index;
+  // union of [lo, hi) index ranges across `variants` so no word is double-counted
+  const ranges = [];
+  for (const v of variants) {
+    const lo = lowerBound(singleUnits, (widthPt - v - tol) / scale);
+    const hi = upperBound(singleUnits, (widthPt - v + tol) / scale);
+    if (hi > lo) ranges.push([lo, hi]);
+  }
+  ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let singleFits = 0, curLo = -1, curHi = -1;
+  for (const [lo, hi] of ranges) {
+    if (lo > curHi) { singleFits += curHi - curLo; curLo = lo; curHi = hi; }
+    else if (hi > curHi) curHi = hi;
+  }
+  singleFits += curHi - curLo;
+
+  let multiFits = 0;
+  for (let i = 0; i < multis.length; i++) {
+    const [units, sc] = multis[i];
+    const base = units * scale + sc * space;
+    if (variants.some(v => Math.abs(base + v - widthPt) <= tol)) multiFits++;
+  }
+
+  let phraseFitting = null;
+  if (allowPhrases && canSpace && singleUnits.length >= 2) {
+    let best = 0;
+    for (const v of variants) {
+      const rem = widthPt - v - space;
+      if (rem > 0) best = Math.max(best, countTwoWordPairs(singleUnits, (rem - tol) / scale, (rem + tol) / scale));
+    }
+    phraseFitting = best;
+  }
+  return { tested, excluded, fitting: singleFits + multiFits, phraseFitting };
+}
+
+// ── bars ────────────────────────────────────────────────────────────────────
+
+// Dark opaque rectangles (fills, thick strokes), merged where they touch on
+// one band; raster bars on scanned pages; unapplied redaction marks.
+function findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots }) {
+  const area = walk.width * walk.height;
+  const pieces = [];
+  const ok = (r) => { const w = r[2] - r[0], h = r[3] - r[1]; return w >= 2 && h >= 3 && w * h <= 0.5 * area; };
+  for (const f of walk.fills) if (f.rect && f.alpha >= 0.9 && f.lum <= 0.25 && ok(f.rect)) pieces.push({ rect: f.rect, seq: f.seq });
+  for (const s of walk.strokes) if (s.alpha >= 0.9 && s.lum <= 0.25 && ok(s.rect)) pieces.push({ rect: s.rect, seq: s.seq });
+  for (const im of walk.images) if (im.mask && (im.lum ?? 1) <= 0.25 && ok(im.rect)) pieces.push({ rect: im.rect, seq: im.seq });
+
+  // merge pieces that overlap or touch on one band
+  pieces.sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0]);
+  const vector = [];
+  for (const p of pieces) {
+    const r = p.rect;
+    const m = vector.find(b => {
+      const vo = Math.min(b.rect[3], r[3]) - Math.max(b.rect[1], r[1]);
+      return vo >= 0.6 * Math.min(b.rect[3] - b.rect[1], r[3] - r[1]) && r[0] <= b.rect[2] + 0.5 && r[2] >= b.rect[0] - 0.5;
+    });
+    if (m) { m.rect = [Math.min(m.rect[0], r[0]), Math.min(m.rect[1], r[1]), Math.max(m.rect[2], r[2]), Math.max(m.rect[3], r[3])]; m.pieces.push(p); }
+    else vector.push({ source: 'vector', rect: [...r], pieces: [p] });
+  }
+
+  const bars = [...vector];
+  // raster bars: a scan's own blacked-out regions
+  if (MaskCore && kind.startsWith('scan')) {
+    const scale = 96 / 72;
+    const pix = page.toPixmap([scale, 0, 0, scale, 0, 0], mupdf.ColorSpace.DeviceGray, false, true);
+    try {
+      const w = pix.getWidth(), h = pix.getHeight(), stride = pix.getStride(), src = pix.getPixels();
+      const gray = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) gray.set(src.subarray(y * stride, y * stride + w), y * w);
+      const map = MaskCore.regions(gray, w, h);
+      const [bx, by] = walk.bounds;
+      const cover = walk.images.find(im => !im.mask && (im.rect[2] - im.rect[0]) * (im.rect[3] - im.rect[1]) >= 0.85 * area);
+      for (const c of components(map, w, h)) for (const b of bandsOf(c)) {
+        const r = [bx + b.x0 / scale, by + b.y0 / scale, bx + (b.x1 + 1) / scale, by + (b.y1 + 1) / scale];
+        if (!ok(r) || r[3] - r[1] > 60) continue;
+        const dup = vector.some(v => overlapShare(v.rect, r) > 0.5);
+        if (!dup) bars.push({ source: 'raster', rect: r, pieces: [{ rect: r, seq: cover ? cover.seq + 0.5 : -1 }] });
+      }
+    } finally { pix.destroy(); }
+  }
+  for (const r of redactAnnots) bars.push({ source: 'redact_annotation', rect: r, pieces: [{ rect: r, seq: Infinity }] });
+
+  bars.sort((a, b) => (Math.abs(a.rect[1] - b.rect[1]) > 3 ? a.rect[1] - b.rect[1] : a.rect[0] - b.rect[0]));
+  return bars;
+}
+
+function overlapShare(a, b) {
+  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  if (w <= 0 || h <= 0) return 0;
+  return (w * h) / Math.min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]));
+}
+
+// 4-connected components of a 0/1 map → bounding boxes, with each row's extent
+function components(map, w, h) {
+  if (!map) return [];
+  const seen = new Uint8Array(w * h), out = [], stack = [];
+  for (let i = 0; i < w * h; i++) {
+    if (!map[i] || seen[i]) continue;
+    let x0 = i % w, x1 = x0, y0 = (i / w) | 0, y1 = y0;
+    const rows = new Map();
+    seen[i] = 1; stack.push(i);
+    while (stack.length) {
+      const p = stack.pop(), x = p % w, y = (p / w) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      const r = rows.get(y);
+      if (!r) rows.set(y, [x, x]); else { if (x < r[0]) r[0] = x; if (x > r[1]) r[1] = x; }
+      if (x > 0 && map[p - 1] && !seen[p - 1]) { seen[p - 1] = 1; stack.push(p - 1); }
+      if (x + 1 < w && map[p + 1] && !seen[p + 1]) { seen[p + 1] = 1; stack.push(p + 1); }
+      if (y > 0 && map[p - w] && !seen[p - w]) { seen[p - w] = 1; stack.push(p - w); }
+      if (y + 1 < h && map[p + w] && !seen[p + w]) { seen[p + w] = 1; stack.push(p + w); }
+    }
+    if (x1 - x0 + 1 >= 8 && y1 - y0 + 1 >= 5) out.push({ x0, y0, x1, y1, rows });
+  }
+  return out;
+}
+
+// A component cut into the bars it is made of: runs of rows that start and
+// end within 2 px of each other.
+function bandsOf(c) {
+  const out = [];
+  let cur = null;
+  for (let y = c.y0; y <= c.y1 + 1; y++) {
+    const r = c.rows.get(y);
+    if (cur && r && Math.abs(r[0] - cur.x0) <= 2 && Math.abs(r[1] - cur.x1) <= 2) { cur.y1 = y; continue; }
+    if (cur && cur.y1 - cur.y0 + 1 >= 5) out.push(cur);
+    cur = r ? { x0: r[0], x1: r[1], y0: y, y1: y } : null;
+  }
+  return out;
+}
+
+// ── the line's own font: widths, calibration ────────────────────────────────
+
+// The family a font name belongs to: no subset tag, no CMap suffix.
+const familyOf = name => fontKey(name).replace(SUBSET_TAG, '');
+const rootFamilyOf = name => familyOf(name).replace(/[-,](Bold|Italic|Light|Medium|Regular|Roman|PSMT|MT).*$/i, '').replace(/(PSMT|MT)$/i, '');
+
+// The page's text fonts by use, most used first: [{ font, size, count }].
+function fontUse(walk) {
+  const m = new Map();
+  for (const g of walk.glyphs) {
+    if (!g.horizontal || !(g.mode === 'fill' || g.mode === 'stroke') || isSpace(g.c)) continue;
+    const key = `${fontKey(g.font)}|${g.size.toFixed(2)}`;
+    const e = m.get(key);
+    if (e) e.count++; else m.set(key, { font: g.font, size: g.size, count: 1 });
+  }
+  return [...m.values()].sort((a, b) => b.count - a.count);
+}
+
+// Word widths on this page against the font's own widths: the scale a
+// producer laid text out with (Word sets 11 pt text at 11.04 but measures it
+// at 11) and the spread of single words around it.
+function calibrate(walk, key, size, widths) {
+  const text = walk.glyphs.filter(g => g.horizontal && (g.mode === 'fill' || g.mode === 'stroke'));
+  const same = g => fontKey(g.font) === key && Math.abs(g.size - size) < 0.01;
+  const pairs = [];
+  for (let i = 0; i < text.length;) {
+    if (isSpace(text[i].c) || !same(text[i])) { i++; continue; }
+    const close = (a, b) => Math.abs(b.y - a.y) < 0.01 && Math.abs(b.x - (a.x + a.adv)) < 0.15 * size;
+    let j = i + 1;
+    while (j < text.length && !isSpace(text[j].c) && same(text[j]) && close(text[j - 1], text[j])) j++;
+    const next = text[j];
+    if (j - i >= 2 && next && isSpace(next.c) && close(text[j - 1], next)) {
+      let units = 0, known = true;
+      for (let k = i; k < j; k++) { const w = widths.get(text[k].c); if (w == null) { known = false; break; } units += w; }
+      if (known && units > 0) pairs.push([units * size / 1000, next.x - text[i].x]);
+    }
+    i = j;
+  }
+  const fit = ps => {
+    const k = ps.reduce((s, [p, a]) => s + p * a, 0) / ps.reduce((s, [p]) => s + p * p, 0);
+    const res = ps.map(([p, a]) => a - k * p);
+    return { k, res, sd: Math.sqrt(res.reduce((s, r) => s + r * r, 0) / res.length) };
+  };
+  if (pairs.length < 5) return { k: 1, sd: null, samples: pairs.length, outliers: 0 };
+  const k0 = median(pairs.map(([p, a]) => a / p));
+  const res0 = pairs.map(([p, a]) => a - k0 * p);
+  const limit = Math.max(0.5, 4 * 1.4826 * median(res0.map(Math.abs)));
+  const kept = pairs.filter((_, i) => Math.abs(res0[i]) <= limit);
+  if (kept.length < 5) return { k: 1, sd: null, samples: kept.length, outliers: pairs.length - kept.length };
+  const { k, sd } = fit(kept);
+  return { k, sd, samples: kept.length, outliers: pairs.length - kept.length };
+}
+
+// ── one bar ─────────────────────────────────────────────────────────────────
+
+function analyzeBar(bar, ctx) {
+  const { walk, kind, lang } = ctx;
+  const [x0, y0, x1, y1] = bar.rect;
+  const h = y1 - y0;
+  const scanPage = kind.startsWith('scan');
+  const extent = g => [g.y - 0.78 * g.size, g.y + 0.22 * g.size];
+  const inBand = g => {
+    if (!g.horizontal || g.mode === 'clip') return false;
+    const [t, b] = extent(g);
+    return Math.min(b, y1) - Math.max(t, y0) >= 0.5 * Math.min(b - t, h);
+  };
+  const center = g => g.x + g.adv / 2;
+  const inside = g => center(g) > x0 + 0.3 && center(g) < x1 - 0.3;
+  const coverSeq = g => { let s = -Infinity; for (const p of bar.pieces) if (center(g) >= p.rect[0] - 0.3 && center(g) <= p.rect[2] + 0.3) s = Math.max(s, p.seq); return s; };
+
+  // glyphs within the bar: painted before it, invisible, or dark text painted
+  // on it (as unreadable to the eye as it is readable to a copy) are hidden;
+  // light text on it is a label, or the bar is a design element
+  const band = walk.glyphs.filter(inBand);
+  const hidden = [], overlay = [];
+  let onBar = 0;
+  for (const g of band) {
+    if (!inside(g) || isSpace(g.c)) continue;
+    if (bar.source === 'redact_annotation' || g.mode === 'invisible' || g.seq < coverSeq(g)) hidden.push(g);
+    else if (g.lum < 0.5) { hidden.push(g); onBar++; }
+    else overlay.push(g);
+  }
+  const hiddenText = hidden.length ? { characters: hidden.length, invisible: hidden.filter(g => g.mode === 'invisible').length, onBar } : null;
+  const overlayText = overlay.map(g => g.c).join('');
+  const design = overlayText.length >= 3 && !LABEL.test(overlayText) && overlay.every(g => g.lum >= 0.6);
+
+  // clickable /Link annotations (/URI, e.g. mailto:) left over the bar
+  const overLinks = (ctx.linkAnnots || []).filter(l => overlapShare(bar.rect, l.rect) >= 0.25);
+  const linkUnderBar = !design && overLinks.length
+    ? { count: overLinks.length, uriLength: Math.max(...overLinks.map(l => l.uriLength)), mailto: overLinks.some(l => l.mailto) }
+    : null;
+
+  // the bar's text line: the baseline most band glyphs near it share
+  const textOf = g => (scanPage ? g.mode !== 'clip' : (g.mode === 'fill' || g.mode === 'stroke'));
+  const near = band.filter(g => textOf(g) && !inside(g) && g.x < x1 + 6 * g.size && g.x + g.adv > x0 - 6 * g.size && g.y >= y0 - 0.1 * g.size && g.y <= y1 + 0.35 * g.size);
+  const baselines = new Map();
+  for (const g of near) { const k = Math.round(g.y * 4) / 4; baselines.set(k, (baselines.get(k) || 0) + 1); }
+  let baseline = null, best = 0;
+  for (const [k, n] of baselines) if (n > best) { best = n; baseline = k; }
+  const line = baseline === null ? [] : band.filter(g => textOf(g) && !inside(g) && Math.abs(g.y - baseline) < 0.25 * g.size).sort((a, b) => a.x - b.x);
+
+  const left = [...line].reverse().find(g => center(g) < x0 + 0.5) || null;
+  const right = line.find(g => center(g) > x1 - 0.5) || null;
+  const leftWordGlyph = [...line].reverse().find(g => center(g) < x0 + 0.5 && !isSpace(g.c)) || null;
+  const rightWordGlyph = line.find(g => center(g) > x1 - 0.5 && !isSpace(g.c)) || null;
+
+  // the font the hidden text was set in: when the left side is a bold label
+  // («**Von:** ███ EFV», «**Cc:** ███@…») and the right side is regular/light
+  // of the same size, prefer the right value's font over the bold label's
+  const usable = g => g && !isSpace(g.c) && ctx.fontAlphabetSize(g.font) > 3;
+  let ref = null, fontFrom = null;
+  if (usable(rightWordGlyph) && leftWordGlyph && isBoldFont(leftWordGlyph.font) && !isBoldFont(rightWordGlyph.font)
+      && Math.abs(leftWordGlyph.size - rightWordGlyph.size) <= 1.5) {
+    ref = rightWordGlyph;
+    fontFrom = rightWordGlyph === right ? 'neighbour' : 'line';
+  } else {
+    ref = [left, right].find(usable) || [leftWordGlyph, rightWordGlyph].find(usable) || line.find(usable) || null;
+    fontFrom = ref ? ((ref === left || ref === right) ? 'neighbour' : 'line') : null;
+  }
+  if (!ref) {
+    const seed = left || right || line[0] || null;
+    const body = seed ? ctx.bodyFont(seed) : null;
+    if (body) { ref = { font: body.font, size: body.size, c: null }; fontFrom = 'page'; }
+    else if (seed) { ref = seed; fontFrom = 'neighbour'; }
+  }
+  const em = ref ? ref.size : h;
+
+  // anchors
+  let anchorL = null, anchorR = null;
+  if (left) {
+    const end = left.x + left.adv, gap = x0 - end;
+    if (gap <= 0.6 * em + 1.2 && gap >= -0.6 * em) anchorL = { kind: isSpace(left.c) ? 'space' : 'glyph', char: left.c, x: end, gapPt: round(gap) };
+  } else if (ctx.margins.length) {
+    const m = ctx.margins.find(mx => Math.abs(x0 - mx) <= 1.5);
+    if (m !== undefined) anchorL = { kind: 'margin', char: null, x: m, gapPt: round(x0 - m) };
+  }
+  if (right) {
+    const gap = right.x - x1;
+    if (gap <= 0.6 * em + 1.2 && gap >= -0.6 * em) anchorR = { kind: isSpace(right.c) ? 'space' : 'glyph', char: right.c, x: right.x, gapPt: round(gap) };
+  }
+
+  // measurement
+  let method = null, widthPt = null, offsetPt = null, edge = null;
+  if (anchorL && anchorR && !hidden.length) { method = 'neighbours'; widthPt = anchorR.x - anchorL.x; }
+  if (bar.source === 'vector' && !hidden.length) {
+    if (anchorL) {
+      const d = anchorL.x - x0;
+      const off = [0, 1].find(o => Math.abs(d - o) < 0.03);
+      if (off !== undefined) { offsetPt = off; edge = 'left'; }
+    }
+    if (offsetPt === null && anchorR) {
+      const d = anchorR.x - x1;
+      const off = Math.abs(d) < 0.03 ? 0 : Math.abs(d - 1) <= 0.15 ? 1 : undefined;
+      if (off !== undefined) { offsetPt = off; edge = 'right'; }
+    }
+    if (offsetPt !== null && !method) { method = 'box_edges'; widthPt = x1 - x0; }
+  }
+  const fitsBar = offsetPt !== null && method === 'neighbours' && Math.abs((anchorR.x - offsetPt) - x1) < 0.3;
+
+  const ctxText = (gs) => gs.map(g => g.c).join('');
+  const beforeStr = ctxText(line.filter(g => center(g) < x0)).slice(-40);
+  const afterStr = ctxText(line.filter(g => center(g) > x1)).slice(0, 40);
+  const context = (!hidden.length && widthPt && !design) ? barContext(beforeStr, afterStr) : null;
+
+  // the font's widths and alphabet
+  const fontRec = ref ? ctx.font(ref.font) : null;
+  const widths = fontRec?.chars ?? null;
+  const alphabet = fontRec ? alphabetOf(fontRec) : null;
+  let estChars = null;
+  if (widthPt && ref) {
+    const lw = widths ? [...'abcdefghijklmnopqrstuvwxyz'].map(c => widths.get(c)).filter(Boolean) : [];
+    const avg = lw.length ? lw.reduce((s, w) => s + w, 0) / lw.length : 500;
+    estChars = Math.max(1, Math.round(widthPt / (avg * ref.size / 1000)));
+  }
+
+  let fits = null;
+  if (widthPt && ref && widths && widths.size && ctx.words && !scanPage) {
+    const cal = ctx.calibration(ref.font, ref.size, widths);
+    const spaces = [];
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i], b = line[i + 1];
+      if (!isSpace(a.c) || (center(a) < x0) !== (center(b) < x0)) continue;
+      const d = b.x - a.x;
+      if (d > 0 && d < 3 * a.adv + 0.5) spaces.push(d);
+    }
+    const space = median(spaces) ?? median(line.filter(g => isSpace(g.c)).map(g => g.adv))
+      ?? ((widths.get(' ') ?? widths.get('\u00a0') ?? 250) * ref.size / 1000 * cal.k);
+    const tol = Math.max(0.15, 3 * (cal.sd ?? 0.08));
+    const lead = anchorL && anchorL.kind === 'glyph' && anchorL.gapPt > 0.15 * em;
+    const trail = anchorR && anchorR.kind === 'glyph' && anchorR.gapPt > 0.15 * em;
+    const variants = [0];
+    if (lead) variants.push(space);
+    if (trail) variants.push(space);
+    if (lead && trail) variants.push(2 * space);
+    const scale = cal.k * ref.size / 1000;
+    const index = ctx.wordIndex(ref.font, widths, alphabet);
+    const allowPhrases = context !== 'email_localpart' && (estChars ?? 0) >= 8;
+    const c = countFitting(index, widthPt, scale, space, variants, tol, allowPhrases);
+    fits = {
+      tested: c.tested, excludedByAlphabet: c.excluded, fitting: c.fitting,
+      bits: c.fitting ? round(Math.log2(c.fitting), 1) : 0,
+      ...(c.phraseFitting !== null ? { phraseFitting: c.phraseFitting } : {}),
+      tolerancePt: round(tol, 3), scale: round(cal.k, 5), calibrationSamples: cal.samples, wordlists: ctx.wordlistNames,
+    };
+  }
+
+  return {
+    page: ctx.number, source: bar.source, rect: bar.rect.map(v => round(v)), widthPt: round(x1 - x0), heightPt: round(h),
+    design: design || undefined,
+    line: ref ? { font: ref.font, sizePt: round(ref.size, 3), fontFrom, before: beforeStr, after: afterStr } : null,
+    hiddenText,
+    linkUnderBar: linkUnderBar || undefined,
+    overlayText: overlayText || null,
+    anchors: { left: anchorL && { kind: anchorL.kind, char: anchorL.char, gapPt: anchorL.gapPt }, right: anchorR && { kind: anchorR.kind, char: anchorR.char, gapPt: anchorR.gapPt } },
+    measurement: widthPt ? { method, widthPt: round(widthPt, 3), estChars, edgeOffsetPt: offsetPt, edge, ...(context ? { context } : {}) } : null,
+    fits,
+    _fitsBar: fitsBar,
+    _rawWidthPt: widthPt,
+    _offsetPt: offsetPt,
+    _context: context,
+    _lang: lang,
+  };
+}
+
+function finalizeBarFindings(b, sameWidthBars) {
+  const lang = b._lang;
+  const findings = [];
+  if (b.hiddenText) findings.push(finding('TEXT_UNDER_BAR', b.hiddenText, { lang }));
+  if (b.linkUnderBar) findings.push(finding('LINK_UNDER_BAR', b.linkUnderBar, { lang }));
+  if (!b.hiddenText && b._rawWidthPt && !b.design) {
+    const estChars = b.measurement.estChars;
+    const short = (estChars ?? 99) <= 25;
+    const context = b._context;
+    const fits = b.fits;
+    let sev;
+    if (context && (estChars ?? 99) <= 30) {
+      sev = 'high';
+    } else if (!fits) {
+      sev = short ? 'high' : 'medium';
+    } else {
+      // A 16+ char span in ordinary prose typically holds multiple words: use
+      // two-word pair count so sparse 23-letter dictionary hits don't false-alarm.
+      const effective = (estChars ?? 0) >= 16 && fits.phraseFitting != null
+        ? Math.max(fits.fitting, fits.phraseFitting)
+        : fits.fitting;
+      if (effective <= 25) sev = short ? 'high' : 'medium';
+      else if (effective <= 500) sev = 'medium';
+      else sev = 'low';
+    }
+    const data = { method: b.measurement.method, widthPt: round(b._rawWidthPt), estChars, fits };
+    if (context) data.context = context;
+    if (sameWidthBars?.length) {
+      data.sameWidthBars = sameWidthBars;
+      b.measurement.sameWidthBars = sameWidthBars;
+    }
+    findings.push(finding('WIDTH_MEASURABLE', data, { lang, severity: sev }));
+  }
+  if (!b.hiddenText && b._offsetPt !== null && !b.design && (b._fitsBar || b.measurement?.method === 'box_edges'))
+    findings.push(finding('BAR_FITS_TEXT', { widthPt: b.widthPt, offsetPt: b._offsetPt || null }, { lang }));
+  findings.sort((a, c) => rank(a.severity) - rank(c.severity));
+  b.findings = findings;
+  b.risk = b.design ? 'info' : (findings.length ? worst(findings.map(f => f.severity)) : 'low');
+  delete b._fitsBar;
+  delete b._rawWidthPt;
+  delete b._offsetPt;
+  delete b._context;
+  delete b._lang;
+}
+
+// Left margins a page's lines start at (three lines or more).
+function marginsOf(walk) {
+  const firsts = new Map();
+  const lines = new Map();
+  for (const g of walk.glyphs) {
+    if (!g.horizontal || !(g.mode === 'fill' || g.mode === 'stroke')) continue;
+    const k = Math.round(g.y * 2) / 2;
+    const cur = lines.get(k);
+    if (cur === undefined || g.x < cur) lines.set(k, g.x);
+  }
+  for (const x of lines.values()) { const k = Math.round(x * 2) / 2; firsts.set(k, (firsts.get(k) || 0) + 1); }
+  return [...firsts.entries()].filter(([, n]) => n >= 3).map(([x]) => {
+    const xs = [...lines.values()].filter(v => Math.abs(v - x) <= 0.5);
+    return Math.min(...xs);
+  });
+}
+
+// Text in earlier versions of the file where bars are now.
+function priorRevisionText(mupdf, bytes, marks, barsByPage) {
+  const ends = marks.eofEnds.slice(0, -1);
+  let characters = 0;
+  const pages = new Set();
+  for (const end of ends) {
+    let old;
+    try { old = openPdf(mupdf, bytes.subarray(0, end)); } catch { continue; }
+    try {
+      for (const [pn, rects] of barsByPage) {
+        if (pn > old.countPages()) continue;
+        let page;
+        try {
+          page = old.loadPage(pn - 1);
+          const w = walkPage(mupdf, page);
+          const n = w.glyphs.filter(g => !isSpace(g.c) && g.mode !== 'clip' && rects.some(r => {
+            const cx = g.x + g.adv / 2, cy = g.y - 0.3 * g.size;
+            return cx > r[0] + 0.3 && cx < r[2] - 0.3 && cy > r[1] - 0.5 && cy < r[3] + 0.5;
+          })).length;
+          if (n) { characters += n; pages.add(pn); }
+        } catch { /* a page the old version cannot show */ } finally { page?.destroy(); }
+      }
+    } finally { old.destroy(); }
+  }
+  return { characters, pages: [...pages].sort((a, b) => a - b) };
+}
+
+// ── the whole audit ─────────────────────────────────────────────────────────
+
+export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang = 'en', words = null, wordlistNames = [] }) {
+  const bars = [];
+  const barsByPage = new Map();
+  const calCache = new Map();
+  const wordIndexCache = new Map();
+  const result = analyzeDocument({
+    mupdf, hb, bytes, pages, lang,
+    onPage: ({ number, page, walk, kind, redactAnnots, linkAnnots, fonts }) => {
+      const found = findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots });
+      let use = null;
+      const alphabetSize = name => { const rec = fonts.get(fontKey(name)); return rec ? alphabetOf(rec).size : Infinity; };
+      const ctx = {
+        number, walk, kind, lang, words, wordlistNames, linkAnnots, margins: marginsOf(walk),
+        font: name => fonts.get(fontKey(name)) ?? null,
+        fontAlphabetSize: alphabetSize,
+        bodyFont: seed => {
+          use ??= fontUse(walk).filter(u => alphabetSize(u.font) > 3);
+          const near = u => Math.abs(u.size - seed.size) <= 0.05 * seed.size;
+          return use.find(u => near(u) && familyOf(u.font) === familyOf(seed.font)) || use.find(near) || null;
+        },
+        calibration: (name, size, widths) => {
+          const key = `${number}|${fontKey(name)}|${size.toFixed(3)}`;
+          if (!calCache.has(key)) calCache.set(key, calibrate(walk, fontKey(name), size, widths));
+          return calCache.get(key);
+        },
+        wordIndex: (name, widths, alphabet) => {
+          const key = fontKey(name);
+          if (!wordIndexCache.has(key)) wordIndexCache.set(key, buildWordIndex(words, widths, alphabet));
+          return wordIndexCache.get(key);
+        },
+      };
+      found.forEach((bar, i) => bars.push({ id: `p${number}_b${i + 1}`, ...analyzeBar(bar, ctx) }));
+      const rects = found.filter(b => b.source !== 'redact_annotation').map(b => b.rect);
+      if (rects.length) barsByPage.set(number, rects);
+    },
+  });
+
+  // Cross-bar normalized width correlation (same font family, 4..30 chars, within ±0.02 em)
+  const measurable = bars.filter(b => !b.hiddenText && !b.design && b.measurement && b.line?.sizePt > 0
+                                      && b.measurement.estChars >= 4 && b.measurement.estChars <= 30);
+  const sameMap = new Map();
+  for (let i = 0; i < measurable.length; i++) {
+    const a = measurable[i];
+    const famA = rootFamilyOf(a.line.font);
+    const emA = a._rawWidthPt / (a.line.sizePt * (a.fits?.scale || 1));
+    const peers = [];
+    for (let j = 0; j < measurable.length; j++) {
+      if (i === j) continue;
+      const b = measurable[j];
+      if (rootFamilyOf(b.line.font) !== famA) continue;
+      const emB = b._rawWidthPt / (b.line.sizePt * (b.fits?.scale || 1));
+      if (Math.abs(emA - emB) <= 0.02) peers.push(b.id);
+    }
+    if (peers.length) sameMap.set(a.id, peers.slice(0, 10));
+  }
+  for (const b of bars) finalizeBarFindings(b, sameMap.get(b.id) || null);
+
+  // earlier versions in the file: text where the bars are now
+  if (result.pdf.versions > 1 && barsByPage.size) {
+    const prior = priorRevisionText(mupdf, bytes, result._marks, barsByPage);
+    if (prior.characters) result.findings.unshift(finding('PRIOR_REVISION_TEXT', { versions: result.pdf.versions, ...prior }, { lang }));
+  }
+  if (!bars.length) result.findings.push(finding('NO_BARS', {}, { lang }));
+  result.findings.sort((a, b) => rank(a.severity) - rank(b.severity));
+
+  const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  for (const b of bars) counts[b.risk]++;
+  const overall = worst([...bars.map(b => b.risk), ...result.findings.map(f => f.severity)]);
+  const fixes = [];
+  for (const f of [...result.findings, ...bars.flatMap(b => b.findings)].sort((a, b) => rank(a.severity) - rank(b.severity)))
+    if (f.fix && !fixes.some(x => x.code === f.code)) fixes.push({ code: f.code, severity: f.severity, fix: f.fix });
+  return { result, bars, summary: { overall, bars: bars.length, barsByRisk: counts, documentFindings: result.findings.length }, fixes };
+}
+
+export { findBars, analyzeBar, calibrate, priorRevisionText, marginsOf, readFont, collectFonts, countTwoWordPairs };

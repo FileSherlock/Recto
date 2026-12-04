@@ -1,0 +1,360 @@
+/* ── Toolbar button & severity badge ──────────────────────────────────── */
+#toggle-ra-tool { position: relative; }
+.ra-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: #8ab4f8;
+  color: #202124;
+  font: 700 10px/15px 'Inter', system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+.ra-badge[data-sev="critical"] { background: #f28b82; color: #202124; }
+.ra-badge[data-sev="high"] { background: #fcad70; color: #202124; }
+.ra-badge[data-sev="medium"] { background: #fdd663; color: #202124; }
+.ra-badge[data-sev="low"] { background: #81c995; color: #202124; }
+.ra-badge[data-sev="info"] { background: #8ab4f8; color: #202124; }
+
+/* ── Docked Redaction Audit side panel ────────────────────────────────── */
+.ra-panel {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--ra-width, 360px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #292a2d;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e8eaed;
+  font-size: 12px;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+.ra-resize {
+  position: absolute;
+  left: -3px; top: 0; bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+  touch-action: none;
+}
+.ra-resize:hover, .ra-panel.is-resizing .ra-resize { background: rgba(138, 180, 248, 0.5); }
+.ra-panel.is-resizing { user-select: none; }
+
+.ra-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px 6px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+  user-select: none;
+}
+.ra-title {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ra-title .material-symbols-outlined { font-size: 18px; color: #9aa0a6; }
+.ra-mini { padding: 4px; }
+.ra-mini .material-symbols-outlined { font-size: 18px; }
+.ra-mini.active .material-symbols-outlined { color: #8ab4f8; }
+.ra-mini:disabled { opacity: 0.35; cursor: default; }
+
+.ra-chip-btn {
+  padding: 2px 6px;
+  margin-right: 2px;
+  border-radius: 4px;
+  border: 1px solid #5f6368;
+  background: #202124;
+  color: #e8eaed;
+  font: 600 10px/14px 'Inter', system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.ra-chip-btn:hover { border-color: #8ab4f8; color: #8ab4f8; }
+
+.ra-status {
+  padding: 8px 12px;
+  color: #9aa0a6;
+  font-size: 11px;
+  line-height: 1.4;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  flex-shrink: 0;
+}
+
+/* ── Risk filter bar ──────────────────────────────────────────────────── */
+.ra-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+.ra-filter-pill {
+  padding: 2px 7px;
+  border-radius: 10px;
+  border: 1px solid #3c4043;
+  background: #202124;
+  color: #bdc1c6;
+  font: 500 10.5px/15px 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+}
+.ra-filter-pill:hover { border-color: #5f6368; color: #e8eaed; }
+.ra-filter-pill.active { background: rgba(138, 180, 248, 0.16); border-color: #8ab4f8; color: #8ab4f8; font-weight: 600; }
+
+/* ── Scrollable body & sections ───────────────────────────────────────── */
+.ra-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ra-summary-card {
+  background: #202124;
+  border: 1px solid #3c4043;
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ra-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ra-summary-label { font-size: 12px; font-weight: 600; color: #e8eaed; }
+.ra-summary-meta { font-size: 11px; color: #9aa0a6; line-height: 1.45; }
+.ra-privacy-note {
+  font-size: 10.5px;
+  color: #80868b;
+  line-height: 1.35;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+/* ── Severity pills ───────────────────────────────────────────────────── */
+.ra-sev {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font: 700 10px/15px 'Inter', system-ui, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.ra-sev-critical { background: rgba(242, 139, 130, 0.18); color: #f28b82; border: 1px solid rgba(242, 139, 130, 0.45); }
+.ra-sev-high     { background: rgba(252, 173, 112, 0.18); color: #fcad70; border: 1px solid rgba(252, 173, 112, 0.45); }
+.ra-sev-medium   { background: rgba(253, 214, 99, 0.16);  color: #fdd663; border: 1px solid rgba(253, 214, 99, 0.4); }
+.ra-sev-low      { background: rgba(129, 201, 149, 0.16); color: #81c995; border: 1px solid rgba(129, 201, 149, 0.4); }
+.ra-sev-info     { background: rgba(138, 180, 248, 0.16); color: #8ab4f8; border: 1px solid rgba(138, 180, 248, 0.4); }
+
+/* ── Collapsible sections (Fixes, Document checks, Bars) ──────────────── */
+.ra-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ra-section-head {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #9aa0a6;
+  padding: 2px 4px 0;
+}
+
+.ra-fix-item, .ra-doc-card, .ra-bar-card {
+  background: #202124;
+  border: 1px solid #3c4043;
+  border-radius: 7px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ra-bar-card { cursor: pointer; transition: border-color 0.12s ease, background 0.12s ease; }
+.ra-bar-card:hover { border-color: #5f6368; }
+.ra-bar-card.is-selected { border-color: #8ab4f8; background: #24272d; }
+
+.ra-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ra-code {
+  font: 600 10.5px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #bdc1c6;
+}
+.ra-finding-title { font-size: 12px; font-weight: 600; color: #e8eaed; line-height: 1.35; }
+.ra-finding-detail { font-size: 11px; color: #bdc1c6; line-height: 1.4; }
+.ra-fix-text { font-size: 11px; color: #e8eaed; line-height: 1.4; }
+
+.ra-bar-id {
+  font: 600 11px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #e8eaed;
+}
+.ra-page-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #8ab4f8;
+  font: 600 11px/1.3 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+}
+.ra-page-btn:hover { text-decoration: underline; }
+.ra-bar-dim { margin-left: auto; font-size: 10.5px; color: #9aa0a6; }
+
+.ra-context-line {
+  background: #17181a;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+  padding: 4px 6px;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #bdc1c6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ra-bar-glyph {
+  display: inline-block;
+  padding: 0 3px;
+  margin: 0 1px;
+  border-radius: 2px;
+  background: #e8eaed;
+  color: #202124;
+  font-weight: 700;
+}
+
+.ra-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ra-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #bdc1c6;
+  font-size: 10px;
+}
+.ra-tag-warn { background: rgba(252, 173, 112, 0.14); color: #fcad70; }
+.ra-peer-btn {
+  border: 1px solid rgba(138, 180, 248, 0.35);
+  background: rgba(138, 180, 248, 0.1);
+  color: #8ab4f8;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font: 600 10px/14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  cursor: pointer;
+}
+.ra-peer-btn:hover { background: rgba(138, 180, 248, 0.22); }
+
+.ra-bar-findings {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 3px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+.ra-bar-finding { font-size: 11px; color: #bdc1c6; line-height: 1.38; }
+.ra-empty { padding: 14px 8px; text-align: center; color: #9aa0a6; font-size: 11.5px; }
+
+/* ── On-page SVG overlay rings ────────────────────────────────────────── */
+.ra-overlay-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+  overflow: visible;
+}
+.ra-overlay-rect {
+  fill: transparent;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.ra-overlay-rect[data-sev="critical"] { stroke: #f28b82; fill: rgba(242, 139, 130, 0.14); }
+.ra-overlay-rect[data-sev="high"]     { stroke: #fcad70; fill: rgba(252, 173, 112, 0.12); }
+.ra-overlay-rect[data-sev="medium"]   { stroke: #fdd663; fill: rgba(253, 214, 99, 0.10); stroke-dasharray: 4 2; }
+.ra-overlay-rect[data-sev="low"]      { stroke: #81c995; fill: rgba(129, 201, 149, 0.08); stroke-dasharray: 3 3; }
+.ra-overlay-rect[data-sev="info"]     { stroke: #8ab4f8; fill: rgba(138, 180, 248, 0.08); stroke-dasharray: 2 3; }
+.ra-overlay-rect.is-selected {
+  stroke-width: 3;
+  stroke-dasharray: none;
+  filter: drop-shadow(0 0 4px rgba(138, 180, 248, 0.85));
+}
+@keyframes ra-pulse {
+  0%   { stroke-width: 5; opacity: 1; }
+  100% { stroke-width: 2.5; opacity: 1; }
+}
+.ra-overlay-rect.is-pulsing { animation: ra-pulse 0.65s ease-out 2; }
+
+/* ── Responsive mobile bottom sheet ───────────────────────────────────── */
+@media (max-width: 768px) {
+  .ra-panel {
+    position: fixed;
+    left: 0; right: 0; bottom: 0; top: auto;
+    width: auto;
+    height: var(--ra-height, 52vh);
+    max-height: calc(100vh - 64px);
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
+    z-index: 1001;
+    transform: translateY(0);
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s;
+  }
+  .ra-panel.hidden {
+    display: flex !important;
+    transform: translateY(100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s 0.25s;
+  }
+  .ra-resize {
+    left: 0; right: 0; top: 0; bottom: auto;
+    width: auto; height: 16px;
+    cursor: row-resize;
+    background: none !important;
+  }
+  .ra-resize::after {
+    content: '';
+    position: absolute;
+    top: 5px; left: 50%;
+    width: 36px; height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: #5f6368;
+  }
+  .ra-head { padding-top: 14px; }
+}

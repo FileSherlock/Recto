@@ -149,6 +149,24 @@ Affinity's presets, and a floating panel with the adjustment stack and the Curve
 - **Requires nothing.** It reads pixels through `Doc`, and styles `webgl_mask`'s
   `.webgl-overlay` by its class when it is there.
 
+## Pre-release redaction audit
+
+Runs the pre-release redaction check (`audit-worker.js`, owning its own MuPDF + HarfBuzz
+WebAssembly instances over `Doc.bytes()`) in the browser and lists what can still be learned
+from an open PDF and how to fix it — text or clickable links left under a bar, unapplied
+redaction marks, incremental-save revisions, embedded subset font residues, measurable widths
+with word-list and two-word fit counts, directory contexts and equal-width bar correlations —
+without ever quoting hidden text, metadata values, link URIs or candidate words.
+
+| Plugin | Docs | What it does | Data it keeps |
+|---|---|---|---|
+| `redaction_audit` | [redaction-audit/](redaction-audit/) | Docked *Redaction Audit* side panel (EN/DE prose, risk filter pills, remediation list, document checks, interactive bar cards, JSON export) and risk-coloured SVG outlines over audited bars on the page | Panel state, language and overlay preference in `localStorage` (`recto.audit.open`, `recto.audit.lang`, `recto.audit.overlays`) |
+
+- **Requires core (`Doc`, `PDFHooks`, `assetURL`) alone.** Uses `webgl_mask`'s `MaskCore`
+  when present in `window.RECTO_ASSETS` (for raster bars on scans) and any `words*.txt` word
+  list in `window.RECTO_ASSETS`, without naming any optional plugin.
+- **Shares the right side** with the other side panels, one at a time, through `sidepanel:shown`.
+
 ## Dependency order
 
 ```mermaid
@@ -182,6 +200,7 @@ flowchart TB
     RM["redaction_matching (Candidate templates, linked pairs, hypothesis ranking)"]
     IA["image_adjust (Affinity Photo cubic splines, Levels/Curves SVG filters)"]
     B64["base64_tool (OCR base64 block recovery, MIME sniffer, CRC/DER verifier)"]
+    RA["redaction_audit (Pre-release PDF & bar audit worker, EN/DE side panel, SVG rings)"]
   end
 
   H ==> Baseline
@@ -196,12 +215,13 @@ redaction_matching ──runtime globals──> text_tool ──> core (web/core
 ocr_tool           ──runtime globals──> text_tool ──> core
 base64_tool        ──runtime globals──> text_tool ──> core
 image_adjust       ──Doc, PDFHooks──────────────────> core
+redaction_audit    ──Doc, PDFHooks──────────────────> core
 redaction_refiner  ──'redactions:connected'──> embedded_text_viewer ──> core
 redaction_refiner  ──'redaction:refined'  ──> (redaction_matching listens, optionally)
 ```
 
 Load order follows each manifest's `order` (ties by name): `embedded_text_viewer` 10,
-`webgl_mask` 20, `image_adjust` 25, `base64_tool` 30, `redaction_matching` 40,
+`webgl_mask` 20, `image_adjust` 25, `base64_tool` 30, `redaction_audit` 35, `redaction_matching` 40,
 `redaction_refiner` 50, `ocr_tool` 60, `text_tool` 70. None of the attachments above depends on it — they resolve
 at call time, inside event handlers.
 
