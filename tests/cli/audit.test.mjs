@@ -1,0 +1,241 @@
+// tools/cli/ (the audit behind `recto-cli audit`) on redacted PDFs built in
+// tests/cli/fixtures.mjs: each way a redaction goes wrong, one done right,
+// and the promise that the output never carries what a bar hides.
+//
+//   node --test "tests/cli/*.test.mjs"
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as fx from './fixtures.mjs';
+
+const { mupdf } = fx;
+const hb = await import('../../web/vendor/harfbuzz/index.mjs');
+await import('../../web/plugins/webgl_mask/mask-core.js');
+const { auditDocument, barContext, countTwoWordPairs } = await import('../../tools/cli/audit.mjs');
+const { analyzeDocument, parsePages, producerPath } = await import('../../tools/cli/analyze.mjs');
+const { parseToUnicode } = await import('../../tools/cli/pdf-objects.mjs');
+const { readWordlist, loadWordlists } = await import('../../tools/cli/wordlist.mjs');
+const { runAudit, runProfile } = await import('../../tools/recto-cli.mjs');
+
+// Two of these are the hidden words; "Mannmuster" has the same letters as one
+// of them (so the same width), "Mustermanj" a letter the subset font lacks.
+const WORDS = ['Zoe Quax', 'Mustermann', 'Mannmuster', 'Mustermanj', 'Quaxe', 'Basel', 'Dank'];
+const audit = bytes => auditDocument({ mupdf, hb, MaskCore: globalThis.MaskCore, bytes, words: WORDS, wordlistNames: ['test'] });
+const codes = list => list.map(f => f.code);
+const doc = (r, code) => r.result.findings.find(f => f.code === code);
+
+test('A: a box drawn over text leaves the text under it', () => {
+  const r = audit(fx.coveredText());
+  assert.equal(r.summary.overall, 'critical');
+  assert.deepEqual(r.bars.map(b => [b.source, b.risk, b.hiddenText.characters, b.hiddenText.onBar]), [['vector', 'critical', 7, 0], ['vector', 'critical', 10, 0]]);
+  for (const b of r.bars) assert.deepEqual(codes(b.findings), ['TEXT_UNDER_BAR']);
+  assert.equal(doc(r, 'FONT_SUBSET_RESIDUE'), undefined, 'every letter is still shown');
+});
+
+test('A2: dark text printed on a bar is hidden text too', () => {
+  const r = audit(fx.blackOnBlack());
+  assert.deepEqual(r.bars.map(b => [b.risk, b.hiddenText.characters, b.hiddenText.onBar]), [['critical', 7, 7], ['critical', 10, 10]]);
+  assert.equal(r.bars[0].overlayText, null);
+  assert.match(r.bars[0].findings[0].detail, /printed on this bar/);
+});
+
+test('B: an applied redaction — the width can be measured, the bar fits the words, the subset keeps their letters', () => {
+  const r = audit(fx.appliedRedaction());
+  const [want1, want2] = fx.secretRects().map(q => q[2] - q[0]);
+  assert.equal(r.bars.length, 2);
+  for (const [b, want] of [[r.bars[0], want1], [r.bars[1], want2]]) {
+    assert.equal(b.hiddenText, null);
+    assert.equal(b.measurement.method, 'neighbours');
+    assert.ok(Math.abs(b.measurement.widthPt - want) < 0.02, `${b.measurement.widthPt} vs ${want}`);
+    assert.equal(b.measurement.edgeOffsetPt, 0, 'MuPDF draws the bar from the first pen position');
+    assert.equal(b.line.font.endsWith('+Arial'), true);
+    assert.equal(b.fits.tested, WORDS.length);
+    assert.equal(b.fits.excludedByAlphabet, 1, 'the subset has no j');
+    assert.equal(b.fits.scale, 1);
+    assert.deepEqual(codes(b.findings), ['WIDTH_MEASURABLE', 'BAR_FITS_TEXT']);
+    assert.equal(b.risk, 'high');
+  }
+  assert.equal(r.bars[1].measurement.context, 'salutation_name');
+  assert.deepEqual(r.bars.map(b => b.fits.fitting), [1, 2]);
+  assert.equal(doc(r, 'FONT_SUBSET_RESIDUE').data.characters, fx.RESIDUE);
+});
+
+test('C: redaction marks never applied', () => {
+  const r = audit(fx.markedNotApplied());
+  assert.deepEqual(doc(r, 'UNAPPLIED_REDACTION').data, { count: 2, pages: [1] });
+  assert.deepEqual(r.bars.map(b => [b.source, b.hiddenText.characters]), [['redact_annotation', 7], ['redact_annotation', 10]]);
+});
+
+test('D: a redaction saved as an incremental update keeps the version before it', () => {
+  const r = audit(fx.incrementalRedaction());
+  assert.equal(r.result.pdf.versions, 2);
+  assert.deepEqual(doc(r, 'PRIOR_REVISION_TEXT').data, { versions: 2, characters: 17, pages: [1] });
+  assert.ok(doc(r, 'PRIOR_REVISIONS'));
+  assert.equal(r.summary.overall, 'critical');
+  assert.equal(r.result.findings[0].code, 'PRIOR_REVISION_TEXT', 'worst first');
+});
+
+test('E: a scan with burnt-in bars and an OCR layer under them', () => {
+  const r = audit(fx.scanWithOcr());
+  assert.deepEqual(r.result.pages.kinds, { scan_ocr: 1 });
+  assert.equal(r.result.producer.path, 'scan_with_ocr');
+  // the two bars touch (2 pt padding, lines 14 pt apart): still two bars, not their bounding box
+  assert.equal(r.bars.length, 2);
+  for (const b of r.bars) {
+    assert.equal(b.source, 'raster');
+    assert.equal(b.hiddenText.invisible, b.hiddenText.characters);
+    assert.equal(b.fits, null, 'no fit count on scans');
+  }
+  // the first bar also covers the comma after the name
+  assert.deepEqual(r.bars.map(b => b.hiddenText.characters), [8, 10]);
+  assert.ok(doc(r, 'OCR_LAYER'));
+});
+
+test('F: document properties are named, not quoted', () => {
+  const r = audit(fx.withMetadata());
+  const m = doc(r, 'METADATA');
+  assert.deepEqual(m.data.keys, ['Author', 'Title']);
+  assert.doesNotMatch(JSON.stringify(m), /Jane Example/);
+});
+
+test('G: a redaction done right raises nothing above low', () => {
+  const r = audit(fx.cleanRedaction());
+  assert.equal(r.summary.overall, 'low');
+  assert.deepEqual(r.result.findings, []);
+  for (const b of r.bars) { assert.equal(b.risk, 'low'); assert.equal(b.measurement, null); assert.deepEqual(b.findings, []); }
+  assert.deepEqual(r.fixes, []);
+});
+
+test('H: a clickable Link /URI annotation left over a bar is critical and never quotes the URI', () => {
+  const r = audit(fx.linkOverBar());
+  assert.equal(r.summary.overall, 'critical');
+  assert.equal(r.bars[0].hiddenText, null);
+  assert.deepEqual(r.bars[0].linkUnderBar, { count: 1, uriLength: 27, mailto: true });
+  assert.equal(r.bars[0].findings[0].code, 'LINK_UNDER_BAR');
+  assert.equal(r.bars[0].findings[0].severity, 'critical');
+  assert.doesNotMatch(JSON.stringify(r), /zoe\.quax|example\.org/i);
+});
+
+test('I: bold header label picks regular value font; contexts and sameWidthBars; two-word phraseFitting', () => {
+  // Build a pool of 2,197 11-letter words from the page's remaining subset letters: 0 single words fit, >20k two-word pairs fit
+  const baseLetters = ['s', 'e', 'n', 'd', 'h', 'u', 't', 'r', 'z', 'a', 'i', 'm', 'o'];
+  const pool = [];
+  for (const a of baseLetters) for (const b of baseLetters) for (const c of baseLetters) pool.push(`${a}${b}it${c}en${a}r${b}e`);
+  const bytes = fx.headerAndRepeatedBars();
+  const r = auditDocument({ mupdf, hb, MaskCore: globalThis.MaskCore, bytes, words: pool, wordlistNames: ['pool'] });
+  assert.equal(r.bars.length, 4);
+  const [bOrg, bMail, bRepeat, bProse] = r.bars;
+
+  // Bar 1 («**Von:** ███ EFV;»): prefers regular Arial over Arial-Bold, tags org_member, links to p1_b3
+  assert.equal(bOrg.line.font.endsWith('+Arial'), true, `expected regular Arial, got ${bOrg.line.font}`);
+  assert.equal(bOrg.measurement.context, 'org_member');
+  assert.deepEqual(bOrg.measurement.sameWidthBars, ['p1_b3']);
+  assert.equal(bOrg.risk, 'high');
+
+  // Bar 2 («Mail: ███@estv.admin.ch»): email_localpart stays high even if words fit, and skips phraseFitting
+  assert.equal(bMail.measurement.context, 'email_localpart');
+  assert.equal(bMail.fits.phraseFitting, undefined);
+  assert.equal(bMail.risk, 'high');
+
+  // Bar 3 («Kopie an ███ zur Kenntnisnahme.»): links back to p1_b1 via sameWidthBars
+  assert.deepEqual(bRepeat.measurement.sameWidthBars, ['p1_b1']);
+
+  // Bar 4 («Wir senden heute ███ dazu.»): 24-char prose span has >500 two-word pairs, so WIDTH_MEASURABLE drops to low
+  assert.ok(bProse.fits.phraseFitting > 500, `expected >500 two-word pairs, got ${bProse.fits.phraseFitting}`);
+  const wm = bProse.findings.find(f => f.code === 'WIDTH_MEASURABLE');
+  assert.equal(wm.severity, 'low');
+});
+
+test('barContext and countTwoWordPairs and parseCMap noncharacter filtering', () => {
+  assert.equal(barContext('Kontakt: ', '@swica.ch ist zuständig'), 'email_localpart');
+  assert.equal(barContext('Sehr geehrte Frau ', ', besten Dank'), 'salutation_name');
+  assert.equal(barContext('Von: ', ' EFV; Muster Hans ESTV'), 'org_member');
+  assert.equal(barContext('', ' BAG'), 'org_member');
+  assert.equal(barContext('Betrag: ', ' CHF netto'), null, 'currency is not an org tag');
+  assert.equal(barContext('Firma: ', ' AG Basel'), null, 'legal form is not an org tag');
+
+  const u = Float64Array.from([10, 20, 30, 40]);
+  assert.equal(countTwoWordPairs(u, 49, 51), 4, '(10,40),(20,30),(30,20),(40,10)');
+
+  const cmap = '1 begincodespacerange <0000> <FFFF> endcodespacerange 2 beginbfchar <0001> <FFFF> <0041> <0061> endbfchar';
+  const m = parseToUnicode(cmap);
+  assert.equal(m.get(1), undefined, 'U+FFFF noncharacter dropped');
+  assert.equal(m.get(0x41), 'a');
+});
+
+test('fixes: one per finding code, worst first', () => {
+  const r = audit(fx.incrementalRedaction());
+  assert.deepEqual(r.fixes.map(f => f.code), ['PRIOR_REVISION_TEXT', 'WIDTH_MEASURABLE', 'PRIOR_REVISIONS', 'FONT_SUBSET_RESIDUE', 'BAR_FITS_TEXT']);
+});
+
+test('German output: same codes and fields, German prose', () => {
+  const r = auditDocument({ mupdf, hb, MaskCore: globalThis.MaskCore, bytes: fx.coveredText(), lang: 'de' });
+  assert.equal(r.bars[0].findings[0].code, 'TEXT_UNDER_BAR');
+  assert.equal(r.bars[0].findings[0].title, 'Unter dem Balken liegt noch Text');
+});
+
+test('the output never carries what a bar hides', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-cli-'));
+  try {
+    const words = path.join(dir, 'words.txt');
+    fs.writeFileSync(words, WORDS.join('\n'));
+    for (const [name, make] of Object.entries(fx.FIXTURES)) {
+      const file = path.join(dir, `${name}.pdf`);
+      fs.writeFileSync(file, make());
+      for (const out of [await runAudit(file, { wordlist: words }), await runAudit(file, {}), await runProfile(file, {})]) {
+        const text = JSON.stringify(out);
+        for (const w of [...fx.SECRETS, 'Zoe', 'Quax', 'zoe.quax', 'eine kurze Stellungnahme', 'Mannmuster', 'Mustermanj'])
+          assert.equal(text.includes(w), false, `${name}: "${w}" in the output`);
+      }
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('profile: the document side alone', () => {
+  const r = analyzeDocument({ mupdf, hb, bytes: fx.appliedRedaction() });
+  assert.equal(r.pdf.pages, 1);
+  assert.deepEqual(r.pages.kinds, { text: 1 });
+  const font = r.fonts.find(f => f.name.endsWith('+Arial'));
+  assert.equal(font.subset, true);
+  assert.equal(font.subsetEvidence, 'tag');
+  assert.equal(font.alphabetVerified, true);
+  assert.equal(font.residue, fx.RESIDUE);
+});
+
+test('producer path: what the producer strings say, else what the file shows', () => {
+  const base = { info: {}, xmp: null, gridShare: 0, gridSamples: 0, kinds: { text: 2 }, pageCount: 2, fonts: [] };
+  assert.equal(producerPath(base).path, 'unknown');
+  assert.equal(producerPath({ ...base, info: { Producer: 'Microsoft® Word für Microsoft 365' } }).path, 'ms_word_export');
+  assert.equal(producerPath({ ...base, fonts: [{ name: 'BCDEEE+Calibri' }, { name: 'BCDFEE+Calibri-Bold' }] }).path, 'ms_word_export');
+  assert.equal(producerPath({ ...base, fonts: [{ name: 'CIDFont+F1' }] }).path, 'ms_print_to_pdf');
+  assert.equal(producerPath({ ...base, gridShare: 0.97, gridSamples: 400 }).path, 'gdi_printer_600dpi');
+  assert.equal(producerPath({ ...base, kinds: { scan_ocr: 2 } }).path, 'scan_with_ocr');
+  assert.equal(producerPath({ ...base, info: { Producer: 'LibreOffice 7.6' }, fonts: [{ name: 'CIDFont+F1' }] }).path, 'libreoffice_export', 'the producer string wins');
+});
+
+test('parsePages', () => {
+  assert.equal(parsePages(null, 9), null);
+  assert.deepEqual(parsePages('1-3,7', 9), [1, 2, 3, 7]);
+  assert.deepEqual(parsePages('8-', 9), [8, 9]);
+  assert.deepEqual(parsePages('5, 2', 9), [2, 5]);
+  assert.throws(() => parsePages('x', 9), e => e.code === 'USAGE');
+  assert.throws(() => parsePages('12', 9), e => e.code === 'USAGE');
+});
+
+test('word lists: comments, hunspell flags and counts dropped; Latin-1 read; capitalised forms added', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-cli-'));
+  try {
+    const a = path.join(dir, 'a.dic');
+    fs.writeFileSync(a, '3\nhaus/SN\n# a comment\nstrasse\nZürich\n');
+    const b = path.join(dir, 'b.txt');
+    fs.writeFileSync(b, Buffer.from('gr\xfcn\n', 'latin1'));
+    assert.deepEqual(readWordlist(a), ['haus', 'strasse', 'Zürich']);
+    assert.deepEqual(readWordlist(b), ['grün']);
+    const wl = loadWordlists([a, b]);
+    assert.deepEqual(wl.words.sort(), ['Grün', 'Haus', 'Strasse', 'Zürich', 'grün', 'haus', 'strasse'].sort());
+    assert.deepEqual(wl.names, ['a.dic', 'b.txt']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

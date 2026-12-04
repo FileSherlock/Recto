@@ -68,4 +68,5 @@ Running it takes one command and no install step — `node tools/serve.mjs`, the
 - **[Frontend Implementation](./frontend/javascript-module-reference.md)** — the vanilla JS and WebGL rendering engine, module by module.
 - **[API Reference](./api-reference/api-reference.md)** — the JavaScript APIs of the core and the baseline plugins.
 - **[Setup & Deployment](./setup-and-deployment/setup-deployment.md)** — local development, static deployment, troubleshooting.
+- **[Command Line](./cli/README.md)** — `recto-cli`: profile and pre-release audit of a PDF under node, JSON out, for scripts, CI and AI agents.
 - **[Optional Plugins](./plugins/)** — plugins that ship separately from the baseline. Nothing above depends on anything in there.

@@ -1,0 +1,104 @@
+// tools/recto-cli.mjs as a program: the JSON envelope, exit codes, errors,
+// --text, --lang, --fail-on, schema. What an agent or a CI job relies on.
+//
+//   node --test "tests/cli/*.test.mjs"
+
+import assert from 'node:assert/strict';
+import test, { after } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as fx from './fixtures.mjs';
+
+const CLI = path.join(fx.ROOT, 'tools', 'recto-cli.mjs');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-cli-'));
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const file = name => {
+  const f = path.join(dir, `${name}.pdf`);
+  if (!fs.existsSync(f)) fs.writeFileSync(f, fx.FIXTURES[name]());
+  return f;
+};
+const run = (...args) => {
+  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
+  let json = null;
+  try { json = JSON.parse(r.stdout); } catch { /* --text, help */ }
+  return { code: r.status, stdout: r.stdout, json };
+};
+
+test('audit: one JSON object, the file named and hashed', () => {
+  const f = file('coveredText');
+  const r = run('audit', f, '--no-wordlist');
+  assert.equal(r.code, 0);
+  assert.equal(r.json.tool, 'recto-cli');
+  assert.equal(r.json.command, 'audit');
+  assert.equal(r.json.ok, true);
+  assert.match(r.json.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(r.json.file.sha256, crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex'));
+  assert.equal(r.json.summary.overall, 'critical');
+  assert.equal(r.json.wordlists, null);
+  for (const key of ['summary', 'producer', 'pdf', 'pages', 'documentFindings', 'bars', 'fixes', 'fonts', 'warnings']) assert.ok(key in r.json, key);
+});
+
+test('--compact prints one line', () => {
+  const r = run('audit', file('cleanRedaction'), '--no-wordlist', '--compact');
+  assert.equal(r.stdout.trimEnd().split('\n').length, 1);
+});
+
+test('--fail-on: exit 3 at or above the threshold, 0 below it', () => {
+  assert.equal(run('audit', file('coveredText'), '--no-wordlist', '--fail-on', 'critical').code, 3);
+  assert.equal(run('audit', file('cleanRedaction'), '--no-wordlist', '--fail-on', 'medium').code, 0);
+  assert.equal(run('audit', file('cleanRedaction'), '--no-wordlist', '--fail-on=low').code, 3);
+  assert.equal(run('profile', file('incrementalRedaction'), '--fail-on', 'medium').code, 3);
+});
+
+test('errors: a JSON error object and exit 1 (2 for usage)', () => {
+  const missing = run('audit', path.join(dir, 'nope.pdf'));
+  assert.equal(missing.code, 1);
+  assert.deepEqual([missing.json.ok, missing.json.error.code], [false, 'NOT_FOUND']);
+  const text = path.join(dir, 'note.pdf');
+  fs.writeFileSync(text, 'not a pdf at all');
+  assert.equal(run('profile', text).json.error.code, 'NOT_PDF');
+  for (const args of [['audit'], ['frobnicate'], ['audit', file('cleanRedaction'), '--lang', 'fr'],
+                      ['audit', file('cleanRedaction'), '--fail-on', 'bogus'], ['audit', file('cleanRedaction'), '--pages', 'x']]) {
+    const r = run(...args);
+    assert.equal(r.code, 2, args.join(' '));
+    assert.equal(r.json.error.code, 'USAGE', args.join(' '));
+  }
+  const noList = run('audit', file('cleanRedaction'), '--wordlist', path.join(dir, 'none.txt'));
+  assert.deepEqual([noList.code, noList.json.error.code], [1, 'NOT_FOUND']);
+});
+
+test('--text: a short summary for people', () => {
+  const r = run('audit', file('coveredText'), '--no-wordlist', '--text');
+  assert.equal(r.code, 0);
+  assert.match(r.stdout.split('\n')[0], /^recto audit — coveredText\.pdf: overall risk CRITICAL, 2 bar\(s\)$/);
+  assert.match(r.stdout, /p1_b1 \[critical\]/);
+  assert.match(r.stdout, /fixes:/);
+});
+
+test('--lang de: German prose, the same codes and fields', () => {
+  const r = run('audit', file('coveredText'), '--no-wordlist', '--lang', 'de');
+  const f = r.json.bars[0].findings[0];
+  assert.equal(f.code, 'TEXT_UNDER_BAR');
+  assert.equal(f.title, 'Unter dem Balken liegt noch Text');
+});
+
+test('schema: every finding code, the fields of both commands', async () => {
+  const { CATALOGUE } = await import('../../tools/cli/findings.mjs');
+  const r = run('schema');
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.json.findings.map(f => f.code).sort(), Object.keys(CATALOGUE).sort());
+  assert.ok(r.json.profile && r.json.audit);
+  for (const f of r.json.findings) assert.ok(r.json.severities.includes(f.severity) && f.title && 'fix' in f, f.code);
+  assert.equal(run('schema', 'audit').json.profile, undefined);
+});
+
+test('help', () => {
+  const r = run('help');
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /^recto-cli \d/);
+  assert.equal(run().code, 0);
+});

@@ -19,6 +19,7 @@ node tools/build.mjs                    # the scan: web/plugins/*/plugin.json �
 node --test "tests/**/*.test.mjs"       # the test suite (node:test, zero dependencies)
 node tests/plugins/<name>/<file>.test.mjs   # one plugin's suite on its own
 node tests/smoke/smoke.mjs              # browser smoke test over every golden document (needs Chrome + ../tol0's puppeteer-core)
+node tools/recto-cli.mjs audit <file.pdf> [--text]   # pre-release check of a PDF's redactions, JSON out (also: profile, schema, help)
 ```
 
 Deploying is publishing `web/` on any static host after `node tools/build.mjs`; `.wasm` must be served as
@@ -76,6 +77,18 @@ Optional plugins are documented **only** in `guide/plugins/` — core code, base
 name an optional plugin (that's the contract; a mention elsewhere is a leak to fix). Optional plugins attach only
 through the `PDFHooks` bus and guarded globals (`typeof fn === 'function'` call sites in `text_tool`); an optional
 plugin may use a baseline plugin's global, guarded (`typeof Shaping !== 'undefined'`).
+
+## Command line (`tools/recto-cli.mjs`)
+
+The same engine without a browser, for people, scripts and AI agents: `profile` (how a PDF was made, what it carries
+besides the page), `audit` (every redaction bar: text still under it, a measurable width, the fit count against word
+lists, plus the document checks), `schema` (fields and the finding catalogue). One JSON envelope on stdout, stable
+finding codes, exit codes 0 / 1 error / 2 usage / 3 `--fail-on` reached. The code is `tools/cli/*.mjs` (node only, no
+DOM; it walks pages through a MuPDF device, reads glyph outlines with HarfBuzz and uses `webgl_mask`'s `MaskCore` for
+bars on scans); the tests are `tests/cli/`, on redacted PDFs they build in memory. Full reference:
+`guide/cli/README.md`. The audit's promise is part of the contract: it reports that something can be learned and how
+to fix it, never what a bar hides — no field may carry hidden text or candidate words (a test holds every fixture to
+that). It is meant for documents before release, one's own or with the owner's consent.
 
 ## Goldens and exactness
 

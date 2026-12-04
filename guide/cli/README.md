@@ -1,0 +1,197 @@
+# Command line: `recto-cli`
+
+`tools/recto-cli.mjs` runs Recto's engine without a browser. It uses MuPDF and HarfBuzz as WebAssembly, plus the black-region detector of `webgl_mask`. It answers two questions about a PDF: how was it made, and do its redactions hold? Each answer is one JSON object on stdout, so a person, a script, a CI job or an AI agent can act on it. Like the rest of Recto it needs node and nothing else: no install step, no dependencies, and nothing leaves the machine.
+
+## What it is for
+
+It is a **pre-release check**. Use it on documents you are about to publish or hand out, or on documents whose owner asked for the check. It reports *that* something can still be learned, and how to fix it:
+
+- text left under a bar;
+- a gap whose width can be measured;
+- letters an embedded font kept;
+- an earlier version inside the file.
+
+It never proposes what a bar hides. The fit count is a number, never a list of words, and no field of the output quotes hidden text. It is not a tool for un-redacting documents about other people.
+
+## Commands
+
+```bash
+node tools/recto-cli.mjs profile <file.pdf> [--pages 1-3,7] [--lang en|de]
+node tools/recto-cli.mjs audit   <file.pdf> [--pages …] [--lang en|de] [--wordlist a.txt,b.txt] [--no-wordlist] [--fail-on high]
+node tools/recto-cli.mjs schema  [profile|audit] [--lang en|de]
+node tools/recto-cli.mjs help
+```
+
+| Command | What it reports |
+|---|---|
+| `profile` | How the file was made, and what it carries besides the visible page. It covers producer path, page kinds, fonts and what their embedded subsets still hold, metadata, saved versions, comments, attachments, layers, thumbnails, tags, form values, scripts and unused objects. |
+| `audit` | Everything `profile` checks, plus every redaction bar on every page, each with a risk, the evidence and a fix. |
+| `schema` | The output's fields and the whole finding catalogue, as JSON. Read it once instead of guessing field names. |
+
+| Option | |
+|---|---|
+| `--pages <list>` | Limits the per-page work (bars, page kinds) to these pages: `1-3,7`, or `8-` for page 8 to the end. Fonts and the document checks always see the whole file. |
+| `--lang en\|de` | Language of `title`, `detail` and `fix`. Codes, field names and values stay English. |
+| `--wordlist <f,…>` | Word lists for the fit count. Format: one entry per line, UTF-8 or Latin-1; `#` comments, hunspell `/flags` and a leading count line are ignored. Entries may contain spaces. Each entry is also tried capitalised. Default: every `web/plugins/*/words*.txt` in the checkout. |
+| `--no-wordlist` | Skip the fit count. |
+| `--fail-on <severity>` | Exit with code 3 when the worst finding is at least this severe. |
+| `--text` | A short summary for people instead of JSON. |
+| `--compact` | JSON on one line. |
+
+**Exit codes:**
+
+- `0`: done, whatever was found.
+- `1`: error.
+- `2`: usage error.
+- `3`: the `--fail-on` threshold was reached.
+
+On an error, stdout carries `{ "ok": false, "error": { "code", "message" } }`. The error codes are:
+
+- `USAGE`
+- `NOT_FOUND`
+- `READ_ERROR`
+- `NOT_PDF`
+- `PASSWORD`
+- `INTERNAL` (set `RECTO_DEBUG=1` for the stack on stderr)
+
+## Output
+
+Every command prints an envelope with these fields:
+
+- `tool` (`"recto-cli"`), `version`, `command` and `ok`;
+- `file` `{ path, name, bytes, sha256 }`;
+- `warnings`: what MuPDF said while reading the file, such as repairs or broken objects.
+
+### Findings
+
+Each finding has the same shape: `{ code, severity, title, detail, fix, data }`. Its parts:
+
+- **`code`**: stable. Branch on it, not on the prose.
+- **`severity`**: one of `critical`, `high`, `medium`, `low` or `info`.
+- **`title`, `detail`, `fix`**: written for a person, in `--lang`.
+- **`data`**: the numbers behind the finding.
+
+Lists of findings are sorted worst first.
+
+| Code | Severity | Scope | Means |
+|---|---|---|---|
+| `TEXT_UNDER_BAR` | critical | bar | Text under the bar, or printed on it in a dark colour, can be selected and copied. `data.invisible` counts characters of an OCR layer. |
+| `LINK_UNDER_BAR` | critical | bar | A clickable `Link` annotation (`URI`, such as `mailto:`) still covers the bar (`data.mailto`, `data.uriLength`). The URI itself is never printed. |
+| `UNAPPLIED_REDACTION` | critical | document | Redaction annotations were drawn but never applied. |
+| `PRIOR_REVISION_TEXT` | critical | document | An earlier version inside the file (an incremental save) has text where the bars are now. |
+| `ORPHAN_TEXT_STREAMS` | high | document | Objects no page uses still hold text. |
+| `WIDTH_MEASURABLE` | high* | bar | The width of the hidden text can be measured. *High when surrounding text narrows candidates to a directory (`data.context`), or for a short gap (up to about 25 characters) that 25 or fewer entries (or two-word pairs on 16+ character spans) fit, or when no fit count was made. Medium up to 500 fits or for an uncounted long gap. Low beyond that. `data.sameWidthBars` lists other bars of the same normalized width. |
+| `BAR_FITS_TEXT` | medium | bar | The bar is cut to the removed characters, so its own width is the text's. |
+| `FONT_SUBSET_RESIDUE` | medium | document | An embedded subset font can still draw characters the document never shows: those of the removed text (`data.copies` counts identical subset copies in a merged PDF). |
+| `PRIOR_REVISIONS` | medium | document | The file keeps earlier versions. |
+| `STRUCTURE_TEXT` | medium | document | The tag structure carries text: ActualText, Alt or E. |
+| `ANNOTATION_TEXT` | medium | document | Comments carry text. |
+| `ATTACHMENTS` | medium | document | Files are attached. |
+| `HIDDEN_LAYERS` | medium | document | Some optional-content layers are hidden. |
+| `THUMBNAILS` | medium | document | Page thumbnails are embedded and show the pages as they were when the thumbnails were made. |
+| `FORM_VALUES` | low | document | Form fields hold values. |
+| `METADATA` | low | document | Document properties are filled in (the keys are listed, the values are not). |
+| `XMP_HISTORY` | low | document | The XMP metadata lists editing steps. |
+| `JAVASCRIPT` | info | document | The file has scripts. |
+| `OCR_LAYER` | info | document | Scanned pages have a text layer. |
+| `NO_BARS` | info | document | No redaction bar was found. |
+
+### `audit`
+
+The `audit` output has these top-level fields:
+
+- **`summary`**: `{ overall, bars, barsByRisk, documentFindings }`. `overall` is the worst severity of anything found.
+- **`producer`**: `{ path, producer, creator, evidence[] }`. `path` names the way the file was made, read from the producer strings and from the file itself. It is one of `ms_word_export`, `ms_print_to_pdf`, `gdi_printer_600dpi`, `libreoffice_export`, `chromium_print`, `macos_quartz`, `tex`, `adobe_distiller`, `ghostscript`, `pdf_library`, `scan`, `scan_with_ocr` or `unknown`. Evidence from the file itself includes glyph origins on the 600-dpi grid of a GDI printer driver, and Microsoft's font naming: `CIDFont+F1` for Print to PDF, subset tags `BCDEEE+`, `BCDFEE+` … for Office's own export. A producer string, when there is one, wins.
+- **`pdf`**: `{ version, pages, objects, versions, eofMarkers, linearized, encrypted, repaired }`.
+- **`pages`**: `{ count, kinds, checked }`. The kinds are `text`, `scan`, `scan_ocr`, `scan_text`, `graphics` and `empty`.
+- **`documentFindings`**, worst first.
+- **`bars`**: one object per bar (see below).
+- **`fixes`**: one `{ code, severity, fix }` per finding code, worst first. This is the to-do list.
+- **`fonts`**: `[{ name, embedded, subset, alphabet, residue }]`.
+- **`wordlists`**: `{ files, entries, tested }`, or `null`.
+
+Each object in `bars` has these fields:
+
+| Field | |
+|---|---|
+| `id`, `page` | `p<page>_b<n>`, numbered top to bottom, then left to right. |
+| `source` | `vector` (a filled rectangle or a thick stroke), `raster` (black pixels of a scanned page) or `redact_annotation` (a mark not applied). |
+| `rect`, `widthPt`, `heightPt` | In points, with the origin at the top left of the page. |
+| `risk` | The worst severity of the bar's findings, or `low` when it has none (`info` when the bar is a design element). |
+| `line` | `{ font, sizePt, fontFrom, before, after }`: the font the hidden text is measured in, and the visible text either side. `fontFrom` is `neighbour`, `line`, or `page` (the page's most used font of the same family and size, when the line shows nothing but spaces). |
+| `hiddenText` | `{ characters, invisible, onBar }`, or `null`. |
+| `linkUnderBar` | `{ count, uriLength, mailto }`, when a clickable `/Link` `/URI` annotation covers the bar. |
+| `overlayText`, `design` | Light text on the bar: a label such as «(b)(6)», or `design: true` for a dark box with text on it that is not a redaction. |
+| `anchors` | `{ left, right }`: the glyph, space or left margin each edge is measured from. Each holds `kind`, `char` and `gapPt`. |
+| `measurement` | `{ method, widthPt, estChars, edgeOffsetPt, edge, context?, sameWidthBars? }`, or `null` when the width cannot be measured. `method` is `neighbours` (the visible text on both sides stayed in place) or `box_edges` (the bar is cut to the removed glyphs). `edgeOffsetPt` is `0` for a box drawn from the first pen position, or `1` for the same box 1 pt to the left, as Acrobat draws it. `context`, when present, is `email_localpart`, `salutation_name` or `org_member`. `sameWidthBars` lists other bars of the same normalized width (`±0.02 em` in the same font family). |
+| `fits` | `{ tested, excludedByAlphabet, fitting, bits, phraseFitting?, tolerancePt, scale, calibrationSamples, wordlists }`, or `null`. The number of word-list entries (and two-word pairs in `phraseFitting` for 8+ character non-email spans) that would fit the width, never the entries themselves. |
+| `findings` | The bar's own findings. |
+
+## How the audit reads a bar
+
+1. **Bars.** A bar is one of these:
+   - a dark (luminance ≤ 0.25) opaque rectangle, merged with the pieces it touches on one band;
+   - a solid black region of a scanned page, found at 96 dpi by `MaskCore.regions` and cut into bands so that bars touching on neighbouring lines stay separate;
+   - a `Redact` annotation.
+2. **Hidden text and links.** A glyph inside the bar counts as hidden when any of these holds:
+   - it was painted before the bar;
+   - it is invisible (text render mode 3, an OCR layer);
+   - it is dark text painted on the bar.
+
+   Light text painted on the bar is a label. A `/Link` annotation with a `/URI` action left over the bar raises `LINK_UNDER_BAR`.
+3. **Width.** The width can be measured in two ways.
+   - **Neighbours:** when the visible text on both sides stayed where it was, the hidden text's width is the gap between the end of the left neighbour (or the left margin) and the start of the right one.
+   - **Box edges:** when the bar is cut to the removed glyphs, its own width is the text's width. The left edge then sits on the pen position, to the hundredth of a point, or 1 pt before it. The right edge sits 1 pt before the next glyph, give or take one 0.12-pt grid step.
+4. **Font.** The hidden text is measured in the line's own font, with its own widths. When the left side is a bold label (`**Von:**`) and the right side is regular text of the same size, the regular value font is chosen. The alphabet is taken from the glyph outlines of the embedded subset, not from the declared character map (with PDF noncharacters stripped). A subsetter keeps the full map; the outlines show what it really kept. A word with a letter the subset cannot draw cannot be the hidden text.
+5. **Calibration.** Producers lay text out slightly off its nominal size: Word sets 11 pt text at 11.04 pt and measures it at 11. The audit fits a scale `k` to the page's own visible words in that font and size, and takes the tolerance from their spread: `max(0.15 pt, 3σ)`. It drops words that another font, a tab or a removal interrupts, and pairs far off the rest.
+6. **Fit count, context and correlation.** Single-word and multi-word entries are indexed per font and counted in `O(log M)`; ordered two-word pairs (`phraseFitting`) are counted in `O(M)` so multi-word prose clauses are distinguished from single-token gaps. Surrounding text (`@domain`, `Herr`/`Frau`/`Dr.`, or header org tags such as `Von: … EFV`) flags directory-constrained bars (`context`), and measurable bars of 4–30 characters within `±0.02 em` in the same font family are cross-referenced in `sameWidthBars`.
+
+## Workflows
+
+**Before releasing a document**:
+
+```bash
+node tools/recto-cli.mjs audit letter_redacted.pdf --text
+```
+
+**In a pipeline** (fail the job when anything high or worse is left):
+
+```bash
+node tools/recto-cli.mjs audit out.pdf --compact --fail-on high > audit.json
+```
+
+**For an AI agent:**
+
+1. Run `schema` once, and keep the field names and codes from it.
+2. Run `audit <file> --compact`.
+3. Read `summary.overall` first, then `fixes` (one line per problem, worst first).
+4. Open `bars` only for the details a fix needs:
+   - which bar (`id`, `page`, `rect`);
+   - what it is next to (`line.before`, `line.after`);
+   - why it was flagged (`findings[].data`).
+5. Re-run after fixing. The run is done when `summary.overall` is `low` or `info`.
+
+Branch on `code` and `severity`, never on the prose. `profile` alone answers "how was this file made, and what does it carry?" without looking at bars.
+
+## Limits
+
+- **Word lists and two-word pairs.** Beyond explicit entries in the word list, `phraseFitting` counts two-word combinations, not arbitrary three-or-more-word clauses, numbers or addresses. A width that no entry fits still leaks the length.
+- **No fit count on scans.** OCR positions are too rough to measure from.
+- **Horizontal text only.** Vertical and rotated text is not measured.
+- **Calibration needs words.** It needs at least five words in the bar's font and size on the page. Otherwise `k` is 1 and the tolerance is 0.24 pt.
+- **The font choice is a judgement.** Bold labels next to regular values on the same line prefer the regular font, and empty-line bars fall back to the page's body font, yet a line whose only remaining text is a bold heading with nothing to the right will still measure in that heading's weight. `line.font` says which one was used.
+- **The producer path is a heuristic.** It reads producer strings and patterns. `unknown` is a common answer for files whose properties were removed.
+
+## Code
+
+| File | |
+|---|---|
+| `tools/recto-cli.mjs` | Arguments, envelope, exit codes, `--text`, `schema`. Exports `runProfile`, `runAudit` and `runSchema` for use in-process. |
+| `tools/cli/analyze.mjs` | `analyzeDocument`: one pass over the file. Every page is walked once, and fonts, the document checks and the producer path are read. |
+| `tools/cli/audit.mjs` | `auditDocument`: bars, hidden text, measurement, calibration, fit count, earlier versions. |
+| `tools/cli/page-walk.mjs` | `walkPage`: every glyph, fill, stroke and image of a page through a MuPDF device, in drawing order. |
+| `tools/cli/pdf-objects.mjs` | Fonts (widths, ToUnicode, glyph outlines through HarfBuzz), metadata, annotations, attachments, layers, tags, unused objects. |
+| `tools/cli/findings.mjs` | The catalogue: codes, severities, English and German prose. |
+| `tools/cli/wordlist.mjs` | Reads word lists. |
+
+The tests are `tests/cli/*.test.mjs` (`node --test "tests/cli/*.test.mjs"`). They build their redacted PDFs in memory (`tests/cli/fixtures.mjs`): a box over text, dark text on a bar, an applied redaction, unapplied marks, an incremental save, a scan with an OCR layer, metadata, and a redaction done right. Each test checks what the audit must find, and that no output contains the hidden words.

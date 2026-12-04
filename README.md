@@ -75,9 +75,24 @@ spans within 1e-6, HarfBuzz widths to the last digit. They also check the genera
 plugin which is not there leaves no trace. A suite skips a sample document that is not in
 the checkout (`tests/samples/` holds a 66 MB one).
 
+`tests/cli/` builds its redacted PDFs in memory and checks the command line against them.
+
 The smoke test needs Chrome and `puppeteer-core`. The latter is not a dependency of this
 repository; the script looks for it in `./node_modules` and `../tol0/node_modules` and exits
 with code 2 when it finds neither.
+
+## Command line
+
+```bash
+node tools/recto-cli.mjs audit letter.pdf --text      # before release: is every redaction sound?
+node tools/recto-cli.mjs profile letter.pdf           # how the PDF was made, what it carries besides the page
+node tools/recto-cli.mjs schema                       # every field and finding code, as JSON
+```
+
+The same engine under node, with one JSON object out, stable finding codes and exit codes for CI
+(`--fail-on high`). The audit reports what a reader could still learn from a redacted PDF, and how
+to fix it: text left under a bar, a measurable width, letters a subset font kept, an earlier
+version in the file. It never says what a bar hides. Reference: [`guide/cli/`](guide/cli/README.md).
 
 ## Deploy
 
@@ -117,6 +132,7 @@ web/                     everything the static site serves
 tools/
   build.mjs              the scan: web/plugins/*/plugin.json → web/index.html + web/generated/*
   serve.mjs              the development server
+  recto-cli.mjs, cli/    the command line: profile and pre-release audit of a PDF, JSON out (guide/cli/)
   dev/                   standalone maintenance scripts; not needed to run, build or test
 tests/
   *.test.mjs             node:test suites          plugins/<name>/   a plugin's own suites
