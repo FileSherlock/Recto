@@ -1,0 +1,124 @@
+/* ── Redact tool badge & concise contextual options bar ───────────────── */
+#toggle-redact-tool { position: relative; }
+.rt-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: #f28b82;
+  color: #202124;
+  font: 700 10px/15px 'Inter', system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+
+.rt-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rt-modes {
+  display: inline-flex;
+  background: #17181a;
+  border: 1px solid #3c4043;
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+.rt-mode-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #9aa0a6;
+  font: 500 11.5px/1 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rt-mode-btn:hover { color: #e8eaed; }
+.rt-mode-btn.active {
+  background: #303134;
+  color: #e8eaed;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.rt-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid #3c4043;
+  background: #202124;
+  color: #e8eaed;
+  font: 500 11.5px/1 'Inter', system-ui, sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rt-btn:hover:not(:disabled) { border-color: #8ab4f8; background: #282a2e; }
+.rt-btn.primary { background: #f28b82; border-color: #f28b82; color: #202124; font-weight: 600; }
+.rt-btn.primary:hover:not(:disabled) { background: #f6aea9; }
+.rt-btn:disabled { opacity: 0.4; cursor: default; }
+
+/* ── On-page interaction & pending redaction preview layer ────────────── */
+body.rt-armed .page-container {
+  cursor: crosshair !important;
+}
+body.rt-armed .utb-group {
+  pointer-events: none !important;
+}
+
+.rt-overlay-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 8;
+  overflow: visible;
+}
+.rt-mark-group {
+  pointer-events: all;
+  cursor: pointer;
+}
+.rt-mark-bar {
+  fill: rgba(12, 12, 14, 0.92);
+  stroke: #f28b82;
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+.rt-mark-replace {
+  fill: #ffffff;
+  stroke: #f28b82;
+  stroke-width: 1.2;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+}
+.rt-mark-label {
+  fill: #202124;
+  font: 700 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  pointer-events: none;
+}
+.rt-mark-tag {
+  fill: #f28b82;
+  font: 700 9px/1 'Inter', system-ui, sans-serif;
+  pointer-events: none;
+}
+.rt-mark-group.is-selected .rt-mark-bar,
+.rt-mark-group.is-selected .rt-mark-replace {
+  stroke: #8ab4f8;
+  stroke-width: 2.2;
+  stroke-dasharray: none;
+}
+.rt-drag-box {
+  fill: rgba(242, 139, 130, 0.16);
+  stroke: #f28b82;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}

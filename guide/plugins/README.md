@@ -167,6 +167,22 @@ without ever quoting hidden text, metadata values, link URIs or candidate words.
   list in `window.RECTO_ASSETS`, without naming any optional plugin.
 - **Shares the right side** with the other side panels, one at a time, through `sidepanel:shown`.
 
+## Embedded PDF text editor & clean PDF saver
+
+Edits real embedded PDF text lines in place (masking the old raster ink with sampled paper colour and matching ink colour, with `Delete` erasure and Undo/Redo), applies page rotation/deletion, and writes clean re-subsetted single-revision PDFs (`Ctrl+S` or **Apply** in place) in a dedicated MuPDF worker.
+
+| Plugin | Docs | What it does | Data it keeps |
+|---|---|---|---|
+| `pdf_editor` | [pdf-editor/](pdf-editor/) | Single-click embedded text editing (`#toggle-pe-edit`), page rotate/delete, live **Apply** and **Save PDF** (`#pe-save-btn`, `Ctrl+S`) via `pdf-write-worker.js` (`engine/pdf-writer.mjs`); exposes `window.PDFEditor.registerSource` for other editing tools | None |
+
+## Leak-free redaction tool
+
+Marks words (click) or regions (drag) for content-stream redaction in three length-hiding modes — **`Line end`** (bar extended to right margin), **`"REDACTED"`** (inline replacement + line reflow) and **`Random`** (bucket-randomized bar width + line reflow) — scrubbing hidden glyphs, scanned pixels, overlapping `/Link` annotations, thumbnails and font subset residues.
+
+| Plugin | Docs | What it does | Data it keeps |
+|---|---|---|---|
+| `redact_tool` | [redact-tool/](redact-tool/) | `#toggle-redact-tool` + contextual `#redact-options-bar` (`Line end`, `"REDACTED"`, `Random`, `Apply`, `Clear`) and live SVG previews, delegating PDF writing to `window.PDFEditor` (guarded) | None |
+
 ## Dependency order
 
 ```mermaid
@@ -195,6 +211,8 @@ flowchart TB
   end
 
   subgraph Optional["Optional Plugins (web/plugins/)"]
+    PE["pdf_editor (Embedded text editor, MuPDF writer worker, Apply & Save PDF)"]
+    RT["redact_tool (3 length-hiding modes: Line end, REDACTED, Random + reflow)"]
     OCR["ocr_tool (BlindOCR, FreeType 2.13 port, Producer Law, Pixel/Hypothesis View)"]
     RR["redaction_refiner (20k word corpus, sibling bar & remnant solver)"]
     RM["redaction_matching (Candidate templates, linked pairs, hypothesis ranking)"]
@@ -205,13 +223,17 @@ flowchart TB
 
   H ==> Baseline
   H ==> Optional
+  RT -.->|"PDFEditor.registerSource"| PE
+  PE -.->|"Guarded utbState"| TT
   OCR -.->|"Guarded seams (utbPixelRender, ocrTestHypothesis)"| TT
   OCR -.-> RM
   RR -.->|"redaction:refined"| RM
 ```
 
 ```
-redaction_matching ──runtime globals──> text_tool ──> core (web/core/)
+pdf_editor         ──guarded globals──> text_tool ──> core (web/core/)
+redact_tool        ──guarded globals──> pdf_editor, text_tool ──> core
+redaction_matching ──runtime globals──> text_tool ──> core
 ocr_tool           ──runtime globals──> text_tool ──> core
 base64_tool        ──runtime globals──> text_tool ──> core
 image_adjust       ──Doc, PDFHooks──────────────────> core
@@ -221,8 +243,8 @@ redaction_refiner  ──'redaction:refined'  ──> (redaction_matching listen
 ```
 
 Load order follows each manifest's `order` (ties by name): `embedded_text_viewer` 10,
-`webgl_mask` 20, `image_adjust` 25, `base64_tool` 30, `redaction_audit` 35, `redaction_matching` 40,
-`redaction_refiner` 50, `ocr_tool` 60, `text_tool` 70. None of the attachments above depends on it — they resolve
+`pdf_editor` 15, `webgl_mask` 20, `image_adjust` 25, `redact_tool` 28, `base64_tool` 30,
+`redaction_audit` 35, `redaction_matching` 40, `redaction_refiner` 50, `ocr_tool` 60, `text_tool` 70. None of the attachments above depends on it — they resolve
 at call time, inside event handlers.
 
 - **`redaction_matching` attaches to `text_tool` through guarded globals**, not imports. See

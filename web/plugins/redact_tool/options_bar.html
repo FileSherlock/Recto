@@ -1,0 +1,15 @@
+<!-- redact_tool contextual bar: three length-hiding modes + Apply / Clear -->
+<div id="redact-options-bar" class="options-bar hidden">
+  <div class="options-divider"></div>
+  <div class="options-group">
+    <div class="options-group-controls rt-controls">
+      <div class="rt-modes" role="radiogroup" aria-label="Redaction mode">
+        <button id="rt-mode-line" class="rt-mode-btn active" type="button" data-mode="line_end" title="Redact to end of line — hides word length">Line end</button>
+        <button id="rt-mode-replace" class="rt-mode-btn" type="button" data-mode="replace" title="Replace text with &quot;REDACTED&quot; and reflow line">&quot;REDACTED&quot;</button>
+        <button id="rt-mode-random" class="rt-mode-btn" type="button" data-mode="random" title="Random bar width and reflow line">Random</button>
+      </div>
+      <button id="rt-apply" class="rt-btn primary" type="button" title="Apply redactions to PDF" disabled>Apply</button>
+      <button id="rt-clear" class="rt-btn" type="button" title="Clear pending marks" disabled>Clear</button>
+    </div>
+  </div>
+</div>
