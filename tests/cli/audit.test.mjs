@@ -171,10 +171,15 @@ test('fixes: one per finding code, worst first', () => {
   assert.deepEqual(r.fixes.map(f => f.code), ['PRIOR_REVISION_TEXT', 'WIDTH_MEASURABLE', 'PRIOR_REVISIONS', 'FONT_SUBSET_RESIDUE', 'BAR_FITS_TEXT']);
 });
 
-test('German output: same codes and fields, German prose', () => {
+test('German output: same codes and fields, German prose, and null estChars omitted cleanly', async () => {
+  const { finding } = await import('../../tools/cli/findings.mjs');
   const r = auditDocument({ mupdf, hb, MaskCore: globalThis.MaskCore, bytes: fx.coveredText(), lang: 'de' });
   assert.equal(r.bars[0].findings[0].code, 'TEXT_UNDER_BAR');
   assert.equal(r.bars[0].findings[0].title, 'Unter dem Balken liegt noch Text');
+  for (const l of ['en', 'de']) {
+    const wm = finding('WIDTH_MEASURABLE', { method: 'box_edges', widthPt: 216, estChars: null }, { lang: l });
+    assert.doesNotMatch(wm.detail, /null/);
+  }
 });
 
 test('the output never carries what a bar hides', async () => {

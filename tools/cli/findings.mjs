@@ -92,12 +92,13 @@ export const CATALOGUE = {
       title: 'The width of the hidden text can be measured',
       detail: d => {
         const how = d.method === 'box_edges' ? 'The bar is cut to the removed characters' : 'The visible text on both sides stayed in place';
+        const approx = d.estChars != null ? ` (about ${d.estChars} characters)` : '';
         const fits = d.fits
           ? ` Of ${d.fits.tested} dictionary words${d.fits.excludedByAlphabet ? ` (${d.fits.excludedByAlphabet} ruled out by the font's alphabet)` : ''}, ${d.fits.fitting} fit this width${d.fits.phraseFitting && d.fits.fitting <= 25 && !d.context ? ` (${d.fits.phraseFitting} two-word pairs)` : ''}.`
           : '';
         const ctx = d.context ? (CONTEXT_EN[d.context] || '') : '';
         const rep = d.sameWidthBars?.length ? ` Same normalized width as ${d.sameWidthBars.join(', ')}.` : '';
-        return `${how}: the hidden text is ${d.widthPt} pt wide (about ${d.estChars} characters).${fits}${ctx}${rep}`;
+        return `${how}: the hidden text is ${d.widthPt} pt wide${approx}.${fits}${ctx}${rep}`;
       },
       fix: 'Cover the whole field or line with bars of one uniform width (including adjacent @domains or org tags), or replace the text with a fixed-length placeholder before the PDF is made.',
     },
@@ -105,12 +106,13 @@ export const CATALOGUE = {
       title: 'Die Breite des verdeckten Textes ist messbar',
       detail: d => {
         const how = d.method === 'box_edges' ? 'Der Balken ist auf die entfernten Zeichen zugeschnitten' : 'Der sichtbare Text links und rechts blieb an seinem Platz';
+        const approx = d.estChars != null ? ` (etwa ${d.estChars} Zeichen)` : '';
         const fits = d.fits
           ? ` Von ${d.fits.tested} Wörterbuch-Einträgen${d.fits.excludedByAlphabet ? ` (${d.fits.excludedByAlphabet} durch das Schrift-Alphabet ausgeschlossen)` : ''} passen ${d.fits.fitting} in diese Breite${d.fits.phraseFitting && d.fits.fitting <= 25 && !d.context ? ` (${d.fits.phraseFitting} Zwei-Wort-Paare)` : ''}.`
           : '';
         const ctx = d.context ? (CONTEXT_DE[d.context] || '') : '';
         const rep = d.sameWidthBars?.length ? ` Gleiche normierte Breite wie ${d.sameWidthBars.join(', ')}.` : '';
-        return `${how}: Der verdeckte Text ist ${d.widthPt} pt breit (etwa ${d.estChars} Zeichen).${fits}${ctx}${rep}`;
+        return `${how}: Der verdeckte Text ist ${d.widthPt} pt breit${approx}.${fits}${ctx}${rep}`;
       },
       fix: 'Ganze Felder oder Zeilen mit gleich breiten Balken abdecken (inkl. angrenzender @Domains oder Amtskürzel) oder den Text vor dem PDF-Export durch einen Platzhalter fester Länge ersetzen.',
     },

@@ -31,6 +31,13 @@
       allFilter: 'All',
       noMatchFilter: 'No bars at this risk level.',
       cleanDoc: 'No document-level issues or leaky bars above low risk.',
+      pagesUnit: n => `${n} p.`,
+      pageShort: n => `p. ${n}`,
+      revsUnit: n => `${n} rev.`,
+      wordsUnit: n => `${n.toLocaleString('en-US')} words`,
+      estCharsTag: n => `~${n} ch`,
+      fitsTag: (n, b) => `${n} fits (${b} b)`,
+      pairsTag: n => `${n.toLocaleString('en-US')} 2w`,
       contextLabels: {
         email_localpart: 'email @domain',
         salutation_name: 'after salutation',
@@ -56,6 +63,13 @@
       allFilter: 'Alle',
       noMatchFilter: 'Keine Balken auf dieser Risikostufe.',
       cleanDoc: 'Keine Dokumentbefunde oder anfälligen Balken über niedrigem Risiko.',
+      pagesUnit: n => `${n} S.`,
+      pageShort: n => `S. ${n}`,
+      revsUnit: n => `${n} Fassungen`,
+      wordsUnit: n => `${n.toLocaleString('de-CH')} Wörter`,
+      estCharsTag: n => `~${n} Z.`,
+      fitsTag: (n, b) => `${n} Treffer (${b} b)`,
+      pairsTag: n => `${n.toLocaleString('de-CH')} 2W`,
       contextLabels: {
         email_localpart: 'E-Mail @Domain',
         salutation_name: 'nach Anrede',
@@ -353,11 +367,11 @@
     const parts = [
       rep.summary.bars ? ui.barsCount(rep.summary.bars) : ui.noBars,
       ui.docChecks(rep.documentFindings.length),
-      `${rep.pages.count} p.`,
+      ui.pagesUnit(rep.pages.count),
     ];
     if (rep.producer?.path && rep.producer.path !== 'unknown') parts.push(rep.producer.path);
-    if (rep.pdf?.versions > 1) parts.push(`${rep.pdf.versions} rev.`);
-    if (rep.wordlists?.tested) parts.push(`${rep.wordlists.tested.toLocaleString()} words`);
+    if (rep.pdf?.versions > 1) parts.push(ui.revsUnit(rep.pdf.versions));
+    if (rep.wordlists?.tested) parts.push(ui.wordsUnit(rep.wordlists.tested));
     card.appendChild(raEl('div', 'ra-summary-meta', parts.join(' · ')));
     card.appendChild(raEl('div', 'ra-privacy-note', ui.privacy));
     return card;
@@ -426,7 +440,7 @@
     const top = card.appendChild(raEl('div', 'ra-row-top'));
     top.appendChild(sevPill(bar.risk));
     top.appendChild(raEl('span', 'ra-bar-id', bar.id));
-    const pageBtn = top.appendChild(raEl('button', 'ra-page-btn', `p. ${bar.page}`));
+    const pageBtn = top.appendChild(raEl('button', 'ra-page-btn', ui.pageShort(bar.page)));
     pageBtn.type = 'button';
     pageBtn.addEventListener('click', ev => { ev.stopPropagation(); focusBar(bar); });
     top.appendChild(raEl('span', 'ra-bar-dim', `${bar.widthPt}×${bar.heightPt} pt`));
@@ -442,15 +456,15 @@
     if (bar.source !== 'vector') tags.appendChild(raEl('span', 'ra-tag', bar.source));
     if (bar.measurement) {
       tags.appendChild(raEl('span', 'ra-tag', bar.measurement.method));
-      if (bar.measurement.estChars != null) tags.appendChild(raEl('span', 'ra-tag', `~${bar.measurement.estChars} ch`));
+      if (bar.measurement.estChars != null) tags.appendChild(raEl('span', 'ra-tag', ui.estCharsTag(bar.measurement.estChars)));
       if (bar.measurement.context) {
         tags.appendChild(raEl('span', 'ra-tag ra-tag-warn', ui.contextLabels[bar.measurement.context] || bar.measurement.context));
       }
     }
     if (bar.fits) {
-      tags.appendChild(raEl('span', 'ra-tag', `${bar.fits.fitting} fits (${bar.fits.bits} b)`));
+      tags.appendChild(raEl('span', 'ra-tag', ui.fitsTag(bar.fits.fitting, bar.fits.bits)));
       if (bar.fits.phraseFitting != null) {
-        tags.appendChild(raEl('span', 'ra-tag', `${bar.fits.phraseFitting.toLocaleString()} 2w`));
+        tags.appendChild(raEl('span', 'ra-tag', ui.pairsTag(bar.fits.phraseFitting)));
       }
     }
     if (bar.line?.font) {
