@@ -44,6 +44,10 @@
         org_member: 'header + org',
       },
       sameWidth: 'same width:',
+      redactorPrefix: 'Redacted with:',
+      lowBarTag: 'low bar (-1 pt)',
+      leftOffsetTag: '-1 pt left',
+      conf: { high: 'high', medium: 'medium', low: 'low', none: 'none' },
       sev: { critical: 'critical', high: 'high', medium: 'medium', low: 'low', info: 'info' },
     },
     de: {
@@ -76,6 +80,10 @@
         org_member: 'Kopfzeile + Amt',
       },
       sameWidth: 'gleiche Breite:',
+      redactorPrefix: 'Geschwärzt mit:',
+      lowBarTag: 'tiefer Balken (-1 pt)',
+      leftOffsetTag: '-1 pt links',
+      conf: { high: 'hoch', medium: 'mittel', low: 'niedrig', none: 'keine' },
       sev: { critical: 'kritisch', high: 'hoch', medium: 'mittel', low: 'niedrig', info: 'info' },
     },
   };
@@ -373,6 +381,16 @@
     if (rep.pdf?.versions > 1) parts.push(ui.revsUnit(rep.pdf.versions));
     if (rep.wordlists?.tested) parts.push(ui.wordsUnit(rep.wordlists.tested));
     card.appendChild(raEl('div', 'ra-summary-meta', parts.join(' · ')));
+
+    if (rep.redactor?.tool && rep.redactor.tool !== 'unknown') {
+      const row = card.appendChild(raEl('div', 'ra-redactor-row'));
+      row.appendChild(raEl('span', 'ra-redactor-prefix', ui.redactorPrefix));
+      const label = rep.redactor.label || rep.redactor.tool;
+      const conf = ui.conf[rep.redactor.confidence] || rep.redactor.confidence;
+      const chip = row.appendChild(raEl('span', 'ra-tag ra-tag-redactor', `${label} (${conf})`));
+      if (rep.redactor.evidence?.length) chip.title = rep.redactor.evidence.join(' • ');
+    }
+
     card.appendChild(raEl('div', 'ra-privacy-note', ui.privacy));
     return card;
   }
@@ -454,8 +472,14 @@
 
     const tags = card.appendChild(raEl('div', 'ra-tags'));
     if (bar.source !== 'vector') tags.appendChild(raEl('span', 'ra-tag', bar.source));
+    if (bar.vertical?.lowBar) {
+      tags.appendChild(raEl('span', 'ra-tag ra-tag-warn', ui.lowBarTag));
+    }
     if (bar.measurement) {
       tags.appendChild(raEl('span', 'ra-tag', bar.measurement.method));
+      if (bar.measurement.edgeOffsetPt === 1) {
+        tags.appendChild(raEl('span', 'ra-tag', ui.leftOffsetTag));
+      }
       if (bar.measurement.estChars != null) tags.appendChild(raEl('span', 'ra-tag', ui.estCharsTag(bar.measurement.estChars)));
       if (bar.measurement.context) {
         tags.appendChild(raEl('span', 'ra-tag ra-tag-warn', ui.contextLabels[bar.measurement.context] || bar.measurement.context));
@@ -757,11 +781,22 @@
     if (pageContainer && pageNum) renderOverlayForContainer(pageContainer, pageNum);
   });
 
+  async function raRunTriage({ pages = null, lang = raState.lang } = {}) {
+    if (!state.numPages || !Doc.info) return null;
+    const rawBuf = await Doc.bytes();
+    if (!hasPdfHeader(rawBuf)) return null;
+    await ensureWorker();
+    const copy = rawBuf.slice(0);
+    const fileName = state.currentFile?.name || 'document.pdf';
+    return workerRequest({ type: 'triage', bytes: copy, fileName, lang, pages }, [copy]);
+  }
+
   window.RedactionAudit = {
     state: raState,
     open: () => raSetPanel(true),
     close: () => raSetPanel(false),
     run: opts => raRunAudit(opts),
+    triage: opts => raRunTriage(opts),
     cancel: () => {
       raState.runSeq++;
       raState.running = false;

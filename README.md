@@ -85,6 +85,7 @@ with code 2 when it finds neither.
 
 ```bash
 node tools/recto-cli.mjs audit letter.pdf --text      # before release: is every redaction sound?
+node tools/recto-cli.mjs triage folder/ --text        # fast zero-text check: redactor tool & intact widths
 node tools/recto-cli.mjs profile letter.pdf           # how the PDF was made, what it carries besides the page
 node tools/recto-cli.mjs schema                       # every field and finding code, as JSON
 ```

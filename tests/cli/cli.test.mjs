@@ -86,14 +86,41 @@ test('--lang de: German prose, the same codes and fields', () => {
   assert.equal(f.title, 'Unter dem Balken liegt noch Text');
 });
 
-test('schema: every finding code, the fields of both commands', async () => {
+test('schema: every finding code, the fields of all commands', async () => {
   const { CATALOGUE } = await import('../../tools/cli/findings.mjs');
   const r = run('schema');
   assert.equal(r.code, 0);
   assert.deepEqual(r.json.findings.map(f => f.code).sort(), Object.keys(CATALOGUE).sort());
-  assert.ok(r.json.profile && r.json.audit);
+  assert.ok(r.json.profile && r.json.audit && r.json.triage);
   for (const f of r.json.findings) assert.ok(r.json.severities.includes(f.severity) && f.title && 'fix' in f, f.code);
   assert.equal(run('schema', 'audit').json.profile, undefined);
+  assert.ok(run('schema', 'triage').json.triage);
+});
+
+test('triage: single PDF and recursive directory batch mode without reading text', () => {
+  const f = file('acrobatLowBarRedaction');
+  file('cleanRedaction');
+  const sub = path.join(dir, 'nested');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, 'pdftools.pdf'), fx.pdftoolsWspeRedaction());
+
+  const one = run('triage', f);
+  assert.equal(one.code, 0);
+  assert.equal(one.json.command, 'triage');
+  assert.equal(one.json.summary.widthIntact, true);
+  assert.equal(one.json.redactor.tool, 'adobe_acrobat');
+  assert.equal(run('triage', f, '--fail-on', 'high').code, 3);
+
+  const flatBatch = run('triage', dir);
+  assert.equal(flatBatch.code, 0);
+  const recBatch = run('triage', dir, '--recursive');
+  assert.equal(recBatch.code, 0);
+  assert.equal(recBatch.json.summary.totalFiles, flatBatch.json.summary.totalFiles + 1);
+  assert.ok(recBatch.json.summary.widthIntactFiles >= 2);
+
+  const txt = run('triage', f, '--text');
+  assert.match(txt.stdout, /WIDTH_INTACT/);
+  assert.match(txt.stdout, /adobe_acrobat/);
 });
 
 test('help', () => {

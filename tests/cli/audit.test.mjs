@@ -244,3 +244,41 @@ test('word lists: comments, hunspell flags and counts dropped; Latin-1 read; cap
     assert.deepEqual(wl.names, ['a.dic', 'b.txt']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('J/K: modular redactor fingerprinting (Acrobat low bar + Pdftools wspe) and zero-text triage', async () => {
+  const { runTriage } = await import('../../tools/recto-cli.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-cli-'));
+  try {
+    const file = path.join(dir, 'acrobat.pdf');
+    fs.writeFileSync(file, fx.acrobatLowBarRedaction());
+    const r = await runAudit(file, { 'no-wordlist': true, 'no-context': true });
+    assert.equal(r.redactor.tool, 'adobe_acrobat');
+    assert.equal(r.redactor.label, 'Adobe Acrobat');
+    assert.equal(r.redactor.confidence, 'high');
+    assert.equal(r.bars.length, 1);
+    assert.equal(r.bars[0].vertical.lowBar, true);
+    assert.equal(r.bars[0].measurement.edgeOffsetPt, 1);
+    assert.equal(r.bars[0].line.before, undefined, '--no-context omits visible text');
+    assert.equal(r.bars[0].anchors.left.char, null, '--no-context omits anchor chars');
+
+    const rDe = await runAudit(file, { 'no-wordlist': true, 'no-context': true, lang: 'de' });
+    assert.equal(rDe.redactor.tool, 'adobe_acrobat');
+    assert.ok(rDe.redactor.evidence.some(e => e.includes('Form-XObject') || e.includes('Grundlinie')), 'German localized evidence');
+
+    const t = await runTriage(file, {});
+    assert.equal(t.summary.vulnerable, true);
+    assert.equal(t.summary.widthIntact, true);
+    assert.equal(t.redactor.tool, 'adobe_acrobat');
+    assert.equal(t.counts.cleanWidthMeasurableBars, 1);
+    assert.equal(t.counts.lowBars, 1);
+    for (const visibleWord of ['Kontakt', ', Basel', 'Grüssen'])
+      assert.equal(JSON.stringify(t).includes(visibleWord), false, `triage never quotes visible prose (${visibleWord})`);
+
+    const pdftoolsFile = path.join(dir, 'pdftools.pdf');
+    fs.writeFileSync(pdftoolsFile, fx.pdftoolsWspeRedaction());
+    const tp = await runTriage(pdftoolsFile, {});
+    assert.equal(tp.redactor.tool, 'pdftools_3heights');
+    assert.equal(tp.redactor.confidence, 'high');
+    assert.equal(tp.summary.widthIntact, true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -146,6 +146,20 @@
 }
 .ra-summary-label { font-size: 12px; font-weight: 600; color: #e8eaed; }
 .ra-summary-meta { font-size: 11px; color: #9aa0a6; line-height: 1.45; }
+.ra-redactor-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: #bdc1c6;
+}
+.ra-redactor-prefix { color: #9aa0a6; }
+.ra-tag-redactor {
+  background: rgba(138, 180, 248, 0.14);
+  color: #8ab4f8;
+  border: 1px solid rgba(138, 180, 248, 0.35);
+}
 .ra-privacy-note {
   font-size: 10.5px;
   color: #80868b;

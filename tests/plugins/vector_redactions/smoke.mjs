@@ -1,0 +1,23 @@
+// vector_redactions's steps in the browser smoke test (tests/smoke/smoke.mjs).
+
+export async function exercise(page, doc, note) {
+  if (doc.name !== 'vector') return;
+  const info = await page.evaluate(async () => {
+    if (typeof VectorRedactions === 'undefined' || typeof utbState === 'undefined') return null;
+    await VectorRedactions.detectPage(1);
+    VectorRedactions.yieldSupersededBoxes();
+    const reds = utbState.boxes.filter(b => b.page === 1 && b.type === 'redaction');
+    // Verify no two redaction boxes stack over the same bar
+    let dupes = 0;
+    for (let i = 0; i < reds.length; i++) {
+      for (let j = i + 1; j < reds.length; j++) {
+        if (VectorRedactionsCore.overlapShare(reds[i], reds[j]) > 0.45) dupes++;
+      }
+    }
+    return { count: reds.length, dupes };
+  });
+  if (!info) return;
+  if (info.count < 1) throw new Error('vector_redactions detected 0 bars on vector.pdf page 1');
+  if (info.dupes > 0) throw new Error(`vector_redactions left ${info.dupes} stacked duplicate box(es) on vector.pdf`);
+  note.push(`vector bars ${info.count}`);
+}

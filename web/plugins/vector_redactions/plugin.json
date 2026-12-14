@@ -1,0 +1,15 @@
+{
+  "name": "vector_redactions",
+  "order": 48,
+  "styles": [],
+  "toolbar_button": null,
+  "options_bar": null,
+  "ribbon_bar": null,
+  "sidebar": null,
+  "scripts_before_viewer": [
+    "vector-core.js"
+  ],
+  "scripts_after_app": [
+    "vector-redactions.js"
+  ]
+}

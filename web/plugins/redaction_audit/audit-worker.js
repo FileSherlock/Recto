@@ -5,6 +5,7 @@
 // when a document closes returns the wasm heap to the browser.
 
 import { auditDocument } from './engine/audit.mjs';
+import { triageDocument } from './engine/triage.mjs';
 import { mergeWordlists } from './engine/wordlist-parse.mjs';
 
 let mupdf = null;
@@ -45,7 +46,7 @@ async function initWorker(urls) {
   }
 }
 
-async function runAuditJob({ bytes, fileName, lang = 'en', pages = null }) {
+async function runAuditJob({ bytes, fileName, lang = 'en', pages = null, noContext = false }) {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const warnings = [];
   activeWarnings = warnings;
@@ -59,6 +60,7 @@ async function runAuditJob({ bytes, fileName, lang = 'en', pages = null }) {
       lang,
       words: wordlists.words.length ? wordlists.words : null,
       wordlistNames: wordlists.names,
+      noContext: !!noContext,
     });
     const sha256 = await sha256Hex(data);
     return {
@@ -74,6 +76,7 @@ async function runAuditJob({ bytes, fileName, lang = 'en', pages = null }) {
       warnings,
       summary,
       producer: result.producer,
+      redactor: result.redactor,
       pdf: result.pdf,
       pages: {
         count: result.pages.count,
@@ -100,6 +103,38 @@ async function runAuditJob({ bytes, fileName, lang = 'en', pages = null }) {
   }
 }
 
+async function runTriageJob({ bytes, fileName, lang = 'en', pages = null }) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const warnings = [];
+  activeWarnings = warnings;
+  try {
+    const triage = triageDocument({
+      mupdf,
+      hb,
+      MaskCore: globalThis.MaskCore || null,
+      bytes: data,
+      pages,
+      lang,
+      warnings,
+    });
+    const sha256 = await sha256Hex(data);
+    return {
+      tool: 'recto-audit',
+      version: '0.1.0',
+      command: 'triage',
+      ok: true,
+      file: {
+        name: fileName || 'document.pdf',
+        bytes: data.byteLength,
+        ...(sha256 ? { sha256 } : {}),
+      },
+      ...triage,
+    };
+  } finally {
+    activeWarnings = null;
+  }
+}
+
 self.onmessage = async e => {
   const { id, type } = e.data || {};
   try {
@@ -110,6 +145,11 @@ self.onmessage = async e => {
     }
     if (type === 'audit') {
       const report = await runAuditJob(e.data);
+      self.postMessage({ id, ok: true, report });
+      return;
+    }
+    if (type === 'triage') {
+      const report = await runTriageJob(e.data);
       self.postMessage({ id, ok: true, report });
       return;
     }

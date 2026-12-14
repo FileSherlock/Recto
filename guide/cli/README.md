@@ -17,23 +17,27 @@ It never proposes what a bar hides. The fit count is a number, never a list of w
 
 ```bash
 node tools/recto-cli.mjs profile <file.pdf> [--pages 1-3,7] [--lang en|de]
-node tools/recto-cli.mjs audit   <file.pdf> [--pages …] [--lang en|de] [--wordlist a.txt,b.txt] [--no-wordlist] [--fail-on high]
-node tools/recto-cli.mjs schema  [profile|audit] [--lang en|de]
+node tools/recto-cli.mjs audit   <file.pdf> [--pages …] [--lang en|de] [--wordlist a.txt,b.txt] [--no-wordlist] [--no-context] [--fail-on high]
+node tools/recto-cli.mjs triage  <file-or-dir> [--recursive] [--pages …] [--lang en|de] [--compact] [--text] [--fail-on high]
+node tools/recto-cli.mjs schema  [profile|audit|triage] [--lang en|de]
 node tools/recto-cli.mjs help
 ```
 
 | Command | What it reports |
 |---|---|
-| `profile` | How the file was made, and what it carries besides the visible page. It covers producer path, page kinds, fonts and what their embedded subsets still hold, metadata, saved versions, comments, attachments, layers, thumbnails, tags, form values, scripts and unused objects. |
-| `audit` | Everything `profile` checks, plus every redaction bar on every page, each with a risk, the evidence and a fix. |
+| `profile` | How the file was made, which redaction tool touched it, and what it carries besides the visible page. It covers producer path, redactor signature, page kinds, fonts and what their embedded subsets still hold, metadata, saved versions, comments, attachments, layers, thumbnails, tags, form values, scripts and unused objects. |
+| `audit` | Everything `profile` checks, plus every redaction bar on every page, each with a risk, vertical baseline geometry, the evidence and a fix. |
+| `triage` | Fast zero-text-reading check of one PDF or a folder of PDFs. Identifies the redaction tool (`tools/cli/redactor.mjs`: Adobe Acrobat's `0 TL` Form XObjects and 1-pt-low bars, PDF-XChange, macOS Preview, Apryse/PDFTron, Pdftools 3-Heights) and whether applied redactions left character widths intact (`tools/cli/triage.mjs`), without quoting any visible or hidden document text. |
 | `schema` | The output's fields and the whole finding catalogue, as JSON. Read it once instead of guessing field names. |
 
 | Option | |
 |---|---|
-| `--pages <list>` | Limits the per-page work (bars, page kinds) to these pages: `1-3,7`, or `8-` for page 8 to the end. Fonts and the document checks always see the whole file. |
-| `--lang en\|de` | Language of `title`, `detail` and `fix`. Codes, field names and values stay English. |
+| `--pages <list>` | Limits the per-page work (bars, page kinds) to these pages: `1-3,7`, or `8-` for page 8 to the end. |
+| `--lang en\|de` | Language of `title`, `detail`, `fix` and redactor evidence. Codes, field names and values stay English. |
 | `--wordlist <f,…>` | Word lists for the fit count. Format: one entry per line, UTF-8 or Latin-1; `#` comments, hunspell `/flags` and a leading count line are ignored. Entries may contain spaces. Each entry is also tried capitalised. Default: every `web/plugins/*/words*.txt` in the checkout. |
 | `--no-wordlist` | Skip the fit count. |
+| `--no-context` | Omit visible neighbour text (`line.before`, `line.after`), anchor characters and overlay labels from `audit` output. |
+| `--recursive`, `-r` | Scan subdirectories recursively when `triage` is given a directory. |
 | `--fail-on <severity>` | Exit with code 3 when the worst finding is at least this severe. |
 | `--text` | A short summary for people instead of JSON. |
 | `--compact` | JSON on one line. |
@@ -102,6 +106,7 @@ The `audit` output has these top-level fields:
 
 - **`summary`**: `{ overall, bars, barsByRisk, documentFindings }`. `overall` is the worst severity of anything found.
 - **`producer`**: `{ path, producer, creator, evidence[] }`. `path` names the way the file was made, read from the producer strings and from the file itself. It is one of `ms_word_export`, `ms_print_to_pdf`, `gdi_printer_600dpi`, `libreoffice_export`, `chromium_print`, `macos_quartz`, `tex`, `adobe_distiller`, `ghostscript`, `pdf_library`, `scan`, `scan_with_ocr` or `unknown`. Evidence from the file itself includes glyph origins on the 600-dpi grid of a GDI printer driver, and Microsoft's font naming: `CIDFont+F1` for Print to PDF, subset tags `BCDEEE+`, `BCDFEE+` … for Office's own export. A producer string, when there is one, wins.
+- **`redactor`**: `{ tool, label, confidence, evidence[] }`. Identifies the redaction software from Form XObject structure, bar baseline geometry (such as Adobe Acrobat's 1-pt downward and 1-pt leftward placement shift), and metadata — even after document properties are sanitized.
 - **`pdf`**: `{ version, pages, objects, versions, eofMarkers, linearized, encrypted, repaired }`.
 - **`pages`**: `{ count, kinds, checked }`. The kinds are `text`, `scan`, `scan_ocr`, `scan_text`, `graphics` and `empty`.
 - **`documentFindings`**, worst first.
@@ -118,11 +123,12 @@ Each object in `bars` has these fields:
 | `source` | `vector` (a filled rectangle or a thick stroke), `raster` (black pixels of a scanned page) or `redact_annotation` (a mark not applied). |
 | `rect`, `widthPt`, `heightPt` | In points, with the origin at the top left of the page. |
 | `risk` | The worst severity of the bar's findings, or `low` when it has none (`info` when the bar is a design element). |
-| `line` | `{ font, sizePt, fontFrom, before, after }`: the font the hidden text is measured in, and the visible text either side. `fontFrom` is `neighbour`, `line`, or `page` (the page's most used font of the same family and size, when the line shows nothing but spaces). |
+| `line` | `{ font, sizePt, fontFrom, before?, after? }`: the font the hidden text is measured in, and the visible text either side (omitted with `--no-context`). `fontFrom` is `neighbour`, `line`, or `page` (the page's most used font of the same family and size, when the line shows nothing but spaces). |
 | `hiddenText` | `{ characters, invisible, onBar }`, or `null`. |
 | `linkUnderBar` | `{ count, uriLength, mailto }`, when a clickable `/Link` `/URI` annotation covers the bar. |
 | `overlayText`, `design` | Light text on the bar: a label such as «(b)(6)», or `design: true` for a dark box with text on it that is not a redaction. |
 | `anchors` | `{ left, right }`: the glyph, space or left margin each edge is measured from. Each holds `kind`, `char` and `gapPt`. |
+| `vertical` | `{ topAboveBaselineEm, bottomBelowBaselineEm, heightEm, lowBar }`, or `null` on scans. `lowBar` flags vector bars shifted ~1 pt low relative to the baseline, as Adobe Acrobat draws them. |
 | `measurement` | `{ method, widthPt, estChars, edgeOffsetPt, edge, context?, sameWidthBars? }`, or `null` when the width cannot be measured. `method` is `neighbours` (the visible text on both sides stayed in place) or `box_edges` (the bar is cut to the removed glyphs). `edgeOffsetPt` is `0` for a box drawn from the first pen position, or `1` for the same box 1 pt to the left, as Acrobat draws it. `context`, when present, is `email_localpart`, `salutation_name` or `org_member`. `sameWidthBars` lists other bars of the same normalized width (`±0.02 em` in the same font family). |
 | `fits` | `{ tested, excludedByAlphabet, fitting, bits, phraseFitting?, tolerancePt, scale, calibrationSamples, wordlists }`, or `null`. The number of word-list entries (and two-word pairs in `phraseFitting` for 8+ character non-email spans) that would fit the width, never the entries themselves. |
 | `findings` | The bar's own findings. |

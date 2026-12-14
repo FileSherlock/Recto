@@ -1,6 +1,6 @@
 // core.test.mjs — verifies that redaction_audit's browser engine stays
-// byte-identical to tools/cli/'s engine, and checks wordlist-parse.mjs.
-// Skipped when the plugin is not installed.
+// byte-identical to tools/cli/'s engine, and checks wordlist-parse.mjs,
+// redactor.mjs and triage.mjs. Skipped when the plugin is not installed.
 //
 //   node --test "tests/**/*.test.mjs"
 
@@ -14,7 +14,15 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const PLUGIN_DIR = path.join(ROOT, 'web/plugins/redaction_audit');
 const skip = !fs.existsSync(path.join(PLUGIN_DIR, 'plugin.json')) && 'plugin not installed';
 
-const SHARED_MODULES = ['page-walk.mjs', 'pdf-objects.mjs', 'findings.mjs', 'analyze.mjs', 'audit.mjs'];
+const SHARED_MODULES = [
+  'page-walk.mjs',
+  'pdf-objects.mjs',
+  'findings.mjs',
+  'redactor.mjs',
+  'analyze.mjs',
+  'audit.mjs',
+  'triage.mjs',
+];
 
 test('browser engine modules are byte-identical to tools/cli/', { skip }, () => {
   for (const file of SHARED_MODULES) {
@@ -41,11 +49,14 @@ test('wordlist-parse.mjs matches tools/cli/wordlist.mjs rules without node:fs', 
   assert.deepEqual(merged.words.sort(), ['Grün', 'Haus', 'Strasse', 'Zürich', 'grün', 'haus', 'strasse'].sort());
 });
 
-test('plugin engine audits a fixture PDF cleanly with zero secret leakage', { skip }, async () => {
+test('plugin engine audits and triages fixtures cleanly with redactor fingerprinting and zero secret leakage', { skip }, async () => {
   const fx = await import('../../cli/fixtures.mjs');
   const hb = await import('../../../web/vendor/harfbuzz/index.mjs');
   const { auditDocument } = await import(
     pathToFileURL(path.join(PLUGIN_DIR, 'engine/audit.mjs')).href
+  );
+  const { triageDocument } = await import(
+    pathToFileURL(path.join(PLUGIN_DIR, 'engine/triage.mjs')).href
   );
   const out = auditDocument({
     mupdf: fx.mupdf,
@@ -60,4 +71,15 @@ test('plugin engine audits a fixture PDF cleanly with zero secret leakage', { sk
   const json = JSON.stringify(out);
   assert.equal(json.includes('Zoe'), false);
   assert.equal(json.includes('zoe.quax'), false);
+
+  const triage = triageDocument({
+    mupdf: fx.mupdf,
+    hb,
+    bytes: fx.acrobatLowBarRedaction(),
+    lang: 'en',
+  });
+  assert.equal(triage.redactor.tool, 'adobe_acrobat');
+  assert.equal(triage.summary.widthIntact, true);
+  assert.equal(triage.counts.lowBars, 1);
+  assert.equal(JSON.stringify(triage).includes('Kontakt'), false);
 });

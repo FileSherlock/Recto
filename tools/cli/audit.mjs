@@ -20,6 +20,7 @@ import { analyzeDocument, openPdf } from './analyze.mjs';
 import { walkPage } from './page-walk.mjs';
 import { readFont, alphabetOf, fontKey, collectFonts, SUBSET_TAG } from './pdf-objects.mjs';
 import { finding, worst, rank } from './findings.mjs';
+import { redactorTool } from './redactor.mjs';
 
 const round = (x, d = 2) => (x == null || !Number.isFinite(x) ? x : Number(x.toFixed(d)));
 const isSpace = c => /\s/u.test(c);
@@ -155,7 +156,15 @@ function findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots }) {
     else vector.push({ source: 'vector', rect: [...r], pieces: [p] });
   }
 
-  const bars = [...vector];
+  const barShape = b => {
+    const w = b.rect[2] - b.rect[0], h = b.rect[3] - b.rect[1];
+    if (w < 6.5 || h < 5.2) return false;
+    if (w < 14 && h > 2.5 * w) return false;
+    if (w <= 7.5 && h <= 7.5 && Math.abs(w - h) < 1.5) return false;
+    return true;
+  };
+  const keptVector = vector.filter(barShape);
+  const bars = [...keptVector];
   // raster bars: a scan's own blacked-out regions
   if (MaskCore && kind.startsWith('scan')) {
     const scale = 96 / 72;
@@ -170,7 +179,7 @@ function findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots }) {
       for (const c of components(map, w, h)) for (const b of bandsOf(c)) {
         const r = [bx + b.x0 / scale, by + b.y0 / scale, bx + (b.x1 + 1) / scale, by + (b.y1 + 1) / scale];
         if (!ok(r) || r[3] - r[1] > 60) continue;
-        const dup = vector.some(v => overlapShare(v.rect, r) > 0.5);
+        const dup = keptVector.some(v => overlapShare(v.rect, r) > 0.5);
         if (!dup) bars.push({ source: 'raster', rect: r, pieces: [{ rect: r, seq: cover ? cover.seq + 0.5 : -1 }] });
       }
     } finally { pix.destroy(); }
@@ -431,14 +440,33 @@ function analyzeBar(bar, ctx) {
     };
   }
 
+  let vertical = null;
+  if (baseline !== null && ref && ref.size > 0 && !scanPage) {
+    const exactBase = line.length ? median(line.map(g => g.y)) : baseline;
+    const topEm = (exactBase - y0) / ref.size;
+    const botEm = (y1 - exactBase) / ref.size;
+    const centerEm = (topEm - botEm) / 2;
+    const lowBar = bar.source === 'vector' && botEm >= 0.26 && centerEm <= 0.29 && topEm <= 0.93;
+    vertical = {
+      topAboveBaselineEm: round(topEm, 3),
+      bottomBelowBaselineEm: round(botEm, 3),
+      heightEm: round(h / ref.size, 3),
+      lowBar,
+    };
+  }
+
   return {
     page: ctx.number, source: bar.source, rect: bar.rect.map(v => round(v)), widthPt: round(x1 - x0), heightPt: round(h),
     design: design || undefined,
-    line: ref ? { font: ref.font, sizePt: round(ref.size, 3), fontFrom, before: beforeStr, after: afterStr } : null,
+    line: ref ? { font: ref.font, sizePt: round(ref.size, 3), fontFrom, ...(ctx.noContext ? {} : { before: beforeStr, after: afterStr }) } : null,
     hiddenText,
     linkUnderBar: linkUnderBar || undefined,
-    overlayText: overlayText || null,
-    anchors: { left: anchorL && { kind: anchorL.kind, char: anchorL.char, gapPt: anchorL.gapPt }, right: anchorR && { kind: anchorR.kind, char: anchorR.char, gapPt: anchorR.gapPt } },
+    overlayText: ctx.noContext ? null : (overlayText || null),
+    anchors: {
+      left: anchorL && { kind: anchorL.kind, char: ctx.noContext ? null : anchorL.char, gapPt: anchorL.gapPt },
+      right: anchorR && { kind: anchorR.kind, char: ctx.noContext ? null : anchorR.char, gapPt: anchorR.gapPt },
+    },
+    vertical,
     measurement: widthPt ? { method, widthPt: round(widthPt, 3), estChars, edgeOffsetPt: offsetPt, edge, ...(context ? { context } : {}) } : null,
     fits,
     _fitsBar: fitsBar,
@@ -540,19 +568,19 @@ function priorRevisionText(mupdf, bytes, marks, barsByPage) {
 
 // ── the whole audit ─────────────────────────────────────────────────────────
 
-export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang = 'en', words = null, wordlistNames = [] }) {
+export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang = 'en', words = null, wordlistNames = [], noContext = false, fast = false }) {
   const bars = [];
   const barsByPage = new Map();
   const calCache = new Map();
   const wordIndexCache = new Map();
   const result = analyzeDocument({
-    mupdf, hb, bytes, pages, lang,
+    mupdf, hb, bytes, pages, lang, deep: !fast,
     onPage: ({ number, page, walk, kind, redactAnnots, linkAnnots, fonts }) => {
       const found = findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots });
       let use = null;
       const alphabetSize = name => { const rec = fonts.get(fontKey(name)); return rec ? alphabetOf(rec).size : Infinity; };
       const ctx = {
-        number, walk, kind, lang, words, wordlistNames, linkAnnots, margins: marginsOf(walk),
+        number, walk, kind, lang, words, wordlistNames, linkAnnots, noContext, margins: marginsOf(walk),
         font: name => fonts.get(fontKey(name)) ?? null,
         fontAlphabetSize: alphabetSize,
         bodyFont: seed => {
@@ -597,8 +625,19 @@ export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang =
   }
   for (const b of bars) finalizeBarFindings(b, sameMap.get(b.id) || null);
 
+  const redactCount = result.annotations.find(a => a.subtype === 'Redact')?.count ?? 0;
+  result.redactor = redactorTool({
+    info: result.metadata.info,
+    xmp: result.metadata.xmp,
+    signals: result._signals,
+    redactAnnotCount: redactCount,
+    bars,
+    lang,
+  });
+  delete result._signals;
+
   // earlier versions in the file: text where the bars are now
-  if (result.pdf.versions > 1 && barsByPage.size) {
+  if (!fast && result.pdf.versions > 1 && barsByPage.size) {
     const prior = priorRevisionText(mupdf, bytes, result._marks, barsByPage);
     if (prior.characters) result.findings.unshift(finding('PRIOR_REVISION_TEXT', { versions: result.pdf.versions, ...prior }, { lang }));
   }

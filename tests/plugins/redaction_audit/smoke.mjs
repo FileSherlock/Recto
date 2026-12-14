@@ -29,11 +29,16 @@ export async function exercise(page, doc, note) {
       () => !RedactionAudit.state.running && (RedactionAudit.state.reportLang === 'en' || RedactionAudit.state.error !== null),
       { timeout: 60000 }
     );
+    const triageOk = await page.evaluate(async () => {
+      const t = await RedactionAudit.triage();
+      return t && t.command === 'triage' && typeof t.redactor?.tool === 'string';
+    });
+    if (!triageOk) throw new Error('RedactionAudit.triage() failed in browser worker');
   }
   const summary = await page.evaluate(() => {
     if (RedactionAudit.state.nonPdf) return 'audit skipped (image)';
     const r = RedactionAudit.state.report;
-    return `audit ${r.summary.overall} (${r.summary.bars} bars)`;
+    return `audit ${r.summary.overall} (${r.summary.bars} bars, ${r.redactor?.tool || 'unknown'})`;
   });
   note.push(summary);
   await page.evaluate(() => RedactionAudit.close());

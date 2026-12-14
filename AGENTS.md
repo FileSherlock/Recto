@@ -7,6 +7,7 @@ Recto is a PDF editor that runs entirely in the browser, with MuPDF and HarfBuzz
 ```bash
 node tools/recto-cli.mjs schema                        # once: every output field and finding code
 node tools/recto-cli.mjs audit <file.pdf> --compact    # every redaction bar + the document checks
+node tools/recto-cli.mjs triage <path> --compact       # fast zero-text redactor & width-intact check (file or folder)
 node tools/recto-cli.mjs profile <file.pdf> --compact  # how the file was made, what it carries besides the page
 ```
 

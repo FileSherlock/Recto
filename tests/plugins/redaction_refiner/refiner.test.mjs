@@ -993,6 +993,37 @@ test('a bar that left the model while its edges were measured is neither moved n
   assert.equal(box.refineInfo, undefined);
 });
 
+test('multilingual quotes and language hooks: both English “word” and German „Wort“ / «Wort» / ‹Wort› bind cleanly', () => {
+  // English curly quotes: “NAME” flush when opening/closing the bar, spaced when glued to a neighbor word
+  assert.equal(R.punctBindsToward('“', 'left'), true);
+  assert.equal(R.punctBindsToward('”', 'right'), true);
+  assert.equal(R.punctBindsToward('“example”', 'left'), false);
+  assert.equal(R.punctBindsToward('“and', 'right'), false);
+
+  // German low-9 + high-6 quotes: „NAME“ flush around the bar, „Beispiel“ NAME spaced!
+  assert.equal(R.punctBindsToward('„', 'left'), true);
+  assert.equal(R.punctBindsToward('“', 'right'), true);
+  assert.equal(R.punctBindsToward('“,', 'right'), true);
+  assert.equal(R.punctBindsToward('„Beispiel“', 'left'), false);
+
+  // Swiss/French guillemets «…» and ‹…›
+  assert.equal(R.punctBindsToward('«', 'left'), true);
+  assert.equal(R.punctBindsToward('»', 'right'), true);
+  assert.equal(R.punctBindsToward('‹', 'left'), true);
+  assert.equal(R.punctBindsToward('›', 'right'), true);
+
+  // Language hooks: addWords and addAbbreviations
+  R.addWords(['bundesamt', 'verfügung']);
+  assert.equal(R.isWord('Bundesamt'), true);
+  assert.equal(R.isWord('Verfügung'), true);
+
+  assert.equal(R.isSentenceEnd('z.Hd.'), true);
+  R.addAbbreviations(['z.Hd.', 'lic.', 'iur.']);
+  assert.equal(R.isSentenceEnd('z.Hd.'), false);
+  assert.equal(R.isSentenceEnd('lic.'), false);
+  assert.equal(R.isSentenceEnd('iur.'), false);
+});
+
 for (const t of tests) {
   try {
     await t.fn();

@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as fx from '../../cli/fixtures.mjs';
+import { build } from '../../../tools/build.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const WRITER_PATH = path.join(ROOT, 'web/plugins/pdf_editor/engine/pdf-writer.mjs');
@@ -19,7 +20,7 @@ const skip = !fs.existsSync(WRITER_PATH) && 'plugin not installed';
 const { mupdf } = fx;
 const hb = await import('../../../web/vendor/harfbuzz/index.mjs');
 const { auditDocument } = await import('../../../tools/cli/audit.mjs');
-const fontCatalogue = JSON.parse(fs.readFileSync(path.join(ROOT, 'web/generated/fonts.json'), 'utf8'));
+const fontCatalogue = JSON.parse(build({ write: false }).generated['fonts.json']);
 const loadFontBytes = spec => new Uint8Array(fs.readFileSync(path.join(ROOT, 'web/assets/fonts', spec.file)));
 
 function makeUnredactedWithLink() {

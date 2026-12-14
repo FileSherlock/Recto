@@ -6,6 +6,9 @@ import { collectFonts, alphabetOf, fontKey, docInfo, xmpInfo, revisionMarkers, a
          attachments, scripts, layers, thumbnails, structureText, orphans } from './pdf-objects.mjs';
 import { walkPage, pageKind } from './page-walk.mjs';
 import { finding } from './findings.mjs';
+import { redactorSignals, redactorTool } from './redactor.mjs';
+
+export { redactorSignals, redactorTool };
 
 export class CliError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -106,7 +109,8 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
         if (name && !fontIndex.has(fontKey(name))) fontIndex.set(fontKey(name), f);
     const annots = annotations(doc);
 
-    // every page walked once: what each font shows, kinds, the 600-dpi grid
+    // every page walked once (or only selected pages in fast triage mode)
+    const allWalked = deep || pages == null || selected.size === pageCount;
     const seen = new Map();
     const kinds = {};
     const sizes = new Map();
@@ -114,6 +118,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     const perPage = [];
     for (let i = 0; i < pageCount; i++) {
       const number = i + 1;
+      if (!allWalked && !selected.has(number)) continue;
       let page = null;
       try {
         page = doc.loadPage(i);
@@ -168,7 +173,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
       const emptied = f.inked && f.programGlyphs ? f.programGlyphs - f.inked.size : 0;
       const subset = !!f.subset || (!!f.inked && f.programGlyphs > 50 && f.inked.size < 0.5 * f.programGlyphs);
       const parts = partsOf(shown);
-      const residue = subset ? [...alphabet].filter(c => !shown.has(c) && !parts.has(c) && !/\s/u.test(c)).sort() : [];
+      const residue = (subset && allWalked) ? [...alphabet].filter(c => !shown.has(c) && !parts.has(c) && !/\s/u.test(c)).sort() : [];
       return {
         name: f.baseFont, type: f.subtype, cidType: f.cidSubtype ?? null, embedded: !!f.embedded, program: f.fontFile ?? null,
         subset, subsetEvidence: f.subset ? 'tag' : (subset ? 'empty glyphs' : null), encoding: f.encoding ?? null,
@@ -219,10 +224,12 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
 
     const fontSizes = [...sizes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([sizePt, glyphs]) => ({ sizePt, glyphs }));
     const gridShare = gridSamples ? gridHits / gridSamples : 0;
+    const signals = redactorSignals(doc);
     return {
       pdf: { version: doc.getVersion?.() ?? null, pages: pageCount, objects: doc.countObjects(), versions, eofMarkers: marks.eofEnds.length,
              linearized: marks.linearized, encrypted: !doc.getTrailer().get('Encrypt').isNull(), repaired: doc.wasRepaired() },
       producer: producerPath({ info, xmp, gridShare, gridSamples, kinds, pageCount, fonts: fontsOut }),
+      redactor: redactorTool({ info, xmp, signals, redactAnnotCount: redact.length, lang }),
       metadata: { info, xmp },
       pages: { count: pageCount, kinds, checked: perPage.length, list: perPage },
       text: { fontSizes, grid600Share: round(gridShare, 3), gridSamples },
@@ -231,6 +238,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
       attachments: files, layers: lay, thumbnails: thumbs, forms: form, structure: struct, orphans: orph, scripts: js,
       findings,
       _marks: marks,
+      _signals: signals,
     };
   } finally {
     doc.destroy();

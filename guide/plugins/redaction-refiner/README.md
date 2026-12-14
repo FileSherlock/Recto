@@ -101,9 +101,9 @@ the right):
   comma reads differently from each side: `EPSTEIN, ███` has a real space the
   bar must not eat, while `███, and` is flush, because a comma binds to the word
   on its left.
-  - **Closing** `. , ; : ! ? ) ] } » ” … % >` bind left — flush against a bar on
+  - **Closing** `. , ; : ! ? ) ] } » › ” … % >` bind left — flush against a bar on
     their left, one space in from a bar on their right.
-  - **Opening** `( [ { « “ ¿ ¡ <` bind right — the mirror. `<` and `>` are
+  - **Opening** `( [ { « ‹ „ ‚ ¿ ¡ <` bind right — the mirror. `<` and `>` are
     Unicode *math* symbols rather than `\p{P}`, but an email address in angle
     brackets (`Klein <███>`) delimits exactly like a paren, so they join the
     bracket classes instead of falling through to the word rule and losing a
@@ -111,10 +111,11 @@ the right):
   - **Dashes and slashes** `- – — / \ @ & _ ~` bind both ways when glued to a
     word (`co-` and `-conspirators` are one compound, so flush) and neither way
     when standing alone (a spaced dash keeps its space).
-  - **Quotes** `" ' ‘ ’` bind to whichever side carries a word. A quote glued to
+  - **Quotes** `" ' ‘ ’ “` bind to whichever side carries a word. A quote glued to
     a word has already closed it, so the hidden word is separate and a space
-    sits between them (`the "example" ███`). A quote standing alone opens onto
-    the hidden word, so it is flush (`said "███`). Stacked marks are looked
+    sits between them (`the "example" ███`, `„Beispiel“ ███`). A quote standing
+    alone opens or closes onto the hidden word, so it is flush (`said "███`,
+    `“███”`, `„███“`). Stacked marks are looked
     through: the `(` behind the quote in `("███` is not a word, so the quote
     still opens.
 
@@ -218,7 +219,11 @@ the list cannot be loaded the refiner degrades to the punctuation and space
 rules. `python3 tools/dev/words_build.py` rebuilds it — a development script
 that downloads the two source lists; the output is committed, so the site
 itself needs neither the network sources nor Python. The licence notice is
-`words.LICENSE.txt` next to it.
+`words.LICENSE.txt` next to it. Any additional `plugins/*/words*.txt` word
+lists registered in `window.RECTO_ASSETS` by installed language-pack plugins
+are fetched and appended after `words.txt` automatically, and language packs
+may register abbreviations or words via `RedactionRefiner.addAbbreviations` and
+`RedactionRefiner.addWords`.
 
 ## How it attaches
 
@@ -247,7 +252,7 @@ itself needs neither the network sources nor Python. The licence notice is
 - **Manual re-run / inspection** — `window.refineAllRedactions()`,
   `window.refineRedaction(box, { force: true })`, and the pure helpers on
   `window.RedactionRefiner` (`classifyToken`, `completions`, `resolveEdge`,
-  `punctBindsToward`, `facingRun` …).
+  `punctBindsToward`, `facingRun`, `addWords`, `addAbbreviations` …).
   After a run, `box.refineInfo` says what each side was judged to be
   (`punct` / `word` / `fragment`, the token, the completion and its placement,
   `partial` when the bar covers part of the neighbour), which sides a sibling

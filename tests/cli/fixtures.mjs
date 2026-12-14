@@ -176,8 +176,82 @@ export const headerAndRepeatedBars = () => {
   return save(out);
 };
 
+// J: Adobe Acrobat's exact Form-XObject signature ("0 TL", BBox padded by -0.5,
+// negated Matrix, inner +0.5 cm, and page Do shifted -1 pt in X and -1 pt in Y
+// producing Acrobat's distinctive low redaction bar), with metadata stripped.
+export const acrobatLowBarRedaction = () => {
+  const font = arial();
+  const doc = new mupdf.PDFDocument();
+  const res = doc.newDictionary();
+  const fonts = doc.newDictionary();
+  fonts.put('F1', doc.addFont(font));
+  res.put('Font', fonts);
+  const hex = s => [...s].map(c => font.encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('');
+  const [x0, y0, x1, y1] = secretRects()[0];
+  const w = x1 - x0, h = y1 - y0;
+  const pdfY = 842 - y1;
+  const bx0 = x0 - 0.5, by0 = pdfY - 0.5;
+  const fmDict = doc.newDictionary();
+  fmDict.put('Type', doc.newName('XObject'));
+  fmDict.put('Subtype', doc.newName('Form'));
+  fmDict.put('FormType', doc.newInteger(1));
+  const bbox = doc.newArray();
+  for (const v of [bx0, by0, x1 + 0.5, pdfY + h + 0.5]) bbox.push(doc.newReal(v));
+  fmDict.put('BBox', bbox);
+  const mat = doc.newArray();
+  for (const v of [1, 0, 0, 1, -bx0, -by0]) mat.push(doc.newReal(v));
+  fmDict.put('Matrix', mat);
+  fmDict.put('Resources', doc.newDictionary());
+  const fmBody = new TextEncoder().encode(`0 TL\nq\n0 g\nq 1 0 0 1 ${x0} ${pdfY} cm\n0 0 m\n${w} 0 l\n${w} ${h} l\n0 ${h} l\n0 0 l\nf\nQ\nQ\n`);
+  const xo = doc.newDictionary();
+  xo.put('Fm0', doc.addRawStream(fmBody, fmDict));
+  res.put('XObject', xo);
+
+  // Line 1 has "Zoe Quax" excised using exact negative TJ compensation; /Fm0 is placed at (bx0 - 1, by0 - 1).
+  const advThous = Math.round((w / 11) * 1000 * 1000) / 1000;
+  const text = `BT /F1 11 Tf 14 TL 72 760 Td [<${hex('Kontakt: ')}> -${advThous} <${hex(', Basel')}>] TJ T* <${hex(LINES[2])}> Tj ET`;
+  const doFm0 = `q 1 0 0 1 ${bx0 - 1} ${by0 - 1} cm /Fm0 Do Q`;
+  doc.insertPage(-1, doc.addPage(BOX, 0, res, `${text} ${doFm0}`));
+  doc.subsetFonts();
+  return save(doc);
+};
+
+// K: Pdftools / 3-Heights Security Shell Form-XObject signature (wspe_X0 with
+// 2.5 mm = 7.09 pt padded BBox and `1 1 1 RG 0 0 0 rg x y w h re f` body),
+// with metadata stripped.
+export const pdftoolsWspeRedaction = () => {
+  const font = arial();
+  const doc = new mupdf.PDFDocument();
+  const res = doc.newDictionary();
+  const fonts = doc.newDictionary();
+  fonts.put('F1', doc.addFont(font));
+  res.put('Font', fonts);
+  const hex = s => [...s].map(c => font.encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('');
+  const [x0, y0, x1, y1] = secretRects()[0];
+  const w = x1 - x0, h = y1 - y0;
+  const pdfY = 842 - y1;
+  const pad = 7.087;
+  const fmDict = doc.newDictionary();
+  fmDict.put('Type', doc.newName('XObject'));
+  fmDict.put('Subtype', doc.newName('Form'));
+  const bbox = doc.newArray();
+  for (const v of [x0 - pad, pdfY - pad, x1 + pad, pdfY + h + pad]) bbox.push(doc.newReal(v));
+  fmDict.put('BBox', bbox);
+  fmDict.put('Resources', doc.newDictionary());
+  const fmBody = new TextEncoder().encode(`1 1 1 RG 0 0 0 rg ${x0} ${pdfY} ${w} ${h} re f\n`);
+  const xo = doc.newDictionary();
+  xo.put('wspe_X0', doc.addRawStream(fmBody, fmDict));
+  res.put('XObject', xo);
+
+  const advThous = Math.round((w / 11) * 1000 * 1000) / 1000;
+  const text = `BT /F1 11 Tf 14 TL 72 760 Td [<${hex('Kontakt: ')}> -${advThous} <${hex(', Basel')}>] TJ T* <${hex(LINES[2])}> Tj ET`;
+  doc.insertPage(-1, doc.addPage(BOX, 0, res, `${text} q /wspe_X0 Do Q`));
+  doc.subsetFonts();
+  return save(doc);
+};
+
 export const FIXTURES = {
   coveredText, blackOnBlack, appliedRedaction, markedNotApplied,
   incrementalRedaction, scanWithOcr, withMetadata, cleanRedaction,
-  linkOverBar, headerAndRepeatedBars,
+  linkOverBar, headerAndRepeatedBars, acrobatLowBarRedaction, pdftoolsWspeRedaction,
 };

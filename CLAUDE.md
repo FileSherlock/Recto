@@ -19,7 +19,7 @@ node tools/build.mjs                    # the scan: web/plugins/*/plugin.json â†
 node --test "tests/**/*.test.mjs"       # the test suite (node:test, zero dependencies)
 node tests/plugins/<name>/<file>.test.mjs   # one plugin's suite on its own
 node tests/smoke/smoke.mjs              # browser smoke test over every golden document (needs Chrome + ../tol0's puppeteer-core)
-node tools/recto-cli.mjs audit <file.pdf> [--text]   # pre-release check of a PDF's redactions, JSON out (also: profile, schema, help)
+node tools/recto-cli.mjs audit <file.pdf> [--text]   # pre-release check of a PDF's redactions, JSON out (also: triage, profile, schema, help)
 ```
 
 Deploying is publishing `web/` on any static host after `node tools/build.mjs`; `.wasm` must be served as

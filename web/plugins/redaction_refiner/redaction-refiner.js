@@ -83,8 +83,8 @@
   // which would put a phantom space inside each bracket.
   const PUNCT_RE     = /[\p{P}<>]/u;
   const PUNCT_ONLY_RE = /^[\p{P}<>]+$/u;
-  const PUNCT_CLOSE  = /[.,;:!?)\]}»”…%>]/u;
-  const PUNCT_OPEN   = /[([{«“¿¡<]/u;
+  const PUNCT_CLOSE  = /[.,;:!?)\]}»›”…%>]/u;
+  const PUNCT_OPEN   = /[([{«‹„‚¿¡<]/u;
   const PUNCT_MEDIAL = /[-–—/\\@&_~]/u;
 
   // The run of word characters (letters, apostrophes, hyphens) touching the bar:
@@ -130,7 +130,21 @@
   const SNAP_SPREAD_PX = 0.5;
   const STRETCH_MIN_PX = 0.1;
 
-  const DICT_URL = assetURL('plugins/redaction_refiner/words.txt');
+  const DICT_PATH = 'plugins/redaction_refiner/words.txt';
+  const DICT_URL = assetURL(DICT_PATH);
+
+  // Discover any extra word lists shipped in web/plugins/*/words*.txt via
+  // RECTO_ASSETS without naming any optional plugin.
+  function extraWordlistUrls() {
+    const assets = globalThis.RECTO_ASSETS || {};
+    const urls = [];
+    for (const key of Object.keys(assets).sort()) {
+      if (key === DICT_PATH) continue;
+      const m = key.match(/^plugins\/[^/]+\/(words[^/]*\.txt)$/i);
+      if (m && !/licen[cs]e/i.test(m[1])) urls.push(assetURL(key));
+    }
+    return urls;
+  }
 
   // Sentence spacing. A typed memo may put TWO spaces after a sentence-ending
   // mark ("incident.  The same day" — a 9 px gap where a word gap is 5 on the
@@ -149,15 +163,25 @@
   ]);
   const MIN_SENTENCE_SAMPLES = 2;
 
+  function addAbbreviations(words) {
+    for (const raw of words || []) {
+      const w = String(raw).trim().toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      if (w) ABBREVIATIONS.add(w);
+    }
+    return ABBREVIATIONS.size;
+  }
+
   // ── Dictionary ─────────────────────────────────────────────
   // words.txt: one lowercase word per line, most frequent first (see
   // tools/dev/words_build.py). `list` keeps that order for ranking completions; `set` is
   // the membership test.
   const dict = { list: [], set: new Set(), ready: null };
 
-  function fillDictionary(words) {
-    dict.list = [];
-    dict.set = new Set();
+  function fillDictionary(words, append = false) {
+    if (!append) {
+      dict.list = [];
+      dict.set = new Set();
+    }
     for (const raw of words) {
       const w = String(raw).trim().toLowerCase();
       if (!w || w.startsWith('#') || dict.set.has(w)) continue;
@@ -169,22 +193,36 @@
 
   // Replace the dictionary in place (tests / tooling).
   function setDictionary(words) {
-    const n = fillDictionary(words);
+    const n = fillDictionary(words, false);
     dict.ready = Promise.resolve(n);
     return n;
   }
 
-  // Fetch words.txt once. Resolves to the word count (0 when unavailable — the
-  // refiner then degrades to the punctuation/space rules only).
+  // Append entries to the loaded dictionary (language-pack plugins / tooling).
+  function addWords(words) {
+    return fillDictionary(words, true);
+  }
+
+  // Fetch words.txt (and any additional plugin word lists in RECTO_ASSETS) once.
+  // Resolves to the word count (0 when unavailable — the refiner then degrades
+  // to the punctuation/space rules only).
   function loadDictionary(url = DICT_URL) {
     if (dict.ready) return dict.ready;
     dict.ready = (async () => {
       try {
         const resp = await fetch(url);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        fillDictionary((await resp.text()).split(/\r?\n/));
+        fillDictionary((await resp.text()).split(/\r?\n/), false);
       } catch (e) {
         console.warn('[redaction_refiner] word list unavailable —', e?.message || e);
+      }
+      if (url === DICT_URL) {
+        for (const extraUrl of extraWordlistUrls()) {
+          try {
+            const extra = await fetch(extraUrl);
+            if (extra.ok) fillDictionary((await extra.text()).split(/\r?\n/), true);
+          } catch { /* optional language wordlist unavailable */ }
+        }
       }
       return dict.list.length;
     })();
@@ -937,7 +975,7 @@
   window.refineRedaction = refineRedaction;
   window.refineAllRedactions = refineAllRedactions;
   window.RedactionRefiner = {
-    setDictionary, loadDictionary, isWord, completions, hiddenPart, facingToken,
+    setDictionary, addWords, addAbbreviations, loadDictionary, isWord, completions, hiddenPart, facingToken,
     caseOf, classifyToken, rowWords, neighboursFor, isRemnant, rowSpaceWidth, resolveEdge, inkBounds, columnEdges,
     siblingBars, isSentenceEnd, sentenceSpaces,
     facingRun, punctBindsToward,

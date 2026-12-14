@@ -12,11 +12,11 @@
 export const SUBSET_TAG = /^[A-Z]{6}\+/;
 const NON_CHAR = /[\u0000-\u001f\u007f-\u009f\ud800-\udfff\ufffd-\uffff]/;
 
-const isNull = o => !o || o.isNull();
+export const isNull = o => !o || o.isNull();
 export const nameOf = o => (!isNull(o) && o.isName()) ? o.asName() : null;
 export const numOf = o => (!isNull(o) && o.isNumber()) ? o.asNumber() : null;
 export const strOf = o => (!isNull(o) && o.isString()) ? o.asString() : null;
-const objNum = o => (!isNull(o) && o.isIndirect()) ? o.asIndirect() : null;
+export const objNum = o => (!isNull(o) && o.isIndirect()) ? o.asIndirect() : null;
 
 // A stream's decoded bytes, copied out of the wasm heap.
 export function streamBytes(obj) {
@@ -24,7 +24,7 @@ export function streamBytes(obj) {
   try { return buf.asUint8Array().slice(); } finally { buf.destroy(); }
 }
 
-const latin1 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return s; };
+export const latin1 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return s; };
 
 // ── ToUnicode CMaps ─────────────────────────────────────────────────────────
 
@@ -322,7 +322,7 @@ export const alphabetOf = rec => rec.inked ?? new Set(rec.chars.keys());
 
 // Visit every resource dictionary a page reaches (Form XObjects, patterns,
 // Type3 fonts and annotation appearances included), once each.
-function forEachResources(doc, visit) {
+export function forEachResources(doc, visit) {
   const seen = new Set();
   const walk = (res, depth) => {
     if (isNull(res) || depth > 16 || !res.isDictionary()) return;
