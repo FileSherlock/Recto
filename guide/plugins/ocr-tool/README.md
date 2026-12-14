@@ -113,7 +113,7 @@ read that fails the check.
 `web/plugins/ocr_tool/engine/` (`core.js`, `ocr.js`, `ocr-engine.js`,
 `blindocr.js`, `render.js`, `set-fonts.js`, `hypothesis.js`, `ftraster.js`) and
 `web/plugins/ocr_tool/glyphs/` (`glyphs.bin` + the `index.json` that lists it)
-are **verbatim copies** from the external `tol0` repo (`Desktop/tol0`, the certified port of the older
+are **verbatim copies** from the external `tol0` repo (`../tol0`, the certified port of the older
 `char_training`), where the reader is developed and certified against a
 multi-document corpus gate. **Never edit those copies
 here.** The workflow:
@@ -420,7 +420,7 @@ its HarfBuzz widths when offered.
 
 ## Measuring it: the evaluation harness
 
-`~/Desktop/recto-eval`, a repository of its own beside Recto and tol0 (kept out
+`../recto-eval`, a repository of its own beside Recto and tol0 (kept out
 of Recto so this one stays small), scores what this plugin makes of a read —
 letters and word spaces against tol0's checked transcripts, faces, styles,
 sizes, underline, colour, paragraphs and redaction bars against synthetic pages

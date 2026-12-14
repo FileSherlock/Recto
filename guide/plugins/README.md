@@ -95,7 +95,7 @@ anything to work on.
 |---|---|---|---|
 | `redaction_matching` | [redaction-matching/](redaction-matching/) | Candidate-name → redaction-bar width matching in the bar's own face; owns the *Name matching* panel (the selected bar's fits, a name field, the bar's format, a starts-with / ends-with filter, the name lists). Names that tie on width are all listed — click one or press `[` / `]` to choose the bar's label; page-pixel verdicts (`✓ ✗ –`) rank them when a hypothesis tester is present. Two bars that are one name (a space apart, or split over a line break) are read as one person: first name on one bar, last name on the other | The name lists, `web/plugins/redaction_matching/names.json` (People) and `contacts-businesses.json` (Businesses), fetched once |
 
-- **Developed in its own repository**, `redaction-matching` (`Desktop/redaction-matching`, beside
+- **Developed in its own repository**, `redaction-matching` (`../redaction-matching`, beside
   this one, like tol0). `web/plugins/redaction_matching/`, `tests/plugins/redaction_matching/` and
   `guide/plugins/redaction-matching/` are verbatim copies of its folders at the same paths, synced
   in by its `npm run sync:recto` — edit them there, never in this repo; the sync refuses to
