@@ -118,6 +118,157 @@ async function hvFace(set) {
   const loading = st ? pvFaces.get(pvFaceUrl(st.family, st.bold, st.italic)) : null;
   if (loading instanceof Promise) await loading;
 }
+// The set a hidden name is drawn in: the glyph's beside the bar (the left
+// one's, else the right one's) while the bar has that glyph's weight and
+// slant. The bar's own style decides where they differ: the connect step
+// gives a bar after a bold "From:" the face of the value, not the label's
+// (embedded_text_viewer/etv-fetch.js valueFaceFor), and the Text panel lets a
+// person say otherwise. Then the set is the other neighbour's, if that has
+// the style, else the page's own for it (pvSetsForBox).
+function hvNameSet(box, leftChars, rightChars, setInfo) {
+  const setAt = c => (c?.cp.src && setInfo.byName.get(c.cp.src)) || setInfo.primary;
+  const beside = [leftChars[leftChars.length - 1], rightChars[0]].filter(Boolean).map(setAt);
+  const first = beside[0] || setInfo.primary;
+  const styled = set => { const st = pvStyleOf(set); return !st || (!!st.bold === !!box.bold && !!st.italic === !!box.italic); };
+  const hit = [first, ...beside].find(styled);
+  if (hit) return hit;
+  const own = pvSetsForBox({ page: box.page, x: box.x, y: box.y, w: box.w, h: box.h, text: '',
+    fontFamily: pvStyleOf(first).family, sizePt: first.sizePx / GEO.docPxPerPt(), bold: !!box.bold, italic: !!box.italic });
+  return own?.primary || first;
+}
+// Did the producer kern a family? Asked where the law of the bar's set has no
+// evidence: kerned is then false by default (producerMetrics: kernable 0), and
+// an e-mail whose only kerned pair is the "ff" under the bar was laid plain,
+// 0.34 px off. The family's other sets say: its pairs as the page (else the
+// document) shows them against the face's table — the slope is 1 where it
+// kerned, 0 where not. A bold "To:" on the row above is enough. undefined
+// with no pair to look at.
+async function hvFamilyKerned(pageNum, family) {
+  const tables = new Map();
+  const slope = async boxes => {
+    let xy = 0, xx = 0;
+    for (const b of boxes) {
+      const entries = (b.ocr.entries || []).filter(e => e.ch !== '□');
+      for (let k = 1; k < entries.length; k++) {
+        const a = entries[k - 1], c = entries[k], name = c.src || b.ocr.font.split('+')[0];
+        if (c.i !== a.i + 1 || (a.src || null) !== (c.src || null)) continue;
+        const st = pvSetStyle(name);
+        if (st?.family !== family) continue;
+        if (!tables.has(name)) tables.set(name, (await window.FontCatalog?.metrics?.(family, st.bold, st.italic, b.sizePt * GEO.docPxPerPt()))?.kern || {});
+        const kern = tables.get(name)[a.ch + c.ch];
+        if (!kern || Math.abs(kern) < 0.25) continue;
+        xy += kern * (c.pen - a.pen - a.adv); xx += kern * kern;
+      }
+    }
+    return xx ? xy / xx : null;
+  };
+  const read = utbState.boxes.filter(b => b.type === 'ocr' && b.ocr?.font && (b.ocr.trusted ?? b.ocr.clean));
+  const here = await slope(read.filter(b => b.page === pageNum));
+  const s = here ?? await slope(read.filter(b => b.page !== pageNum));
+  return s == null ? undefined : s >= 0.5;
+}
+// The law the page's producer laid that set with (pixel-view.js pvLaw):
+// advances rounded as the PDF rounds them, and the face's kern pairs where
+// the producer kerned — the bar's own Pair kerning once someone chose it.
+// null until a law is known. The face's kern table is awaited.
+async function hvLaw(box, span, set) {
+  const page = pvPageLaw(span, set);
+  if (!page) return null;
+  const seen = window.ocrProducerFor?.(box.page, set.name)?.kernable > 0;
+  const kerning = box.kerningAuto === false ? !!box.kerning
+    : seen ? !!page.kerned : await hvFamilyKerned(box.page, pvStyleOf(set)?.family) ?? !!page.kerned;
+  const asked = { page: box.page, fontFamily: span.fontFamily, kerning, kerningAuto: true };
+  pvLaw(asked, set);                                        // starts the table's load
+  await Promise.allSettled([...pvKernTables.values()].filter(t => t instanceof Promise));
+  return pvLaw(asked, set);
+}
+
+// ── Kerning beside a space ──
+// The faces kern with the space too — Times draws A, T, V, W and Y closer
+// after one (" A" −0.88 px at 16 px) and the space closer after P — and a
+// producer that shapes whole lines applies it: "28 Aug" on an e-mail stands
+// 0.88 px tighter than 28, a space, Aug. The kern table of the law
+// (FontCatalog.metrics) has no pair with a space, so these come from the
+// shaper, once per face and size: Map " A" | "P " → px, plain.
+const hvSpaceKerns = new Map();   // `${family}|b|i|sizePx` → Promise<Map>
+const HV_KERN_CHARS = [...Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i)), ...'“”‘’–—…', ...Array.from({ length: 64 }, (_, i) => String.fromCharCode(192 + i))];
+function hvSpacePairs(set) {
+  const st = pvStyleOf(set);
+  if (!st || typeof Shaping === 'undefined') return Promise.resolve(new Map());
+  const key = `${st.family}|${st.bold ? 1 : 0}|${st.italic ? 1 : 0}|${set.sizePx}`;
+  if (!hvSpaceKerns.has(key)) hvSpaceKerns.set(key, (async () => {
+    const strings = [' ', ...HV_KERN_CHARS.flatMap(c => [c, ` ${c}`, `${c} `])], out = new Map();
+    const r = await Shaping.widths({ strings, family: st.family, bold: !!st.bold, italic: !!st.italic,
+      size: set.sizePx / GEO.docPxPerPt(), scale: GEO.docScale(), kerning: true, ligatures: false, space_width: null });
+    const w = new Map(strings.map((t, k) => [t, r?.results?.[k]?.width]));
+    for (const [t, v] of w) {
+      if (t.length !== 2) continue;
+      const k = v - w.get(t[0]) - w.get(t[1]);
+      if (Number.isFinite(k) && Math.abs(k) > 1e-3) out.set(t, k);
+    }
+    return out;
+  })().catch(() => new Map()));
+  return hvSpaceKerns.get(key);
+}
+// Did THIS page's producer kern beside spaces? Its open word gaps say: where
+// a pair with a space is kerned by the face, the gap is either the line's
+// space or the line's space and the pair. Cached per law; without a vote a
+// producer that kerned its words is taken to have kerned its lines.
+const hvSpaceVotes = new WeakMap();
+function hvKernsSpaces(pageNum, set, law, pairs) {
+  if (hvSpaceVotes.has(law)) return hvSpaceVotes.get(law);
+  let yes = 0, no = 0;
+  for (const b of utbState.boxes) {
+    if (b.type !== 'ocr' || b.page !== pageNum || !(b.ocr?.trusted ?? b.ocr?.clean) || !b.baseCharPositions) continue;
+    const words = RedactionRefiner.rowWords([b]).map(w => ({ text: w.text, pens: ocrWordPens(b, w.x0, w.x1) }));
+    const gaps = [];
+    for (let k = 1; k < words.length; k++) {
+      const a = words[k - 1], c = words[k];
+      if (!a.pens || !c.pens || a.pens.set !== set.name || c.pens.set !== set.name) continue;
+      gaps.push({ w: c.pens.x0 - a.pens.x1, kern: (pairs.get(`${a.text[a.text.length - 1]} `) || 0) + (pairs.get(` ${c.text[0]}`) || 0) });
+    }
+    const plain = gaps.filter(g => Math.abs(g.kern) < 1e-3).map(g => g.w).sort((x, y) => x - y);
+    if (plain.length < 2) continue;
+    const space = plain[plain.length >> 1];
+    for (const g of gaps) {
+      if (Math.abs(g.kern) < 0.2 || Math.abs(g.w - space) > 1.5) continue;       // a wide gap is two spaces or a tab
+      if (Math.abs(g.w - space - g.kern) < Math.abs(g.w - space)) yes++; else no++;
+    }
+  }
+  const says = yes + no ? yes > no : !!law.kerned;
+  hvSpaceVotes.set(law, says);
+  return says;
+}
+// Everything kerning adds to a text between its neighbours, px on the page:
+//   inside(t)  the pairs with the spaces between its own words
+//   before(t)  between the left neighbour and the text: "28 " and " A" over a
+//              space, "(T" where they touch
+//   after(t)   the same on its right
+// The refiner's edges are one plain space from the neighbours' ends, so what
+// is kerned in those gaps is the text's to carry. Zero without a law, and on
+// a side whose edge is the bar's ink or a guess (a fragment's letters).
+async function hvKerning(box, span, set, law, left, right) {
+  const none = { inside: () => 0, before: () => 0, after: () => 0 };
+  if (!law) return none;
+  const kerned = law.kern?.size ? law.kern : null;
+  const plain = kerned || law.kerned ? await hvSpacePairs(set) : new Map();
+  const own = window.ocrProducerFor?.(box.page, set.name) || pvPageLaw(span, set) || law;
+  const spaces = kerned && plain.size && hvKernsSpaces(box.page, set, own, plain) ? plain : null;
+  const sp = pair => { const k = spaces?.get(pair); return k ? OCRRender.lawAdv(k, set.sizePx, law) : 0; };
+  const touch = pair => kerned?.get(pair) || 0;
+  const ri = box.refineInfo, leftCh = left?.cp.c || '', rightCh = right?.cp.c || '';
+  // a change of face is a change of run, and nothing kerns across it: the
+  // space after a bold "Date:" is the label's, "Wed" starts plain after it
+  const sameRun = c => !c?.cp.src || c.cp.src === set.name;
+  const spaced = s => s && (s.kind === 'word' || s.kind === 'punct') && s.space > 0;
+  const touching = s => s && s.kind === 'punct' && s.space === 0;
+  return {
+    inside: t => { let k = 0; for (let i = 0; i < t.length; i++) if (t[i] === ' ') k += (i ? sp(`${t[i - 1]} `) : 0) + (i + 1 < t.length ? sp(` ${t[i + 1]}`) : 0); return k; },
+    before: t => !sameRun(left) ? 0 : spaced(ri?.left) ? sp(`${leftCh} `) + sp(` ${t[0]}`) : touching(ri?.left) ? touch(leftCh + t[0]) : 0,
+    after: t => !sameRun(right) ? 0 : spaced(ri?.right) ? sp(`${t[t.length - 1]} `) + sp(` ${rightCh}`) : touching(ri?.right) ? touch(t[t.length - 1] + rightCh) : 0,
+  };
+}
+
 // The gap a name leaves to its neighbour on one side, page px: the
 // refiner's verdict there — how far from the neighbour's ink it put the
 // bar's edge: a space; two after a sentence on a page that spaces its
@@ -149,19 +300,18 @@ async function ocrTestHypothesis(box, name) {
   if (!info || !info.det) return hvReason(box, 'page raster not ready (or not 1:1 with the viewBox)');
   const sx = (state.pageWidth || info.page.w) / info.page.w;
 
-  // the face that drew the glyph next to the bar decides the hidden name's set
   const leftChars = nb.left ? hvWordChars(nb.left) : [];
   const rightChars = nb.right ? hvWordChars(nb.right) : [];
-  const adj = leftChars.length ? leftChars[leftChars.length - 1].cp : rightChars.length ? rightChars[0].cp : null;
-  const set = (adj?.src && setInfo.byName.get(adj.src)) || setInfo.primary;
+  const set = hvNameSet(box, leftChars, rightChars, setInfo);
 
   const ri = box.refineInfo;
   const spaceLine = await hvRowSpace(box, span, set, sx, nb.spans);
   // a side the refiner put at the bar's ink has a neighbour that is not the
   // name's (a label a tab stop away: "From:" 50 px before its field) — no pen
   // from it; the name was drawn a space after the label and contradicted
-  const penLeft = leftChars.length && ri?.left?.kind !== 'ink' ? leftChars[leftChars.length - 1].x1 / sx : null;
-  const penRight = rightChars.length && ri?.right?.kind !== 'ink' ? rightChars[0].x0 / sx : null;
+  // (the refiner's anchor where it has one: the neighbour's solved end, ocrWordPens)
+  const penLeft = leftChars.length && ri?.left?.kind !== 'ink' ? (ri?.left?.inkEdge ?? leftChars[leftChars.length - 1].x1) / sx : null;
+  const penRight = rightChars.length && ri?.right?.kind !== 'ink' ? (ri?.right?.inkEdge ?? rightChars[0].x0) / sx : null;
   if (penLeft == null && penRight == null) return hvReason(box, 'no pen on either side');
   // the gap the name leaves to each neighbour (hvGap): the refiner's verdict,
   // else a space, or none where the neighbour is punctuation that touches
@@ -201,6 +351,12 @@ async function ocrTestHypothesis(box, name) {
     spaceLine: spaceLine / sx, penLeft, penRight, gapLeft, gapRight, top: span.ocr.top, bot: span.ocr.bot,
     metrics: hvKernTable(box.page, span.ocr.spaceAdv || spaceLine / sx) };
   const text = typeof utbApplyCase === 'function' ? utbApplyCase(name, box.uppercase) : box.uppercase ? name.toUpperCase() : name;
+  // the law lays the name's own pairs; what is kerned across the gaps moves
+  // where it starts and ends
+  const law = await hvLaw(box, span, set);
+  if (law) line.metrics = law;
+  const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
+  if (text) { line.gapLeft += kerning.before(text); line.gapRight += kerning.after(text); }
   const v = OCRHypothesis.testHypothesis(info.page, info.det, set, line, boxObj, text,
     { quant: span.ocr.quant ? pvQuant(info) : null, explained });
   hypothesisView.reasons.delete(box.id);
@@ -216,14 +372,18 @@ window.OCRHypothesisView = hypothesisView;
 // → Promise<{ widths: (number|null)[], face } | null>, consumed by
 // redaction_matching after its HarfBuzz measurement. The strings are laid
 // out in the reader's glyph set for the bar's row — the face that drew the
-// page, glyph by glyph at its own advances (the set's, or the producer's
-// build's where they differ: LAWS §6). Laid out PLAIN — no page metrics:
-// the measured kern table is for placing glyphs on the page and widened
-// every name's miss on the memos — with the row space (hvRowSpace: the
+// page, glyph by glyph — under the law the page's producer laid it with once
+// that is learned (hvLaw): its advances as the PDF rounds them, its kerning.
+// Laid plain, "Text Wording" on a kerned Times e-mail measured up to 1.75 px
+// wide of itself (Te, Wo, Av, Yo). Until a law is known, and for a set the
+// page certified nothing in, the plain advances stand. This is the producer's
+// law, the face's own table; the kern table hvKernTable measures from the
+// page's pens is for placing glyphs on the page and widened every name's miss
+// on the memos. Words are spaced with the row space (hvRowSpace: the
 // refiner's, the space the bar was derived with, so the two are the same
-// measure). On the memos this agrees with HarfBuzz to the font unit once
-// HarfBuzz stops forming ligatures (RICHARD BARNETT, LESLEY GROFF: 0.5 px
-// short with them).
+// measure). Plain, this agrees with HarfBuzz to the font unit once HarfBuzz
+// stops forming ligatures (RICHARD BARNETT, LESLEY GROFF: 0.5 px short with
+// them).
 // Widths are returned in viewBox px like box.w. A string with a glyph the
 // set lacks gets null; the whole call is null when the row has no reader
 // line or no set is loaded.
@@ -239,17 +399,54 @@ async function ocrMeasureWidths(box, strings) {
   if (!setInfo) return null;
   const leftChars = nb.left ? hvWordChars(nb.left) : [];
   const rightChars = nb.right ? hvWordChars(nb.right) : [];
-  const adj = leftChars.length ? leftChars[leftChars.length - 1].cp : rightChars.length ? rightChars[0].cp : null;
-  const set = (adj?.src && setInfo.byName.get(adj.src)) || setInfo.primary;
+  const set = hvNameSet(box, leftChars, rightChars, setInfo);
   // viewBox px per page px: the OCR boxes were scaled by this when created
   const info = pvPageInfo(box.page);
   const sx = info ? (state.pageWidth || info.page.w) / info.page.w : 1;
   const space = await hvRowSpace(box, span, set, sx, nb.spans);
+  const law = await hvLaw(box, span, set);
+  const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
   const widths = strings.map(s => {
     const text = typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s);
-    const lay = OCRRender.layoutLine(set, text, 0, { spaceAdv: space / sx });
-    return lay.missing.length ? null : lay.advanceW * sx;
+    const lay = OCRRender.layoutLine(set, text, 0, { spaceAdv: space / sx, metrics: law });
+    return lay.missing.length ? null : (lay.advanceW + (text ? kerning.inside(text) + kerning.before(text) + kerning.after(text) : 0)) * sx;
   });
   return { widths, face: set.name };
 }
 window.ocrMeasureWidths = ocrMeasureWidths;
+
+// ── The anchor seam: window.ocrWordPens(span, x0, x1) ──────────────────
+// → { x0, x1, slack, set } | null, viewBox px: where the word at x0…x1 of a reader
+// line truly starts and ends, consumed by redaction_refiner for the two words
+// a bar is measured between. The page shows every pen snapped to the ¼-px
+// lattice, so an edge read from one glyph is off by up to ⅛ px — two of them
+// by ¼. The word's other glyphs say more: the producer laid them from ONE
+// start by its law, each snap leaves an interval of ¼ px for that start, and
+// the start lies where they all overlap. Its middle is taken; slack is half
+// its width, what the word leaves open. null where the page taught no law for
+// the set, where the word mixes sets, or where no start lays every glyph (a
+// word the law cannot write: LAWS §10) — its pens stand as read.
+// Works from the read alone (box.ocr.entries): the refiner runs before any
+// glyph set is loaded.
+const HV_HALF_SNAP = 0.125;
+function ocrWordPens(span, x0, x1) {
+  const entries = (span?.ocr?.entries || []).filter(e => e.ch !== '□');
+  if (typeof OCRRender === 'undefined' || !span?.ocr?.font || !entries.length || !span.baseCharPositions?.length) return null;
+  const sx = entries[0].pen ? (span.x + span.baseCharPositions[0].x) / entries[0].pen : 1;   // viewBox px per page px
+  const word = entries.filter(e => e.pen * sx > x0 - 0.01 && e.pen * sx < x1 - 0.01);
+  const name = word[0]?.src || span.ocr.font.split('+')[0];
+  if (!word.length || word.some(e => (e.src || name) !== name)) return null;
+  const law = window.ocrProducerFor?.(span.page, name);
+  if (!law?.setSizePx) return null;
+  let lo = -Infinity, hi = Infinity, at = 0;
+  word.forEach((e, k) => {
+    if (k && law.kern) at += law.kern.get(word[k - 1].ch + e.ch) || 0;
+    lo = Math.max(lo, e.pen - HV_HALF_SNAP - at);
+    hi = Math.min(hi, e.pen + HV_HALF_SNAP - at);
+    at += law.adv?.get(e.ch) ?? OCRRender.lawAdv(e.adv, law.setSizePx, law);
+  });
+  if (hi < lo - 1e-6) return null;
+  const start = (lo + hi) / 2;
+  return { x0: start * sx, x1: (start + at) * sx, slack: Math.max(0, hi - lo) / 2 * sx, set: name };
+}
+window.ocrWordPens = ocrWordPens;

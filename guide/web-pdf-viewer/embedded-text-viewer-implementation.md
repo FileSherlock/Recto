@@ -61,7 +61,7 @@ Two tiers keep huge documents affordable. **Lean** spans (text, geometry, size, 
   page's face outranks).
 - **`window.etvSpanCache`** — read-only view of the lean cache (`complete() / anyText() /
   hasPage(p) / isHydrated(p) / spansFor(p)`) for plugins that scan the whole document's text.
-- **`utbConnectRedactionsToLines()`** — Links redaction boxes to their overlapping text lines by snapping `lineId`, `y`, and `h`, and lets the bar adopt the line's face, size and style. Emits the generic `redactions:connected` event when done.
+- **`utbConnectRedactionsToLines()`** — Links redaction boxes to their overlapping text lines by snapping `lineId`, `y`, and `h`, and lets the bar adopt the face, size and style of the line's piece nearest to it. A bold or italic label is the exception (`From:` before the bar): the bar takes the face of what the label labels — the text after the bar on its row, else the face the page sets most often after such a label, else the label's upright and regular (`valueFaceFor`). Emits the generic `redactions:connected` event when done.
 - **`document:loaded` subscription** — resets the hydrated set (the core reset `utbState`),
   invalidates the cache if the hash changed, kicks the background loop, and re-hydrates
   whatever page is on screen. The first page renders before `document:loaded` arrives, so

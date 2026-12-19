@@ -320,7 +320,7 @@ async function ocrLearnProducer(pageNum, res) {
     if (hash !== state.docHash) return;                 // the document changed while the table was fetched
     const m = await ocrProducerMetrics(lines, { sizePx, kernTable: table, spaceAdv: res.spaceAdv ?? null });
     if (hash !== state.docHash) return;                 // … or while the law was learned
-    m.set = name; m.family = family; m.tableKnown = !!table;
+    m.set = name; m.setSizePx = sizePx; m.family = family; m.tableKnown = !!table;
     ocrProducer.set(ocrProducerKey(pageNum, name), m);
     learned++;
   }
@@ -332,6 +332,7 @@ async function ocrLearnProducer(pageNum, res) {
     else if (typeof renderBox === 'function')
       for (const b of utbState.boxes) if (b.page === pageNum && b.kerningAuto) renderBox(b);
     window.syncToolbarToSelection?.();
+    window.PDFHooks?.emit('producer:learned', { page: pageNum });
   }
 }
 

@@ -98,6 +98,13 @@
   // neighbour's spaced edge this close to the ink still places the bar
   const INK_RIM_PX = 2;
 
+  // The black covers the hidden text, so it also counts the spaces beside it
+  // (spacesByInk). Over 2,000 bars with a known text (recto-eval bars.mjs), an
+  // edge with the right number of spaces lay at most half a pixel outside the
+  // black; one that missed a space lay 0.9–2 px outside. The detector may put
+  // the black's edge a pixel and a half inside the box's: only past that.
+  const UNCOVERED_PX = 1.51;
+
   // A neighbour whose glyphs run further than this under the bar was read
   // from a sliver: its pen is evidence, but not lattice-exact. (A detector
   // column plus a glyph's side bearing is under 2 px; a comma the redactor's
@@ -583,6 +590,10 @@
         right = w;
       }
     }
+    // where a reader knows the two words' true ends (its ocrWordPens: solved
+    // from all their glyphs), they are the anchors, not the snapped pens
+    if (source === 'ocr' && typeof window.ocrWordPens === 'function')
+      for (const w of [left, right]) if (w) w.pens = window.ocrWordPens(w.span, w.x0, w.x1);
     return { left, right, remnants, reach, blocked, source, spans };
   }
 
@@ -702,30 +713,29 @@
     const text = word.text;
     const run = facingRun(text, side);
     const facing = side === 'left' ? run[run.length - 1] : run[0];
-    const inkEdge = side === 'left' ? word.x1 : word.x0;
+    const at = word.pens || word;
+    const inkEdge = side === 'left' ? at.x1 : at.x0;
     const token = facingToken(text, side);
+    const natural = await naturalSpaceWidth(word.span);
+    const space = rowSpaceWidth(spans, natural);
     // Read from a sliver (the bar covers part of it): evidence, not exact.
     const partial = (word.under || 0) > PARTIAL_UNDER_PX;
 
     if (isPunct(facing)) {
       if (punctBindsToward(run, side)) {
         return { edge: inkEdge, wordEdge: inkEdge, kind: 'punct', reason: 'abuts',
-                 token: facing, inkEdge, space: 0, partial };
+                 token: facing, inkEdge, space: 0, rowSpace: space, partial };
       }
       // The mark belongs to the text behind it, so a real space separates it
       // from the hidden word — sized like any other inter-word space on the
       // row; two of them when the mark ends a sentence and the page spaces
       // sentences that way ("plane. [Bledsoe] said").
-      const natural = await naturalSpaceWidth(word.span);
-      const space = rowSpaceWidth(spans, natural);
       const spaces = side === 'left' && isSentenceEnd(run) ? sentenceSpaces(box.page, word.span.type) : 1;
       const edge = side === 'left' ? inkEdge + space * spaces : inkEdge - space;
       return { edge, wordEdge: edge, kind: 'punct', reason: 'spaced',
                token: facing, inkEdge, space, spaces, partial };
     }
 
-    const natural = await naturalSpaceWidth(word.span);
-    const space = rowSpaceWidth(spans, natural);
     const wordEdge = side === 'left' ? inkEdge + space : inkEdge - space;
     const cls = classifyToken(token, side, { caps: capsRow(spans) });
     const base = { wordEdge, token, inkEdge, space, reason: cls.reason, partial };
@@ -755,7 +765,7 @@
   }
 
   function signatureOf(nb) {
-    const w = (x) => (x ? `${x.text}@${x.x0.toFixed(2)}-${x.x1.toFixed(2)}` : '-');
+    const w = (x) => { const at = x && (x.pens || x); return x ? `${x.text}@${at.x0.toFixed(3)}-${at.x1.toFixed(3)}` : '-'; };
     const r = nb.remnants.map((x) => `${x.side[0]}:${x.text}`).join(',');
     const b = `${nb.blocked.left ? 'L' : ''}${nb.blocked.right ? 'R' : ''}`;
     return `${nb.source}|${w(nb.left)}|${w(nb.right)}|${r}|${b}|${dict.list.length}`;
@@ -786,6 +796,31 @@
       return v.length >= 4 && Math.abs(v[0] - v[1]) > 40 ? v[1] : v[0];
     };
     return { x0: agreed(starts, -1), x1: Math.min(agreed(ends, 1), pw - 24) };
+  }
+
+  // How many spaces stand between the neighbour and the hidden text: the rules
+  // above say what is usual (a mark touches, a word is one space away, a
+  // sentence perhaps two), the black says what is there. The bar covers its
+  // text, so text that began at an edge more than UNCOVERED_PX outside the
+  // black would show: there is one more space ("thanks, [Lesley] :)", "with
+  // [Nick's]  equipment") — if with it the black reaches the edge; a tab stop
+  // is not a space (inkBounds). And where two spaces were taken after a
+  // sentence but the black covers the second one whole, there was one
+  // ("addressee. [It is]" in a disclaimer under an e-mail typed with two). A
+  // second space between two words is a guess, though (`unsure`, never exact):
+  // a comma the black touches and swallowed is as wide as a space. A sliver of
+  // the name past the black (reach) says nothing about spaces.
+  function spacesByInk(box, e, side, reach = null) {
+    if (!box.ink || !e || (e.kind !== 'word' && e.kind !== 'punct') || reach?.[side] != null) return e;
+    const space = e.space || e.rowSpace;
+    if (!(space > 0)) return e;
+    const covered = side === 'left' ? e.edge - box.ink.x0 : box.ink.x1 - e.edge;   // black past the edge
+    const n = e.spaces ?? (e.space > 0 ? 1 : 0);
+    const by = covered < -UNCOVERED_PX && covered + space >= 0 ? 1 : n >= 2 && covered >= space ? -1 : 0;
+    if (!by) return e;
+    const edge = e.edge + (side === 'left' ? by : -by) * space;
+    return { ...e, edge, wordEdge: edge, space, spaces: n + by, reason: by > 0 ? 'one-more-space' : 'one-space-less',
+      unsure: by > 0 && n > 0 };
   }
 
   // A detected bar knows its black ink (box.ink, the reader's object; a bar
@@ -850,8 +885,8 @@
     }
 
     const bounds = inkBounds(box,
-      nb.left ? await resolveEdge(box, nb.left, 'left', nb.spans) : null,
-      nb.right ? await resolveEdge(box, nb.right, 'right', nb.spans) : null, nb.reach);
+      nb.left ? spacesByInk(box, await resolveEdge(box, nb.left, 'left', nb.spans), 'left', nb.reach) : null,
+      nb.right ? spacesByInk(box, await resolveEdge(box, nb.right, 'right', nb.spans), 'right', nb.reach) : null, nb.reach);
     const { left, right } = bounds;
     if (gone()) return false;
 
@@ -885,8 +920,11 @@
       // from a neighbour the bar partly covers, nor one that is the ink's, nor
       // one set by a fragment — its hidden letters are the most frequent
       // completion, a guess ("…nd time" is "and" though the page said "second").
-      exact: nb.source === 'ocr' && !!left && !!right && !left.partial && !right.partial &&
+      exact: nb.source === 'ocr' && !!left && !!right && !left.partial && !right.partial && !left.unsure && !right.unsure &&
         left.kind !== 'ink' && right.kind !== 'ink' && left.kind !== 'fragment' && right.kind !== 'fragment',
+      // what the two anchors leave open together, px; absent where one is a
+      // pen as read, off by up to an eighth of a pixel
+      ...(nb.left?.pens && nb.right?.pens ? { slack: nb.left.pens.slack + nb.right.pens.slack } : {}),
     };
     box._refine = { sig, source: nb.source, x: box.x, w: box.w };
     if (changed && typeof renderBox === 'function') renderBox(box);
@@ -908,7 +946,7 @@
   // used to lose B's comma behind A's painted edge).
   async function refineAllRedactions(opts = {}) {
     if (typeof utbState === 'undefined') return;
-    const boxes = utbState.boxes.filter((b) => b.type === 'redaction')
+    const boxes = utbState.boxes.filter((b) => b.type === 'redaction' && (!opts.pages || opts.pages.has(b.page)))
       .sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
     let changed = false;
     const held = new Set();
@@ -960,12 +998,40 @@
     }, 400);
   }
 
+  const learned = new Set();
+  let learnedTimer = null;
+  async function refineLearned() {
+    const pages = new Set(learned);
+    learned.clear();
+    if (typeof utbState === 'undefined') return;
+    const bars = utbState.boxes.filter((b) => b.type === 'redaction' && pages.has(b.page) && b._refine);
+    if (!bars.length) return;                          // not refined yet: the coming run finds the law there
+    await refineAllRedactions({ skipWidths: true, pages });
+    // the law changes the names' widths even where it moves no edge
+    for (const b of bars) {
+      if (utbState.getBox?.(b.id) !== b) continue;
+      if (typeof calculateWidthsForRedaction === 'function') await calculateWidthsForRedaction(b.id);
+    }
+  }
+
   // Run whenever redactions have just been (re)connected to their text lines —
   // this fires on the span-load path (per hydrated page) and after an OCR pass.
   if (window.PDFHooks) {
     PDFHooks.on('redactions:connected', () => refineAllRedactions({ skipWidths: true }));
+    // The reader learned how a page's producer laid its text, after the bars
+    // were refined: the anchors can be solved now (ocrWordPens) and the names
+    // laid by that law. Pages arrive one by one, each a moment after its boxes;
+    // those that arrived together are done together.
+    PDFHooks.on('producer:learned', ({ page } = {}) => {
+      if (page == null) return;
+      learned.add(page);
+      clearTimeout(learnedTimer);
+      learnedTimer = setTimeout(refineLearned, 150);
+    });
     // another document: the bars still waiting were the old one's (ids repeat)
     PDFHooks.on('document:opening', () => {
+      learned.clear();
+      clearTimeout(learnedTimer);
       waiting.clear();
       if (waitTimer) { clearInterval(waitTimer); waitTimer = null; }
     });
@@ -976,7 +1042,7 @@
   window.refineAllRedactions = refineAllRedactions;
   window.RedactionRefiner = {
     setDictionary, addWords, addAbbreviations, loadDictionary, isWord, completions, hiddenPart, facingToken,
-    caseOf, classifyToken, rowWords, neighboursFor, isRemnant, rowSpaceWidth, resolveEdge, inkBounds, columnEdges,
+    caseOf, classifyToken, rowWords, neighboursFor, isRemnant, rowSpaceWidth, resolveEdge, spacesByInk, inkBounds, columnEdges,
     siblingBars, isSentenceEnd, sentenceSpaces,
     facingRun, punctBindsToward,
     refineRedaction, refineAllRedactions,

@@ -279,6 +279,34 @@ function utbConnectRedactionsToLines() {
     if (near && dist <= near.h * 1.5) return { fontFamily: near.fontFamily, sizePt: near.sizePt };
     return _utbFetchState.baseFont ? { fontFamily: _utbFetchState.baseFont, sizePt: _utbFetchState.bodyPt || _utbFetchState.basePt } : null;
   };
+  // A bold (or italic) label is not the face of what it labels: "From:" is
+  // bold, the name after it regular. A bar after such a label takes the face
+  // of the text after the bar on its row; with none there, the face the page
+  // sets most often after a label in that face; with no such row, the label's
+  // face upright and regular. Measured in the label's face, a name after
+  // "From:" came out 7.3 px too wide and did not fit its own bar (recto-eval
+  // bars.mjs: two thirds of the right texts that missed).
+  const isLabel = b => (b.bold || b.italic) && /:\s*$/.test(b.text || '');
+  const faceKey = b => `${b.fontFamily}|${b.sizePt}|${!!b.bold}|${!!b.italic}`;
+  const valueFaceFor = (rb, label) => {
+    const rows = new Map();
+    for (const b of embeddedBoxes) {
+      if (b.page !== rb.page || b.type !== label.type || b.lineId == null || b.ocr?.unread || !(b.text || '').trim()) continue;
+      if (!rows.has(b.lineId)) rows.set(b.lineId, []);
+      rows.get(b.lineId).push(b);
+    }
+    for (const row of rows.values()) row.sort((a, b) => a.x - b.x);
+    const after = (rows.get(label.lineId) || []).find(b => b.x + b.w / 2 > rb.x + rb.w / 2);
+    if (after && !isLabel(after)) return after;
+    const faces = new Map();
+    for (const row of rows.values()) for (let k = 1; k < row.length; k++) {
+      if (!isLabel(row[k - 1]) || isLabel(row[k]) || faceKey(row[k - 1]) !== faceKey(label)) continue;
+      const f = faces.get(faceKey(row[k])) || { n: 0, box: row[k] };
+      f.n++; faces.set(faceKey(row[k]), f);
+    }
+    const most = [...faces.values()].sort((a, b) => b.n - a.n)[0];
+    return most ? most.box : { fontFamily: label.fontFamily, sizePt: label.sizePt, bold: false, italic: false };
+  };
   redactionBoxes.forEach(rb => {
     // The line with the most vertical overlap, from the best source the row
     // has. A line the reader CERTIFIED wins: its baseline, height and size are
@@ -342,11 +370,12 @@ function utbConnectRedactionsToLines() {
     // inherits them from its nearest line — so whatever measures text against
     // the bar measures in the page's own font, not the box default. A row
     // whose only line is a failed read takes the layer's body face instead.
-    const face = layerFace || bestBox;
+    const labelled = !layerFace && isLabel(bestBox) && bestBox.x + bestBox.w / 2 < rb.x + rb.w / 2;
+    const face = layerFace || (labelled ? valueFaceFor(rb, bestBox) : bestBox);
     if (face.fontFamily) rb.fontFamily = face.fontFamily;
     if (face.sizePt > 0) rb.sizePt = face.sizePt;
-    rb.bold = layerFace ? false : !!bestBox.bold;
-    rb.italic = layerFace ? false : !!bestBox.italic;
+    rb.bold = layerFace ? false : !!face.bold;
+    rb.italic = layerFace ? false : !!face.italic;
     if (layerFace) rb._layerFaced = true;
 
     const lineBoxes = embeddedBoxes.filter(b => b.page === rb.page && b.lineId === bestBox.lineId);

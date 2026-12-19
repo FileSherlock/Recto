@@ -1024,6 +1024,76 @@ test('multilingual quotes and language hooks: both English “word” and German
   assert.equal(R.isSentenceEnd('iur.'), false);
 });
 
+// ── The black counts the spaces beside it ───────────────────
+test('a mark the black stops well short of has a space before it', () => {
+  const at = (edge, ink, over = {}) => R.spacesByInk({ ink }, { kind: 'punct', reason: 'abuts', edge, space: 0, rowSpace: SPACE, ...over }, 'right');
+  // "thanks, [Lesley] :)": the colon binds left, yet the black ends 1.75 px before it
+  const e = at(200, { x0: 100, x1: 198.25 });
+  assert.deepEqual([e.edge, e.space, e.spaces, e.reason, e.unsure], [200 - SPACE, SPACE, 1, 'one-more-space', false]);
+  // "[Name], and": the detector's edge may sit a pixel and a half inside the box
+  assert.equal(at(200, { x0: 100, x1: 198.5 }).edge, 200);
+  // further off than a space there is a tab stop, not a space: inkBounds decides
+  assert.equal(at(200, { x0: 100, x1: 190 }).edge, 200);
+  // a sliver of the name past the black, a bar drawn by hand, a fragment: no say
+  const abuts = { kind: 'punct', edge: 200, space: 0, rowSpace: SPACE };
+  assert.equal(R.spacesByInk({ ink: { x0: 100, x1: 198 } }, abuts, 'right', { left: null, right: 199 }), abuts);
+  assert.equal(R.spacesByInk({}, abuts, 'right'), abuts);
+  const fragment = { ...abuts, kind: 'fragment' };
+  assert.equal(R.spacesByInk({ ink: { x0: 100, x1: 198 } }, fragment, 'right'), fragment);
+});
+
+test('a second space between words is a guess (a swallowed comma is as wide); two after a sentence give way to the black', () => {
+  const word = { kind: 'word', edge: 100, space: SPACE };
+  const two = R.spacesByInk({ ink: { x0: 102, x1: 180 } }, word, 'left');
+  assert.deepEqual([two.edge, two.spaces, two.unsure], [100 + SPACE, 2, true]);
+  // "addressee.  [It is]" by the page's rule, but the black covers the second space
+  const sentence = { kind: 'punct', reason: 'spaced', edge: 108, space: SPACE, spaces: 2 };
+  const one = R.spacesByInk({ ink: { x0: 103.2, x1: 180 } }, sentence, 'left');
+  assert.deepEqual([one.edge, one.spaces, one.unsure], [108 - SPACE, 1, false]);
+  assert.equal(R.spacesByInk({ ink: { x0: 107.4, x1: 180 } }, sentence, 'left'), sentence);
+});
+
+test('a guessed second space is never exact; a space before a mark is', async () => {
+  const row = async (rightText, gap, inkGap) => {
+    reset();
+    const ocr = { clean: true, trusted: true, font: 'times16' };
+    const left = span({ type: 'ocr', ocr, text: 'with', x: 100, w: widthPx('with', 12), baseCharPositions: charsFor('with'), lineId: 'L' });
+    const x0 = inkEnd(left) + SPACE, x1 = x0 + 60;
+    const right = span({ type: 'ocr', ocr, text: rightText, x: x1 + gap, w: widthPx(rightText, 12), baseCharPositions: charsFor(rightText), lineId: 'L' });
+    const box = redaction(x0, x1 + inkGap); box.lineId = 'L'; box.ink = { x0, x1: x1 + inkGap };
+    utbState.boxes.push(left, right, box);
+    await R.refineRedaction(box);
+    near(box.x + box.w, x1, 0.01, 'the edge is the text\'s');
+    return box.refineInfo.exact;
+  };
+  assert.equal(await row('equipment', 2 * SPACE, 2), false);
+  assert.equal(await row(':)', SPACE, 2), true);
+});
+
+// ── A reader's solved anchors ───────────────────────────────
+test('the neighbours\' solved ends are the anchors, once their producer\'s law is learned', async () => {
+  reset();
+  const ocr = { clean: true, trusted: true, font: 'times16' };
+  const mk = (text, x, page = 1) => span({ type: 'ocr', ocr, page, text, x, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId: 'L' });
+  const left = mk('with', 100), right = mk('today', 220), other = mk('with', 100, 2);
+  const box = redaction(133, 214), far = { ...redaction(133, 214), page: 2 };
+  box.lineId = far.lineId = 'L';
+  utbState.boxes.push(left, right, box, other, far);
+  await R.refineRedaction(box); await R.refineRedaction(far);
+  const x = box.x, w = box.w;
+  assert.equal(box.refineInfo.slack, undefined);
+  const measured = [];
+  globalThis.calculateWidthsForRedaction = async (id) => measured.push(id);
+  globalThis.ocrWordPens = (s, x0, x1) => ({ x0: x0 + 0.1, x1: x1 + 0.1, slack: 0.05 });
+  try {
+    PDFHooks.emit('producer:learned', { page: 1 });
+    await new Promise((r) => setTimeout(r, 400));
+    near(box.x, x + 0.1, 1e-6, 'left anchor'); near(box.x + box.w, x + w + 0.1, 1e-6, 'right anchor');
+    near(box.refineInfo.slack, 0.1, 1e-9, 'what the two leave open');
+    assert.deepEqual(measured, [box.id], 'only that page\'s bars are measured again');
+  } finally { delete globalThis.ocrWordPens; delete globalThis.calculateWidthsForRedaction; }
+});
+
 for (const t of tests) {
   try {
     await t.fn();

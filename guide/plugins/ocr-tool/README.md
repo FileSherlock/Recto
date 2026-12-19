@@ -410,13 +410,46 @@ units better, 0 worse.
 
 The same file defines the **width seam** `window.ocrMeasureWidths(box,
 strings) → Promise<{ widths: (number | null)[], face } | null>`: the strings
-laid out in the reader's glyph set for the bar's row (`OCRRender.layoutLine`,
-plain — no page metrics — with the row space, `hvRowSpace` above), so a matcher measures
-candidates in the face that actually drew the page, at its own advances,
-rather than in the installed font file. Widths come back in viewBox px; a
-string with a glyph the set lacks is `null`; the call is `null` when the row
-has no reader line or no set is loaded. `redaction_matching` takes these over
-its HarfBuzz widths when offered.
+laid out in a reader's glyph set (`OCRRender.layoutLine`) with the row space
+(`hvRowSpace` above), so a matcher measures candidates in the face that drew the
+page rather than in the installed font file. Four things decide a width:
+
+- **The set** (`hvNameSet`): that of the glyph beside the bar, while it has the bar's
+  weight and slant; else the other neighbour's, else the page's own set for the bar's
+  style. The connect step gives a bar after a bold label ("From:") the style of the
+  value, not of the label (`embedded_text_viewer`, `valueFaceFor`).
+- **The producer's law** (`hvLaw`): advances as the PDF rounds them and the face's
+  kern pairs where the producer kerned. A law that saw no kerned pair says *not
+  kerned* by default, which is no evidence; then the family's other pairs decide, on
+  the page and else in the document (`hvFamilyKerned`) — a bold "To:" is enough.
+- **Kerning at the spaces** (`hvKerning`): the old Windows faces kern with the space
+  too (Times " A" −0.88 px at 16 px, "P " −0.59), and a producer that shapes whole
+  lines applies it. The page's open word gaps say whether this one did
+  (`hvKernsSpaces`). It counts inside the string and between the string and its
+  neighbours, whose pairs depend on the string's first and last letter; not across a
+  change of face, which is a change of run.
+- **The plain advances** until a law is known, and for a set the page certified
+  nothing in.
+
+Widths come back in viewBox px, the pairs across the gaps included; a string with a
+glyph the set lacks is `null`; the call is `null` when the row has no reader line or
+no set is loaded. `redaction_matching` takes these over its HarfBuzz widths when
+offered. The hypothesis seam draws its name by the same set, law and kerning.
+
+The **anchor seam** `window.ocrWordPens(span, x0, x1) → { x0, x1, slack, set } | null`
+gives a word's true start and end. The producer laid its glyphs from one start by its
+law, and every snapped pen leaves a ¼-px interval for that start; it lies where they
+all overlap, `slack` is half of what remains. `null` without a law, for a word of two
+sets, and where no start lays every glyph. It needs the read alone, no glyph sets:
+`redaction_refiner` asks before any are loaded, and again on `producer:learned`.
+
+Measured 2026-12-19 on bars painted over open, certified text of real pages
+(`../recto-eval`, `bars.mjs`), on 288 pages none of this was tuned on: the right text
+fits its own bar on 1,064 of 1,070 bars (924 before, none lost); on pen-exact bars
+text and gap differ by 0.047 px in the median and 0.124 px at 95 % (0.109 and
+7.36 px before). Most of the old misses were the label's bold. Where the gap was set to
+a width of its own, the right word still fits no more often than any other (15.3 %
+against 15.5 %).
 
 ## Measuring it: the evaluation harness
 

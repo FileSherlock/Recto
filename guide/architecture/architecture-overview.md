@@ -390,6 +390,7 @@ fields, which sit inert when the plugin is gone. See [Unified Text Box](./unifie
 | `pages:refresh` | `pdf-viewer.js` (`goToPage`) | — | `webgl_mask` re-syncs visible mask canvases |
 | `document:loaded` | `pdf-viewer.js` (`announceDocument`) | `{ file, isDefault, pdfFonts, sizePt }` | `embedded_text_viewer` starts its whole-document text scan; `text_tool` picks the default face from the declared fonts |
 | `typography:detected` | any plugin that measured the page's face (not the core) | `{ fontFamily, sizePt, source }` | `text_tool` selects that family/size as the default for new boxes |
+| `producer:learned` | any plugin that worked out how a page's producer laid its text (rounding, kerning) | `{ page }` | (available for plugins that measured text on that page before) |
 | `zoom:changed` | `ui-events.js` (`updateCSSZoom`) | `{ zoom }` | (available for plugins that need zoom-aware redraws) |
 
 `file` is the `File` the user opened and `null` for the startup document (`isDefault` is then

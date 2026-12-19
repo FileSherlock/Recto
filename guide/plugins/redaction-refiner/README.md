@@ -66,6 +66,36 @@ sibling's **current** edge, a full run visits bars in reading order and repeats
 while a pass moves anything (at most three): visited B-first, `[A], [B]` used
 to lose B's comma behind A's not-yet-refined edge.
 
+### The black counts the spaces
+
+The rules below say what usually stands between a neighbour and the hidden text:
+a closing mark touches it, a word is one space away, a sentence perhaps two. The
+black says what is there (`spacesByInk`). The bar covers its text, so text that
+began at an edge more than a pixel and a half outside the black would show:
+
+- **One more space** than the rule gave, if with it the black reaches the edge:
+  `thanks, [Lesley] :)`, `Great [Name] .`, two spaces typed between words. A gap
+  wider than that is a tab stop, and the edge stays the ink's (above).
+- **One space less** where two were taken after a sentence and the black covers
+  the second one whole: a disclaimer set with single spaces under an e-mail typed
+  with two.
+
+A second space between two *words* is a guess, marked `unsure`, and such an edge is
+never `exact`: a comma the black touches and swallowed is exactly as wide as a
+space in Times. A sliver of the name past the black says nothing about spaces, so
+the rule keeps out.
+
+### Anchors: where the neighbours truly end
+
+A pen is read off the page snapped to the ¼-px lattice, so an edge taken from one
+glyph is off by up to ⅛ px and a bar between two of them by up to ¼. Where a reader
+knows better — `window.ocrWordPens(span, x0, x1)`, `ocr_tool`'s, solved from all
+glyphs of the neighbouring word under the law its producer laid it with — the solved
+end is the anchor (`inkEdge`), and `refineInfo.slack` says what the two anchors leave
+open together. The law is learned page by page, a moment after the boxes; the reader
+then emits `producer:learned` `{ page }`, and that page's bars are refined and their
+names measured again.
+
 ### Punctuation the bar runs over
 
 Text lying mostly under the bar is the redacted text itself (a text layer can
@@ -238,28 +268,30 @@ may register abbreviations or words via `RedactionRefiner.addAbbreviations` and
   connect function when its run finishes). A bar the user has selected, or is
   editing, while a pass runs is left alone then and refined once it is let go
   (looked at every 400 ms while such a bar waits), with the widths measured
-  again; another document drops the waiting bars.
+  again; another document drops the waiting bars. And to **`producer:learned`**
+  `{ page }`: that page's bars are refined again with solved anchors and their
+  names measured again (pages arriving within 150 ms together).
 - **Emits `redaction:refined`** after judging a bar:
   `{ boxId, source, changed, remnants: [{ text, side }] }`. Generic — it names
   no consumer; `redaction_matching` listens and turns the remnants into that
   box's starts-with / ends-with filter unless the user already typed one.
-- **Guarded globals** — `renderBox` (text_tool), `calculateAllWidths`
-  (redaction_matching), `getNaturalSpaceWidth` and `Shaping` (text_tool),
+- **Guarded globals** — `renderBox` (text_tool), `calculateAllWidths` and
+  `calculateWidthsForRedaction` (redaction_matching), `ocrWordPens` (ocr_tool), `getNaturalSpaceWidth` and `Shaping` (text_tool),
   `GEO` (the core, `web/core/geometry.js`), `state.namesData` /
   `state.customCandidates` (redaction_matching). Each call
   site guards, so the refiner degrades cleanly when a provider is absent — with
   no surrounding words it simply does nothing.
 - **Manual re-run / inspection** — `window.refineAllRedactions()`,
   `window.refineRedaction(box, { force: true })`, and the pure helpers on
-  `window.RedactionRefiner` (`classifyToken`, `completions`, `resolveEdge`,
+  `window.RedactionRefiner` (`classifyToken`, `completions`, `resolveEdge`, `spacesByInk`,
   `punctBindsToward`, `facingRun`, `addWords`, `addAbbreviations` …).
   After a run, `box.refineInfo` says what each side was judged to be
   (`punct` / `word` / `fragment`, the token, the completion and its placement,
   `partial` when the bar covers part of the neighbour), which sides a sibling
   bar bounded (`blocked`), which sides the ink held against a distant
   neighbour (`kind: 'ink'`) or run to the margin (`margin`), the `x`/`w` it
-  produced, and `exact` — true when both edges came from the reader's OCR
-  pens read whole (never an ink edge, never a fragment's guessed letters), so the width is exact
+  produced, `slack` where both anchors were solved, and `exact` — true when both edges came from the reader's OCR
+  pens read whole (never an ink edge, a fragment's guessed letters or a guessed second space), so the width is exact
   to mupdf's ¼-px lattice. A matcher reads `exact` to match names to a quarter
   pixel instead of a pixel tolerance, a missing side to allow for the
   redactor's padding, and `blocked` to pair bars (`redaction_matching` does).

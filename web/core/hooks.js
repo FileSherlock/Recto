@@ -23,6 +23,8 @@
                       pdfFonts = declared BaseFont names, most used first; sizePt = sampled body size)
    'typography:detected' ({ fontFamily, sizePt, source }) — emitted by a plugin that MEASURED the page's face
                       (an OCR read); the text tool selects it as the default for new boxes
+   'producer:learned' ({ page })                    — emitted by a plugin that worked out how a page's producer laid
+                      its text (rounding, kerning); what was measured on that page before can be measured better
    'sidepanel:shown' ({ id })                       — emitted by a plugin whose side panel (a [data-side-panel]
                       element in #main-content) was just shown; every other side panel hides itself: the right
                       side shows one at a time
