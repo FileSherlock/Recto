@@ -458,6 +458,33 @@ against 15.5 %). With whole lines placing the anchors, on 346 more pages: text a
 differ by 0.017 px in the median and 0.094 px at 95 % (0.052 and 0.128 px by the
 word alone), and the anchors leave 0.066 px open in the median (0.150 before).
 
+**What the seams do not lay yet: the producer's two layers.** Laying whole pages
+again from their text (`../recto-eval`, `recreate.mjs`, 2026-12-19; 1,133 pages
+tol0 reads perfectly, and 208 fresh ones the rule was not found on) shows how the
+producer of the e-mail pages arrived at its pens:
+
+- the **layout** is exact: the font's advances and kern pairs in font units, pairs
+  with a space included;
+- the **pen** moves by the PDF's whole-number widths (1/1000 em), and goes back to
+  the exact place, to 1/1000 em, at every kerned pair and where a link (an
+  address, a URL) starts or ends — a text run of its own in the HTML.
+
+So the rounding of the widths adds up only between two such places: a few
+hundredths of a pixel, never more. One run with rounded pairs, as `layoutLine`
+and the seams above lay a text, brings 91 % of the stretches of several words
+back at their pens and 43 % of the pages whole; the two layers 98 % and 86 %
+(87 % of the fresh pages). The difference is what the matcher's 0.05 px
+allowance pays for. Two consequences for a hidden text: one between a visible
+`<` and `>` is as wide as the exact layout has it, not as the rounded widths
+add up; and a text with a kerned pair inside is exact from that pair on.
+
+**The font build is not a cause.** Times New Roman 2.82, 3.00, 5.20, 6.87 and
+7.11 lay every one of those pages alike (`recreate.mjs --fonts`): their
+advances and kern values agree for this text, the newer builds' GPOS kerning
+repeats the old `kern` table, and their fi / fl / ff ligatures are discretionary
+— none of 2,358 such places on the pages is drawn as one. Pages made in Word do
+not come back under any rule (tol0 LAWS §10).
+
 ## Measuring it: the evaluation harness
 
 `../recto-eval`, a repository of its own beside Recto and tol0 (kept out
