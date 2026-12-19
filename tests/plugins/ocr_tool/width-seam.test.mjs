@@ -24,7 +24,8 @@ const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is no
 const KERN = { To: -1 }, SPACE_KERN = { ' A': -0.9, 'P ': -0.6 };
 const STYLE = { reg16: { family: 'Face', bold: false, italic: false }, bold16: { family: 'Face', bold: true, italic: false } };
 const SETS = Object.fromEntries(Object.keys(STYLE).map(name => [name, { name, sizePx: 16 }]));
-const law = (kerned, kernable = 1) => ({ quant: null, scale: 1, kerned, kernable, kern: new Map(kerned ? Object.entries(KERN) : []), adv: new Map(), setSizePx: 16 });
+const law = (kerned, kernable = 1) => ({ quant: null, scale: 1, kerned, kernable, kern: new Map(kerned ? Object.entries(KERN) : []), adv: new Map(), setSizePx: 16, set: 'reg16', space: 4,
+  spacePairs: new Map(kerned ? Object.entries(SPACE_KERN) : []) });
 
 function page({ laws = {}, boxes = [] } = {}) {
   const ctx = { console, state: { docHash: 'd', pageWidth: 816 }, utbState: { boxes }, GEO: { docPxPerPt: () => 4 / 3, docScale: () => 400 / 3 },
@@ -79,6 +80,38 @@ test('no anchor without a law, across two sets, or where no start lays the word'
   assert.equal(ctx.ocrWordPens(mixed, 100, 132), null);
   const off = line('memo'); off.ocr.entries[2].pen += 1;
   assert.equal(ctx.ocrWordPens(off, 100, 132), null);
+});
+
+// lines laid in one go from a start of their own, 7.1 px a letter and 4 px a space
+const laid = (text, start, gap = 4) => {
+  const b = line(text);
+  let at = start, k = 0;
+  [...text].forEach((ch, i) => {
+    if (ch !== ' ') { const e = b.ocr.entries[k++]; e.pen = R.snapX(at); e.adv = 7.1; b.baseCharPositions[i].x = e.pen; b.baseCharPositions[i].w = 7.1; }
+    at += ch === ' ' ? gap : 7.1;
+  });
+  return b;
+};
+const endOf = (text, start) => start + [...text].reduce((w, c) => w + (c === ' ' ? 4 : 7.1), 0);
+
+test('on a page laid in whole lines, the whole piece places a lone "<"', { skip }, () => {
+  const b = laid('Anna B Muster <', 100.17), boxes = [b, laid('one more line of text', 100.31), laid('and another one here', 100.03)];
+  const ctx = page({ laws: { reg16: law(false) }, boxes });
+  const x0 = b.ocr.entries[b.ocr.entries.length - 1].pen, at = { x0, x1: x0 + 7.1 }, truth = endOf('Anna B Muster <', 100.17);
+  const alone = ctx.ocrWordPens(b, at.x0, at.x1, { alone: true }), line = ctx.ocrWordPens(b, at.x0, at.x1);
+  near(alone.slack, 0.125); near(alone.x1, truth, 0.125 + 1e-9);
+  assert.ok(line.slack < 0.05, `the line leaves ${line.slack} open`); near(line.x1, truth, line.slack + 1e-9);
+});
+
+test('a justified line, or a page whose words have starts of their own, is not chained', { skip }, () => {
+  const even = [laid('one more line of text', 100.31), laid('and another one here', 100.03), laid('a third line of it', 100.4), laid('the fourth line here', 99.9)];
+  const wide = laid('Anna B Muster <', 100.17, 4.6), x0 = wide.ocr.entries[wide.ocr.entries.length - 1].pen;
+  // the page is laid in lines, this one's spaces are stretched: the word alone
+  near(page({ laws: { reg16: law(false) }, boxes: [...even, wide] }).ocrWordPens(wide, x0, x0 + 7.1).slack, 0.125);
+  // a page of such lines: nothing is chained, though one line would hold
+  const b = laid('Anna B Muster <', 100.17), bx = b.ocr.entries[b.ocr.entries.length - 1].pen;
+  const loose = ['one more line of text', 'and another one here', 'a third line of it'].map(t => laid(t, 100.2, 4.7));
+  near(page({ laws: { reg16: law(false) }, boxes: [b, ...loose] }).ocrWordPens(b, bx, bx + 7.1).slack, 0.125);
 });
 
 test('the name is drawn in the bar\'s style: after a bold label, the value\'s set', { skip }, () => {

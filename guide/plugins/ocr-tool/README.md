@@ -439,7 +439,12 @@ offered. The hypothesis seam draws its name by the same set, law and kerning.
 The **anchor seam** `window.ocrWordPens(span, x0, x1) → { x0, x1, slack, set } | null`
 gives a word's true start and end. The producer laid its glyphs from one start by its
 law, and every snapped pen leaves a ¼-px interval for that start; it lies where they
-all overlap, `slack` is half of what remains. `null` without a law, for a word of two
+all overlap, `slack` is half of what remains. A lone `<` before an address says little
+alone (⅛ px), so where the page's producer laid whole lines from one start
+(`hvWholeLines`: at least four in five of its pieces of three words hold together
+as one), every word of the piece speaks for it, over the face's spaces and their
+kern pairs (`hvLineRange`); a justified line does not hold together and keeps to the
+word. `null` without a law, for a word of two
 sets, and where no start lays every glyph. It needs the read alone, no glyph sets:
 `redaction_refiner` asks before any are loaded, and again on `producer:learned`.
 
@@ -449,7 +454,9 @@ fits its own bar on 1,064 of 1,070 bars (924 before, none lost); on pen-exact ba
 text and gap differ by 0.047 px in the median and 0.124 px at 95 % (0.109 and
 7.36 px before). Most of the old misses were the label's bold. Where the gap was set to
 a width of its own, the right word still fits no more often than any other (15.3 %
-against 15.5 %).
+against 15.5 %). With whole lines placing the anchors, on 346 more pages: text and gap
+differ by 0.017 px in the median and 0.094 px at 95 % (0.052 and 0.128 px by the
+word alone), and the anchors leave 0.066 px open in the median (0.150 before).
 
 ## Measuring it: the evaluation harness
 

@@ -1230,6 +1230,14 @@ function rmMeasureSoon(id) {
 // pixel-evidence-plan.md §0). On the reference page this turns 62 names
 // within 3 px into the 5 that tie to the font unit.
 const PEN_TOL_PX = 0.3;
+// A refiner that solved both anchors from the neighbours' whole words says
+// what they leave open (refineInfo.slack): often a twentieth of a pixel, a
+// quarter between two lone marks. A name measured in the page's own face, as
+// its producer laid it, is exact, so that slack is the tolerance, and a little
+// for rounding: on 842 pen-exact bars with a known text (recto-eval bars.mjs)
+// 99.0 % of the right texts stay within it, 99.2 % within ±0.3 px, and the
+// limit is ±0.14 px on average.
+const PEN_ROUNDING_PX = 0.05;
 
 /** Is the bar's width pen-exact? Set by an optional refiner on
  *  box.refineInfo; a bar moved or resized since is no longer exact. */
@@ -1238,11 +1246,18 @@ function penExact(box) {
   return !!(i && i.exact && i.x === box.x && i.w === box.w);
 }
 
-/** The tolerance in force: the pen lattice when the width is pen-exact
+/** What a pen-exact bar leaves a name: its anchors' slack when both were
+ *  solved and the page's own face measured the names, else the lattice's. */
+function penTolerance(box) {
+  const slack = box.refineInfo?.slack;
+  return Number.isFinite(slack) && box.widthFace ? Math.min(PEN_TOL_PX, slack + PEN_ROUNDING_PX) : PEN_TOL_PX;
+}
+
+/** The tolerance in force: the pens' when the width is pen-exact
  *  (a tighter user field still wins), else the user's pixel field. */
 function effectiveTolerance(box) {
   const t = box.tolerance ?? 3;
-  return penExact(box) ? Math.min(t, PEN_TOL_PX) : t;
+  return penExact(box) ? Math.min(t, penTolerance(box)) : t;
 }
 
 // How much narrower (`under`) and wider (`over`) than the bar a name may
@@ -1788,7 +1803,9 @@ function rmTolChip(box) {
   const range = fitRange(box);
   const tol = range.over;
   if (penExact(box)) {
-    return `<span class="rm-chip is-pens" title="Both edges come from the reader's ¼-px pens: the width is exact to the lattice.">±${+tol.toFixed(2)} px · pens</span>`;
+    const why = penTolerance(box) < PEN_TOL_PX ? "Both edges are worked out from all letters of the words beside the bar: this is what they leave open."
+      : "Both edges come from the reader's ¼-px pens: the width is exact to the lattice.";
+    return `<span class="rm-chip is-pens" title="${escAttr(why)}">±${+tol.toFixed(2)} px · pens</span>`;
   }
   const ri = box.refineInfo;
   const ink = ['left', 'right'].filter(s => ri?.[s]?.kind === 'ink');
@@ -1901,7 +1918,7 @@ function rmRenderBar() {
     const all = rmUi.allFits || entries.length <= RM_FITS_SHOWN + 2;
     const rows = (all ? entries : entries.slice(0, RM_FITS_SHOWN))
       .map((e, i) => rmFitRow(box, e, { shown: i === index, pickable: true, tagged, loose })).join('');
-    body = `${loose ? `<p class="rm-note is-warn">No name fits the pen-exact width (±${PEN_TOL_PX} px). The nearest within ±${+tol.toFixed(2)} px:</p>` : ''}
+    body = `${loose ? `<p class="rm-note is-warn">No name fits the pen-exact width (±${+effectiveTolerance(box).toFixed(2)} px). The nearest within ±${+tol.toFixed(2)} px:</p>` : ''}
       <ol class="rm-fits">${rows}</ol>
       ${all ? '' : `<button type="button" class="rm-more" data-act="more">Show all ${entries.length}</button>`}`;
   }

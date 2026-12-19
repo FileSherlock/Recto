@@ -315,12 +315,17 @@ async function ocrLearnProducer(pageNum, res) {
   let learned = 0;
   for (const [name, { sizePx, lines }] of bySet) {
     const { family, bold, italic } = OCRLineBoxes.fontFromSetName(name);
-    let table = null;
-    try { table = (await window.FontCatalog?.metrics?.(family, bold, italic, sizePx))?.kern || null; } catch { table = null; }
+    let table = null, space = null;
+    try { const face = await window.FontCatalog?.metrics?.(family, bold, italic, sizePx); table = face?.kern || null; space = face?.space || null; } catch { table = null; }
     if (hash !== state.docHash) return;                 // the document changed while the table was fetched
     const m = await ocrProducerMetrics(lines, { sizePx, kernTable: table, spaceAdv: res.spaceAdv ?? null });
     if (hash !== state.docHash) return;                 // … or while the law was learned
     m.set = name; m.setSizePx = sizePx; m.family = family; m.tableKnown = !!table;
+    // what lies between two words, for laying a whole line (hypothesis-view.js
+    // ocrWordPens): the face's space under this law, and its pairs with a space
+    m.space = space ? OCRRender.lawAdv(space, sizePx, m) : null;
+    m.spacePairs = table && typeof hvSpacePairs === 'function' ? await hvSpacePairs({ name, sizePx }) : null;
+    if (hash !== state.docHash) return;
     ocrProducer.set(ocrProducerKey(pageNum, name), m);
     learned++;
   }

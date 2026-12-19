@@ -90,7 +90,7 @@ the rule keeps out.
 A pen is read off the page snapped to the ¼-px lattice, so an edge taken from one
 glyph is off by up to ⅛ px and a bar between two of them by up to ¼. Where a reader
 knows better — `window.ocrWordPens(span, x0, x1)`, `ocr_tool`'s, solved from all
-glyphs of the neighbouring word under the law its producer laid it with — the solved
+glyphs of the neighbouring word, or of its whole line, under the law its producer laid it with — the solved
 end is the anchor (`inkEdge`), and `refineInfo.slack` says what the two anchors leave
 open together. The law is learned page by page, a moment after the boxes; the reader
 then emits `producer:learned` `{ page }`, and that page's bars are refined and their

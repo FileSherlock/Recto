@@ -100,6 +100,20 @@ test('pen-exact bar: the lattice decides, the 0.8 px name is out', () => {
   assert.equal(info.loose, false);
 });
 
+test('solved anchors: what they leave open is the tolerance, for names in the page\'s own face', () => {
+  const at = (slack, over = {}) => { const box = bar({ widthFace: 'times16', ...over }); box.refineInfo = { ...exactInfo(box), slack }; return box; };
+  // 120.4375 and 120.4453 on a 120.5 px bar: 0.0625 and 0.0547 short
+  assert.deepEqual(getBoxMatches(at(0.05)), ['Justin Nelson', 'Sarah Kellen']);
+  assert.deepEqual(getBoxMatches(at(0.01)), ['Justin Nelson']);
+  assert.ok(Math.abs(effectiveTolerance(at(0.05)) - 0.1) < 1e-9);
+  assert.ok(Math.abs(getBoxMatchInfo(at(0)).tol - 3) < 1e-9, 'nothing fits: the near misses, flagged loose');
+  // never wider than the lattice; a tighter field still wins
+  assert.equal(effectiveTolerance(at(0.4)), 0.3);
+  assert.equal(effectiveTolerance(at(0.2, { tolerance: 0.1 })), 0.1);
+  // names measured in an installed font, not the page's: the lattice's
+  assert.equal(effectiveTolerance(at(0.05, { widthFace: null })), 0.3);
+});
+
 test('a tighter user field still wins over the lattice', () => {
   const box = bar({ tolerance: 0.055 });
   box.refineInfo = exactInfo(box);

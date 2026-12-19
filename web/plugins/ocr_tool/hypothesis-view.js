@@ -220,7 +220,7 @@ function hvKernsSpaces(pageNum, set, law, pairs) {
   let yes = 0, no = 0;
   for (const b of utbState.boxes) {
     if (b.type !== 'ocr' || b.page !== pageNum || !(b.ocr?.trusted ?? b.ocr?.clean) || !b.baseCharPositions) continue;
-    const words = RedactionRefiner.rowWords([b]).map(w => ({ text: w.text, pens: ocrWordPens(b, w.x0, w.x1) }));
+    const words = RedactionRefiner.rowWords([b]).map(w => ({ text: w.text, pens: ocrWordPens(b, w.x0, w.x1, { alone: true }) }));
     const gaps = [];
     for (let k = 1; k < words.length; k++) {
       const a = words[k - 1], c = words[k];
@@ -416,37 +416,101 @@ async function ocrMeasureWidths(box, strings) {
 window.ocrMeasureWidths = ocrMeasureWidths;
 
 // ── The anchor seam: window.ocrWordPens(span, x0, x1) ──────────────────
-// → { x0, x1, slack, set } | null, viewBox px: where the word at x0…x1 of a reader
-// line truly starts and ends, consumed by redaction_refiner for the two words
-// a bar is measured between. The page shows every pen snapped to the ¼-px
+// → { x0, x1, slack, set } | null, viewBox px: where the word at x0…x1 of a
+// reader line truly starts and ends, consumed by redaction_refiner for the two
+// words a bar is measured between. The page shows every pen snapped to the ¼-px
 // lattice, so an edge read from one glyph is off by up to ⅛ px — two of them
 // by ¼. The word's other glyphs say more: the producer laid them from ONE
 // start by its law, each snap leaves an interval of ¼ px for that start, and
 // the start lies where they all overlap. Its middle is taken; slack is half
-// its width, what the word leaves open. null where the page taught no law for
-// the set, where the word mixes sets, or where no start lays every glyph (a
-// word the law cannot write: LAWS §10) — its pens stand as read.
-// Works from the read alone (box.ocr.entries): the refiner runs before any
-// glyph set is loaded.
+// its width, what stays open.
+// A short neighbour — the "<" before an address — says little alone. Where
+// the page's producer laid whole lines from one start (hvWholeLines), every
+// word of the piece speaks for it, over the spaces between them.
+// null where the page taught no law for the set, where the word mixes sets, or
+// where no start lays every glyph (a word the law cannot write: LAWS §10) —
+// its pens stand as read. Works from the read alone (box.ocr.entries): the
+// refiner runs before any glyph set is loaded.
 const HV_HALF_SNAP = 0.125;
-function ocrWordPens(span, x0, x1) {
-  const entries = (span?.ocr?.entries || []).filter(e => e.ch !== '□');
-  if (typeof OCRRender === 'undefined' || !span?.ocr?.font || !entries.length || !span.baseCharPositions?.length) return null;
-  const sx = entries[0].pen ? (span.x + span.baseCharPositions[0].x) / entries[0].pen : 1;   // viewBox px per page px
-  const word = entries.filter(e => e.pen * sx > x0 - 0.01 && e.pen * sx < x1 - 0.01);
-  const name = word[0]?.src || span.ocr.font.split('+')[0];
-  if (!word.length || word.some(e => (e.src || name) !== name)) return null;
-  const law = window.ocrProducerFor?.(span.page, name);
-  if (!law?.setSizePx) return null;
+// The words of a piece: [{ glyphs, set, gap: spaces before it }]
+function hvPieceWords(span) {
+  const first = span.ocr.font.split('+')[0], words = [];
+  let prev = null;
+  for (const e of span.ocr.entries || []) {
+    if (e.ch === '□') { prev = null; words.push({ glyphs: [], set: null, gap: 0 }); continue; }
+    const gap = prev ? e.i - prev.i - (prev.ch === 'ﬁ' || prev.ch === 'ﬂ' ? 2 : 1) : 0;
+    if (!prev || gap > 0) words.push({ glyphs: [], set: e.src || first, gap });
+    const w = words[words.length - 1];
+    if ((e.src || first) !== w.set) w.set = null;                 // two sets in one word
+    w.glyphs.push(e);
+    prev = e;
+  }
+  return words;
+}
+// where the word may start by its own glyphs, and how far it advances
+function hvWordRange(word, law) {
   let lo = -Infinity, hi = Infinity, at = 0;
-  word.forEach((e, k) => {
-    if (k && law.kern) at += law.kern.get(word[k - 1].ch + e.ch) || 0;
+  word.glyphs.forEach((e, k) => {
+    if (k && law.kern) at += law.kern.get(word.glyphs[k - 1].ch + e.ch) || 0;
     lo = Math.max(lo, e.pen - HV_HALF_SNAP - at);
     hi = Math.min(hi, e.pen + HV_HALF_SNAP - at);
     at += law.adv?.get(e.ch) ?? OCRRender.lawAdv(e.adv, law.setSizePx, law);
   });
-  if (hi < lo - 1e-6) return null;
-  const start = (lo + hi) / 2;
-  return { x0: start * sx, x1: (start + at) * sx, slack: Math.max(0, hi - lo) / 2 * sx, set: name };
+  return { lo, hi, adv: at };
+}
+// … and by every word of its piece in the same set, laid as one line: null
+// where the line does not hold together (justified, a tab, a start of its own)
+function hvLineRange(words, k, law, kernSpaces) {
+  const pair = t => (kernSpaces && law.spacePairs?.get(t) ? OCRRender.lawAdv(law.spacePairs.get(t), law.setSizePx, law) : 0);
+  const between = (a, b) => b.gap * law.space + pair(`${a.glyphs[a.glyphs.length - 1].ch} `) + pair(` ${b.glyphs[0].ch}`);
+  const set = words[k].set, own = hvWordRange(words[k], law);
+  let { lo, hi } = own, n = 1;
+  for (const dir of [-1, 1]) {
+    let off = 0, adv = own.adv;                                  // the last word's start and advance, from word k's start
+    for (let j = k + dir; words[j] && words[j].set === set; j += dir) {
+      const r = hvWordRange(words[j], law);
+      off += dir < 0 ? -between(words[j], words[j + 1]) - r.adv : adv + between(words[j - 1], words[j]);
+      adv = r.adv;
+      lo = Math.max(lo, r.lo - off); hi = Math.min(hi, r.hi - off);
+      n++;
+    }
+  }
+  return hi < lo - 1e-6 ? null : { lo, hi, adv: own.adv, words: n };
+}
+// Did the page's producer lay whole lines from one start? Its pieces of three
+// words and more say: laid so, each must hold together, and by chance few do
+// (every space would have to fall within a quarter pixel). Cached per law.
+const hvLineVotes = new WeakMap();
+function hvWholeLines(pageNum, law) {
+  if (hvLineVotes.has(law)) return hvLineVotes.get(law);
+  hvLineVotes.set(law, null);                                     // asked again from inside: not known yet
+  const kernSpaces = !!law.spacePairs?.size && hvKernsSpaces(pageNum, { name: law.set }, law, law.spacePairs);
+  let held = 0, n = 0;
+  for (const b of utbState.boxes) {
+    if (b.type !== 'ocr' || b.page !== pageNum || !b.ocr?.font || !(b.ocr.trusted ?? b.ocr.clean)) continue;
+    const words = hvPieceWords(b), k = words.findIndex(w => w.set === law.set);
+    if (k < 0 || words.filter(w => w.set === law.set).length < 3) continue;
+    n++;
+    if (hvLineRange(words, k, law, kernSpaces)) held++;
+  }
+  const says = n >= 2 && held >= 0.8 * n ? { kernSpaces } : null;
+  hvLineVotes.set(law, says);
+  return says;
+}
+function ocrWordPens(span, x0, x1, { alone = false } = {}) {
+  if (typeof OCRRender === 'undefined' || !span?.ocr?.font || !span.ocr.entries?.length || !span.baseCharPositions?.length) return null;
+  const e0 = span.ocr.entries[0], sx = e0.pen ? (span.x + span.baseCharPositions[0].x) / e0.pen : 1;   // viewBox px per page px
+  const words = hvPieceWords(span);
+  const k = words.findIndex(w => w.glyphs.length && Math.abs(w.glyphs[0].pen * sx - x0) < 0.01);
+  const law = words[k]?.set ? window.ocrProducerFor?.(span.page, words[k].set) : null;
+  if (!law?.setSizePx) return null;
+  const last = words[k].glyphs[words[k].glyphs.length - 1];
+  if (last.pen * sx >= x1) return null;
+  const own = hvWordRange(words[k], law);
+  if (own.hi < own.lo - 1e-6) return null;
+  const line = !alone && law.space > 0 ? hvWholeLines(span.page, law) : null;
+  const r = (line && hvLineRange(words, k, law, line.kernSpaces)) || own;
+  const start = (r.lo + r.hi) / 2;
+  return { x0: start * sx, x1: (start + r.adv) * sx, slack: Math.max(0, r.hi - r.lo) / 2 * sx, set: words[k].set };
 }
 window.ocrWordPens = ocrWordPens;
