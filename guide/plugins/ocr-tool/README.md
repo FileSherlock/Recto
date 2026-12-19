@@ -419,9 +419,13 @@ page rather than in the installed font file. Four things decide a width:
   style. The connect step gives a bar after a bold label ("From:") the style of the
   value, not of the label (`embedded_text_viewer`, `valueFaceFor`).
 - **The producer's law** (`hvLaw`): advances as the PDF rounds them and the face's
-  kern pairs where the producer kerned. A law that saw no kerned pair says *not
-  kerned* by default, which is no evidence; then the family's other pairs decide, on
-  the page and else in the document (`hvFamilyKerned`) — a bold "To:" is enough.
+  kern pairs where the producer kerned. A law says *not kerned* both where the
+  page's pairs stand plain and where it had nothing to go by — a tie goes to "not
+  kerned" in the engine — and the readings it compared tell the two apart
+  (`hvKernEvidence`). Without evidence of its own the family's other laws decide, on
+  the page and else in the document (a bold "To:" is enough); with none at all the
+  text is kerned, as these producers nearly always do: a page with no pair to show is
+  the one whose pairs stand under its bars.
 - **Kerning at the spaces** (`hvKerning`): the old Windows faces kern with the space
   too (Times " A" −0.88 px at 16 px, "P " −0.59), and a producer that shapes whole
   lines applies it. The page's open word gaps say whether this one did
@@ -436,54 +440,111 @@ glyph the set lacks is `null`; the call is `null` when the row has no reader lin
 no set is loaded. `redaction_matching` takes these over its HarfBuzz widths when
 offered. The hypothesis seam draws its name by the same set, law and kerning.
 
-The **anchor seam** `window.ocrWordPens(span, x0, x1) → { x0, x1, slack, set } | null`
-gives a word's true start and end. The producer laid its glyphs from one start by its
-law, and every snapped pen leaves a ¼-px interval for that start; it lies where they
-all overlap, `slack` is half of what remains. A lone `<` before an address says little
-alone (⅛ px), so where the page's producer laid whole lines from one start
-(`hvWholeLines`: at least four in five of its pieces of three words hold together
-as one), every word of the piece speaks for it, over the face's spaces and their
-kern pairs (`hvLineRange`); a justified line does not hold together and keeps to the
-word. `null` without a law, for a word of two
-sets, and where no start lays every glyph. It needs the read alone, no glyph sets:
-`redaction_refiner` asks before any are loaded, and again on `producer:learned`.
+### The producer's rule, and a bar as a hole in its line
 
-Measured 2026-12-19 on bars painted over open, certified text of real pages
-(`../recto-eval`, `bars.mjs`), on 288 pages none of this was tuned on: the right text
-fits its own bar on 1,064 of 1,070 bars (924 before, none lost); on pen-exact bars
-text and gap differ by 0.047 px in the median and 0.124 px at 95 % (0.109 and
-7.36 px before). Most of the old misses were the label's bold. Where the gap was set to
-a width of its own, the right word still fits no more often than any other (15.3 %
-against 15.5 %). With whole lines placing the anchors, on 346 more pages: text and gap
-differ by 0.017 px in the median and 0.094 px at 95 % (0.052 and 0.128 px by the
-word alone), and the anchors leave 0.066 px open in the median (0.150 before).
-
-**What the seams do not lay yet: the producer's two layers.** Laying whole pages
-again from their text (`../recto-eval`, `recreate.mjs`, 2026-12-19; 1,133 pages
-tol0 reads perfectly, and 208 fresh ones the rule was not found on) shows how the
-producer of the e-mail pages arrived at its pens:
+That is how a text is measured where nothing more is known. On a page laid in whole
+lines far more is: `producer-rule.js` (`OCRProducerRule`, no DOM; the page loads it,
+the tests and `../recto-eval` load the same file) holds how the producer of the
+corpus's e-mail pages arrived at its pens, found by laying 1,341 pages tol0 reads
+perfectly again from their text (`../recto-eval`, `recreate.mjs`, 2026-12-19):
 
 - the **layout** is exact: the font's advances and kern pairs in font units, pairs
   with a space included;
-- the **pen** moves by the PDF's whole-number widths (1/1000 em), and goes back to
-  the exact place, to 1/1000 em, at every kerned pair and where a link (an
-  address, a URL) starts or ends — a text run of its own in the HTML.
+- the **pen** moves by the PDF's whole-number widths (1/1000 em) and is put back at
+  the exact place at every kerned pair;
+- a new **run** — a link (an address, a URL), the text after one, another face — is
+  a box of its own: it starts where the run before it started plus that run's exact
+  width, to 1/64 px.
 
-So the rounding of the widths adds up only between two such places: a few
-hundredths of a pixel, never more. One run with rounded pairs, as `layoutLine`
-and the seams above lay a text, brings 91 % of the stretches of several words
-back at their pens and 43 % of the pages whole; the two layers 98 % and 86 %
-(87 % of the fresh pages). The difference is what the matcher's 0.05 px
-allowance pays for. Two consequences for a hidden text: one between a visible
-`<` and `>` is as wide as the exact layout has it, not as the rounded widths
-add up; and a text with a kerned pair inside is exact from that pair on.
+So the rounding of the widths adds up only between two such places (the *drift*,
+pen less exact: a few hundredths of a pixel). It is what a browser printing to PDF
+does — layout in 1/64 px, a new text position wherever a glyph does not stand where
+the widths put it; the files name no producer, and the rule is held by the pages
+alone. One run with rounded pairs, as `layoutLine` lays a text, brings 92.5 % of the
+stretches back at their pens and 43 % of the pages whole; this rule 98.7 % and 92 %,
+and with the rule each page votes for 99.1 % and 94 % (Times 94.5 % of 1,009 pages,
+Courier 96.5 %, Arial 97 %). Pages made in Word do not come back under any rule
+(tol0 LAWS §10).
+
+A page gets the rule that brings most of its stretches back (`hvPageRule`,
+`OCRProducerRule.choose`: `plain`, `words`, `rounded`, `pairs`, `links`; a tie goes
+to the richest, and for a typewriter face a link's edges come last — plain-text
+mails have addresses and no links). Asked of a stretch it has not seen, that vote
+is right for 99.0 % (92.5 % as one run). A page whose lines do not hold together —
+of its stretches of three words and more, four in five must — has no rule, and
+everything below falls back to the word alone and the width above.
+
+With a rule, a text is not measured by a width at all (`hvHole`,
+`OCRProducerRule.hole`). What stands under a bar is part of the run its neighbours
+are in: the pen runs ahead of the exact layout by the rounding since the last
+kerned pair, the text's own pairs and a link's edges put it back, and the letters
+after the bar stand where that leaves them. So each string is laid into the line,
+between the stretch that ends with the left neighbour and the one that starts with
+the right one (`hvLine` puts a read line together again from its boxes: `ocr.at` is
+where a box starts in its line, `ocr.afterBar` that a bar stands before it), and it
+fits when **one start puts every visible letter of both sides on its pen**. For
+each string that gives an `offset` — how much too wide it is for the hole — and a
+`slack`, what the two sides leave open with it; it fits where |offset| ≤ slack.
+`ocrMeasureWidths` then returns the bar's own width and, added to it, how far the
+string is from fitting on the scale of the bar's tolerance (`refineInfo.slack`), so
+a matcher that compares widths needs no change; `rule`, `offsets` and `slacks` are
+there for one that wants them. Not for a bar moved since it was refined, an edge
+that is not a pen, a row with stretched spaces, or neighbours of two lines.
+
+The **anchor seam** `window.ocrWordPens(span, x0, x1) → { x0, x1, slack, set } | null`
+gives a word's true start and end. The producer laid its glyphs from one start, and
+every snapped pen leaves a ¼-px interval for that start; it lies where they all
+overlap, `slack` is half of what remains. A lone `<` before an address says little
+alone (⅛ px), so with a rule every glyph of the word's stretch speaks for it: the
+words before it over their spaces, and a bold label before a regular value. A
+stretch after a bar goes on in a run that began under the bar, in a state not known
+here; the nearest that lays it is taken. `null` without a law, for a word of two
+sets, and where no start lays every glyph. It needs the read alone, no glyph sets:
+`redaction_refiner` asks before any are loaded, and again on `producer:learned`.
+
+The **start seam** `window.ocrStartColumn(box, reach) → { x, slack, lines } | null`
+is for a bar that opens its line and so has no word before it. Lines set from one
+margin start at ONE place, a float the page shows snapped line by line; each line's
+first stretch says where it may start, and where many agree the place is known far
+better than any pen (0.004 px wide in the median). The bar's black says where to
+look: from ¾ px before it to `reach` inside it, the redactor's padding. Three lines
+must hold the place, no other place in reach may be held by half as many, and the
+line above the bar's or the one below must be one of them — a line with a start of
+its own, a label set flush right beside quotes indented 5 px apart, is next to no
+line of the place it would be given. Asked of 23,727 lines with their black
+0.25–2.5 px before them and a reach of 4 px, a start is named for 74.5 %, and it is
+the line's own to 0.03 px for 99.98 % of those. The refiner makes it the bar's left
+edge (`kind: 'column'`), and `hvHole` lays the string from there.
+
+Measured 2026-12-19 on bars painted over open, certified text of real pages
+(`../recto-eval`, `bars.mjs`; 5,993 bars on 1,481 pages, four samples, three of them
+not used to find any of this), against the release before it:
+
+- **Laid into their line** (4,011 bars): the right text fits with no allowance at
+  all on 99.3 % (95.6 % as a width against the anchors), with the matcher's 0.05 px
+  on 99.8 %. A smaller allowance was tried and is not worth it: at 0.03 px as many
+  other texts fit, and three right ones in 774 are lost. What still misses, misses
+  by a space (a dash taken for a hyphen, two spaces after a sentence), not by a hair.
+- **Bars that open their line** (444 with the lines' start): both edges exact where
+  one was the black's; another text fits 2.2 % of the time, where 19–28 % did, and
+  the right one fits on 99.8 %. The two sides leave 0.016 px open in the median
+  (0.050 px between two words).
+- **All measured bars**: both edges exact on 69 % (61 %); a text that is not the
+  hidden one fits 3.9 % of the time (6.6 %), the right one 99.2 % (99.0 %). Of
+  names drawn at random behind the two-word bars, in Times another fits 1.13 % of
+  the time: with 10, 100 and 1,000 names on a list, only the right one fits for
+  90 %, 41 % and 8 %.
+
+The width's limit is not this code's: in Times New Roman every letter is a multiple
+of 1/18 em to a font unit or two, so the widths of names fall into groups 0.9 px
+apart, and what tells two names of one group apart is a few hundredths of a pixel —
+which the ¼-px lattice gives only where both sides are long.
 
 **The font build is not a cause.** Times New Roman 2.82, 3.00, 5.20, 6.87 and
 7.11 lay every one of those pages alike (`recreate.mjs --fonts`): their
 advances and kern values agree for this text, the newer builds' GPOS kerning
 repeats the old `kern` table, and their fi / fl / ff ligatures are discretionary
-— none of 2,358 such places on the pages is drawn as one. Pages made in Word do
-not come back under any rule (tol0 LAWS §10).
+— none of 2,358 such places on the pages is drawn as one.
 
 ## Measuring it: the evaluation harness
 

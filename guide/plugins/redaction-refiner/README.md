@@ -96,6 +96,19 @@ open together. The law is learned page by page, a moment after the boxes; the re
 then emits `producer:learned` `{ page }`, and that page's bars are refined and their
 names measured again.
 
+**A bar that opens its line** has no word before it, and its left edge was the
+black's: a name could be up to the redactor's padding narrower, or any width at all
+where the black reached the column's edge. But lines set from one margin start at
+one place, and a reader that has laid the page's lines knows that place far better
+than it knows any pen (`window.ocrStartColumn(box, reach)`, `ocr_tool`'s). Where it
+names one, that is the left edge: `refineInfo.left` is `{ kind: 'column', edge,
+slack, lines }`, the bar is `exact` if its right edge is a pen, and it no longer
+"runs to the margin". The black says where to look, `reach` px inside it: the
+padding seen on the document's bars between two pens and a pixel and a half, once
+six sides with a space have been seen (`startReach`), else 4 px — not more than it
+must be, for quotes are indented 5 px apart. On 444 such bars with a known text the
+right one fits 99.8 %, and another 2.2 % of the time where 19–28 % did.
+
 ### Punctuation the bar runs over
 
 Text lying mostly under the bar is the redacted text itself (a text layer can
@@ -289,7 +302,8 @@ may register abbreviations or words via `RedactionRefiner.addAbbreviations` and
   (`punct` / `word` / `fragment`, the token, the completion and its placement,
   `partial` when the bar covers part of the neighbour), which sides a sibling
   bar bounded (`blocked`), which sides the ink held against a distant
-  neighbour (`kind: 'ink'`) or run to the margin (`margin`), the `x`/`w` it
+  neighbour (`kind: 'ink'`) or run to the margin (`margin`), a left side that is
+  the start the page's lines share (`kind: 'column'`), the `x`/`w` it
   produced, `slack` where both anchors were solved, and `exact` — true when both edges came from the reader's OCR
   pens read whole (never an ink edge, a fragment's guessed letters or a guessed second space), so the width is exact
   to mupdf's ¼-px lattice. A matcher reads `exact` to match names to a quarter

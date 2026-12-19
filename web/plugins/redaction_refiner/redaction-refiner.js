@@ -105,6 +105,17 @@
   // the black's edge a pixel and a half inside the box's: only past that.
   const UNCOVERED_PX = 1.51;
 
+  // A bar that opens its line: how far inside its black the hidden text may
+  // start — the redactor's padding — when a reader is asked for the start the
+  // page's lines share (its ocrStartColumn). What the document's bars between
+  // two pens show of it and a margin, once a few sides have been seen; else
+  // this much. Not more than it must be: quotes are indented 5 px apart, and
+  // with 6.4 px in reach one line in fifty was given its neighbour's margin.
+  const START_REACH_PX = 4;
+  const START_REACH_RANGE_PX = [3, 8];
+  const PAD_SEEN_MIN = 6;
+  const PAD_SEEN_MARGIN_PX = 1.5;
+
   // A neighbour whose glyphs run further than this under the bar was read
   // from a sliver: its pen is evidence, but not lattice-exact. (A detector
   // column plus a glyph's side bearing is under 2 px; a comma the redactor's
@@ -853,6 +864,21 @@
     return out;
   }
 
+  // The padding seen on the document's bars whose two edges are pens: the
+  // black's edge against the text's, on sides with a space (a mark that
+  // touches the text is where the redactor stopped).
+  function startReach() {
+    const pads = [];
+    for (const b of utbState.boxes) {
+      const i = b.type === 'redaction' ? b.refineInfo : null;
+      if (!i?.exact || !b.ink || i.x !== b.x || i.w !== b.w) continue;
+      if (i.left && (i.left.kind === 'column' || i.left.space > 0)) pads.push(b.x - b.ink.x0);
+      if (i.right && i.right.space > 0) pads.push(b.ink.x1 - (b.x + b.w));
+    }
+    if (pads.length < PAD_SEEN_MIN) return START_REACH_PX;
+    return Math.min(START_REACH_RANGE_PX[1], Math.max(START_REACH_RANGE_PX[0], Math.max(...pads) + PAD_SEEN_MARGIN_PX));
+  }
+
   // The verdict is recorded on box.refineInfo for inspection.
   async function refineRedaction(box, opts = {}) {
     if (!box || box.type !== 'redaction') return false;
@@ -887,8 +913,20 @@
     const bounds = inkBounds(box,
       nb.left ? spacesByInk(box, await resolveEdge(box, nb.left, 'left', nb.spans), 'left', nb.reach) : null,
       nb.right ? spacesByInk(box, await resolveEdge(box, nb.right, 'right', nb.spans), 'right', nb.reach) : null, nb.reach);
-    const { left, right } = bounds;
+    let { left } = bounds;
+    const { right } = bounds;
     if (gone()) return false;
+    // A bar that opens its line has no word before it. But lines set from
+    // one margin start at one place, and a reader that has laid the page's
+    // lines knows that place far better than it knows any pen: the hidden
+    // text starts there (kind 'column'). The black says where to look.
+    if (!left && right && !nb.blocked.left && nb.source === 'ocr' && box.ink && typeof window.ocrStartColumn === 'function') {
+      const col = window.ocrStartColumn(box, startReach());
+      if (col) {
+        left = { kind: 'column', reason: 'aligned', edge: col.x, wordEdge: col.x, inkEdge: col.x, space: 0, slack: col.slack, lines: col.lines, partial: false };
+        bounds.margin.left = false;                                // it does not run to the margin: it starts at it
+      }
+    }
 
     let newX0 = left ? left.edge : box.x;
     let newX1 = right ? right.edge : box.x + box.w;
@@ -924,7 +962,8 @@
         left.kind !== 'ink' && right.kind !== 'ink' && left.kind !== 'fragment' && right.kind !== 'fragment',
       // what the two anchors leave open together, px; absent where one is a
       // pen as read, off by up to an eighth of a pixel
-      ...(nb.left?.pens && nb.right?.pens ? { slack: nb.left.pens.slack + nb.right.pens.slack } : {}),
+      ...((left?.kind === 'column' || nb.left?.pens) && nb.right?.pens
+        ? { slack: (left.kind === 'column' ? left.slack : nb.left.pens.slack) + nb.right.pens.slack } : {}),
     };
     box._refine = { sig, source: nb.source, x: box.x, w: box.w };
     if (changed && typeof renderBox === 'function') renderBox(box);

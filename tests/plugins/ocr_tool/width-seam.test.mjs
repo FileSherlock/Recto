@@ -24,8 +24,11 @@ const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is no
 const KERN = { To: -1 }, SPACE_KERN = { ' A': -0.9, 'P ': -0.6 };
 const STYLE = { reg16: { family: 'Face', bold: false, italic: false }, bold16: { family: 'Face', bold: true, italic: false } };
 const SETS = Object.fromEntries(Object.keys(STYLE).map(name => [name, { name, sizePx: 16 }]));
-const law = (kerned, kernable = 1) => ({ quant: null, scale: 1, kerned, kernable, kern: new Map(kerned ? Object.entries(KERN) : []), adv: new Map(), setSizePx: 16, set: 'reg16', space: 4,
-  spacePairs: new Map(kerned ? Object.entries(SPACE_KERN) : []) });
+const law = (kerned, kernable = 1, more = {}) => ({ quant: null, scale: 1, kerned, kernable, kern: new Map(kerned ? Object.entries(KERN) : []), adv: new Map(), setSizePx: 16, set: 'reg16', space: 4,
+  spacePairs: new Map(kerned ? Object.entries(SPACE_KERN) : []),
+  // the face as the font has it (ocr-tool.js ocrLearnProducer)
+  family: 'Face', tableKnown: true, spaceExact: 4, kernExact: new Map(Object.entries(KERN)), ...more });
+const RULE = path.join(PLUGIN, 'producer-rule.js');
 
 function page({ laws = {}, boxes = [] } = {}) {
   const ctx = { console, state: { docHash: 'd', pageWidth: 816 }, utbState: { boxes }, GEO: { docPxPerPt: () => 4 / 3, docScale: () => 400 / 3 },
@@ -38,7 +41,9 @@ function page({ laws = {}, boxes = [] } = {}) {
     Shaping: { widths: async ({ strings }) => ({ results: strings.map(t => ({ width: [...t].reduce((w, c) => w + (c === ' ' ? 4 : 8), 0) + (SPACE_KERN[t] || 0) })) }) } };
   ctx.window = ctx;
   ctx.ocrProducerFor = (p, name) => laws[name] || null;
+  ctx.ocrProducerList = () => Object.values(laws);
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(RULE, 'utf8'), ctx, { filename: RULE });
   vm.runInContext(fs.readFileSync(FILE, 'utf8'), ctx, { filename: FILE });
   // the refiner's words of a span, all these helpers need of it
   ctx.RedactionRefiner = { rowWords: spans => spans.flatMap(s => { const out = []; let cur = null;
@@ -158,6 +163,173 @@ test('where the law saw no kerned pair, the family\'s other pairs decide, on the
   assert.equal(await kerned([none, label], 0), true);
   assert.equal(await kerned([none, flat], 0), false);
   assert.equal(await kerned([none, far], 0), true);
-  assert.equal(await kerned([none], 0), false);
+  assert.equal(await kerned([none], 0), true, 'nothing in sight says: the face has pairs, and these producers kern');
   assert.equal(await kerned([none, label], 3), false, 'a law with evidence of its own stands');
+});
+
+test('a law that is "not kerned" by a tie has said nothing: the readings it compared tell', { skip }, async () => {
+  // the regular face's pairs stand under the bar, or are too small to tell: both readings write every pen
+  const tie = law(false, 2, { alternatives: [{ kerned: false, hit: 40 }, { kerned: true, hit: 40 }] });
+  const plain = law(false, 2, { alternatives: [{ kerned: false, hit: 40 }, { kerned: true, hit: 31 }] });
+  const bold = law(true, 3, { set: 'bold16', alternatives: [{ kerned: false, hit: 9 }, { kerned: true, hit: 12 }] });
+  const none = line('memo');
+  const ctx = (reg, boxes = [none]) => page({ laws: { reg16: reg, bold16: bold }, boxes });
+  assert.equal(ctx(tie).hvKernEvidence(tie), 0); assert.equal(ctx(tie).hvKernEvidence(plain), -1); assert.equal(ctx(tie).hvKernEvidence(bold), 1);
+  // the page's rule faces: the bold label's law speaks for the regular value
+  assert.equal(ctx(tie).hvLawKerned(1, tie), true);
+  assert.equal(ctx(plain).hvLawKerned(1, plain), false);
+  // … and for the law a hidden name is laid with (the label's "To" is on the page)
+  const label = line('To', { kern: KERN, font: 'bold16' });
+  assert.equal((await ctx(tie, [none, label]).hvLaw({ page: 1 }, none, SETS.reg16)).kerned, true);
+  assert.equal((await ctx(plain, [none, label]).hvLaw({ page: 1 }, none, SETS.reg16)).kerned, false);
+});
+
+// ── a page laid in two layers (producer-rule.js) ──
+// Times-like widths in thousandths of an em at 16 px, pairs in px; the law as
+// ocr-tool.js learns it: 1/1000-em widths, kerned, and the face's own tables
+const W = { a: 443.85, e: 443.85, i: 277.83, t: 277.83, m: 777.83, s: 389.16, o: 500, n: 500, f: 333.01, r: 333.01, T: 610.84, A: 722.17, S: 556.15, M: 889.16, d: 500, h: 500, w: 722.17,
+  '@': 920.9, '.': 250, '<': 563.96, '>': 563.96, ':': 277.83 };
+const PX = 16 / 1000, PAIRS = { ff: -18.07 * PX, To: -69.82 * PX }, SPACED = { ' A': -55.18 * PX, ' T': -18.07 * PX };
+const layered = set => ({ quant: 1000, scale: 1, kerned: true, kernable: 4, kern: new Map(), adv: new Map(), setSizePx: 16, set, space: 4, family: 'Face', tableKnown: true,
+  spaceExact: 4, kernExact: new Map(Object.entries(PAIRS)), spacePairs: new Map(Object.entries(SPACED)) });
+const TYPED = { name: 'reg16', sizePx: 16, byPhy: new Map([[0, Object.entries(W).map(([ch, w]) => ({ ch, phx: 0, adv: w * PX }))]]) };
+// A read line of the page: laid from `start` by the page's rule, cut into the
+// boxes line-boxes.js would make of it. parts: [[text, font, afterBar?]] in
+// order, a part of null text is what a bar hides (its letters are laid, and
+// not kept)
+function layeredLine(ctx, id, start, parts, y = 0) {
+  const PR = ctx.OCRProducerRule, glyphs = [], text = parts.map(p => p[0] ?? p[3]).join('');
+  let off = 0;
+  for (const [shown, font, , hidden] of parts) {
+    const t = shown ?? hidden;
+    [...t].forEach((ch, k) => { if (ch !== ' ') glyphs.push({ ch, i: off + k, run: font, adv: W[ch] * PX, part: off, shown: shown != null }); });
+    off += t.length;
+  }
+  const pens = PR.snapped(start, PR.tracks(glyphs, text, ctx.hvFaces(1), 'links').P);
+  glyphs.forEach((g, k) => { g.pen = pens[k]; });
+  const boxes = [];
+  off = 0;
+  for (const [shown, font, afterBar] of parts) {
+    const at = off, len = (shown ?? parts.find(p => p[0] == null)[3]).length;
+    off += len;
+    if (shown == null) continue;
+    const lead = shown.length - shown.trimStart().length, own = glyphs.filter(g => g.part === at);
+    const entries = own.map(g => ({ ch: g.ch, i: g.i - at - lead, pen: g.pen, adv: g.adv }));
+    const cps = [...shown.trim()].map((c, k) => { const e = entries.find(x => x.i === k); return e ? { c, x: e.pen, w: e.adv } : { c, x: 0, w: 4 }; });
+    boxes.push({ type: 'ocr', page: 1, lineId: id, text: shown.trim(), x: 0, y, h: 16, sizePt: 12, baseCharPositions: cps,
+      ocr: { font, trusted: true, entries, at: at + lead, ...(afterBar ? { afterBar: true } : {}) } });
+  }
+  return boxes;
+}
+const wordAt = (box, text) => { const k = box.text.indexOf(text), e = box.ocr.entries.find(x => x.i === k), last = box.ocr.entries.find(x => x.i === k + text.length - 1); return { span: box, text, x0: e.pen, x1: last.pen + last.adv }; };
+function layeredPage() {
+  const ctx = page({ laws: { reg16: layered('reg16'), bold16: layered('bold16') } });
+  const more = ['as soon as it is done','no moment on the mast','the other men said so', 'who is to draw on it'];
+  const line = layeredLine(ctx, 'l1', 100.07, [['Sent to: ', 'bold16'], ['M. Anderson and Morse <', 'reg16'], [null, 'reg16', false, 'annie@moon.io'], ['> two streets on', 'reg16', true]]);
+  const boxes = [...line, ...more.flatMap((t, k) => layeredLine(ctx, `m${k}`, 60.11 + k * 0.07, [[t, 'reg16']]))];
+  ctx.utbState.boxes = boxes;
+  return { ctx, label: line[0], value: line[1], after: line[2] };
+}
+
+test('a line is put together again from its boxes: a label in another face is part of the stretch, a bar ends it', { skip }, () => {
+  const { ctx, label, value, after } = layeredPage();
+  const line = ctx.hvLine(value);
+  assert.equal(line.glyphs.length, label.ocr.entries.length + value.ocr.entries.length + after.ocr.entries.length);
+  assert.deepEqual(Array.from(line.stretch(0)), [0, label.ocr.entries.length + value.ocr.entries.length]);
+  assert.deepEqual(Array.from(line.stretch(line.glyphs.length - 1)), [label.ocr.entries.length + value.ocr.entries.length, line.glyphs.length]);
+  assert.equal(line.text.slice(0, 31), 'Sent to: M. Anderson and Morse ');
+  // a box that is not certified ends a stretch too, and gives no glyphs
+  value.ocr.trusted = false;
+  assert.equal(ctx.hvLine(label).glyphs.length, label.ocr.entries.length + after.ocr.entries.length);
+});
+
+test('the page says its rule, and the "<" before a bar is placed by label and value together', { skip }, () => {
+  const { ctx, value } = layeredPage();
+  const says = ctx.hvPageRule(1);
+  assert.equal(says.rule(false), 'links');
+  assert.ok(says.counts.links >= says.counts.rounded);
+  const lt = wordAt(value, '<'), alone = ctx.ocrWordPens(value, lt.x0, lt.x1, { alone: true }), whole = ctx.ocrWordPens(value, lt.x0, lt.x1);
+  near(alone.slack, 0.125);
+  assert.ok(whole.slack < 0.06, `the stretch leaves ${whole.slack} open`);
+  assert.ok(Math.abs(whole.x0 - lt.x0) <= 0.125 + 1e-9);
+  assert.equal(whole.set, 'reg16');
+});
+
+test('a bar between two pens is a hole in its line: the hidden address fits, one as wide by its letters does not', { skip }, async () => {
+  const { ctx, value, after } = layeredPage();
+  const nb = { left: wordAt(value, '<'), right: wordAt(after, '>') };
+  for (const w of [nb.left, nb.right]) w.pens = ctx.ocrWordPens(w.span, w.x0, w.x1);
+  const box = { page: 1, x: nb.left.pens.x1, w: nb.right.pens.x0 - nb.left.pens.x1 };
+  box.refineInfo = { exact: true, x: box.x, w: box.w, slack: nb.left.pens.slack + nb.right.pens.slack, left: { kind: 'punct', space: 0 }, right: { kind: 'punct', space: 0 } };
+  const hole = await ctx.hvHole(box, nb, TYPED, { quant: 1000, scale: 1, kerned: true }, 1);
+  assert.equal(hole.rule, 'links');
+  const fits = t => { const r = hole(t); return Math.abs(r.offset) <= r.slack + 1e-9; };
+  assert.ok(fits('annie@moon.io'));
+  assert.ok(!fits('annie@moon.it') && !fits('anni@moon.io'));
+  assert.equal(hole('annie@moön.io'), null, 'a glyph the set lacks');
+  // … and not the case to make: a bar moved since, an edge from the ink, no rule on the page
+  assert.equal(await ctx.hvHole({ ...box, x: box.x + 1 }, nb, TYPED, { quant: 1000, scale: 1, kerned: true }, 1), null);
+  assert.equal(await ctx.hvHole({ ...box, refineInfo: { ...box.refineInfo, left: { kind: 'ink' } } }, nb, TYPED, { quant: 1000, scale: 1, kerned: true }, 1), null);
+  // a page of lines that do not hold together (their spaces stretched) has no rule
+  // (read again: the page's boxes are others, which is what the kept rule is checked against)
+  ctx.utbState.boxes = ctx.utbState.boxes.filter(b => b.lineId !== 'm0');
+  for (const b of ctx.utbState.boxes) if (b.lineId !== 'l1') b.ocr.entries.forEach(e => { e.pen += e.i * 0.3; });
+  assert.equal(ctx.hvPageRule(1).rule(false), null);
+  assert.equal(await ctx.hvHole(box, nb, TYPED, { quant: 1000, scale: 1, kerned: true }, 1), null, 'a page that was not laid in whole lines');
+});
+
+// ── a bar that opens its line ──
+// six lines set from one margin, the last with its first two words under a bar
+function marginPage(margin = 72.3, extra = []) {
+  const ctx = page({ laws: { reg16: layered('reg16'), bold16: layered('bold16') } });
+  const texts = ['as soon as it is done', 'no moment on the mast', 'the other men said so', 'who is to draw on it', 'To see is to draw it'];
+  // rows 20 px apart: three lines, the barred one, two more; what else there is stands further down
+  const rows = [100, 120, 140, 180, 200];
+  const boxes = texts.flatMap((t, k) => layeredLine(ctx, `m${k}`, margin, [[t, 'reg16']], rows[k]));
+  const barred = layeredLine(ctx, 'b', margin, [[null, 'reg16', false, 'Anna Morse'], [' states that it is so', 'reg16', true]], 160);
+  for (const [k, [t, at, y]] of extra.entries()) boxes.push(...layeredLine(ctx, `x${k}`, at, [[t, 'reg16']], y ?? 300 + 20 * k));
+  ctx.utbState.boxes = [...boxes, ...barred];
+  return { ctx, after: barred[0] };
+}
+
+test('the start the page\'s lines share: far better known than a pen, and no one\'s where two are in reach', { skip }, () => {
+  const { ctx } = marginPage();
+  const bar = { page: 1, y: 160, h: 16, ink: { x0: 71.2, x1: 150 } };
+  const col = ctx.ocrStartColumn(bar, 4);
+  assert.equal(col.lines, 5);
+  near(col.x, 72.3, col.slack + 1e-9);
+  assert.ok(col.slack < 0.03, `five lines leave ${col.slack} open`);
+  // the black must allow it: a bar whose black begins well after the margin, or far before it, has none
+  assert.equal(ctx.ocrStartColumn({ ...bar, ink: { x0: 74.5, x1: 150 } }, 4), null);
+  assert.equal(ctx.ocrStartColumn({ ...bar, ink: { x0: 60, x1: 150 } }, 4), null);
+  assert.equal(ctx.ocrStartColumn({ page: 1, y: 160, h: 16 }, 4), null, 'a bar drawn by hand has no black to go by');
+  // a second margin in reach, held by as many lines: the bar could open either
+  const more = ['he is not in it so', 'it is not as soon', 'so the men do it', 'a man is on it too', 'to do it so soon'];
+  assert.equal(marginPage(72.3, more.map(t => [t, 75.1])).ctx.ocrStartColumn(bar, 4), null);
+  // … and held by one line only: the margin stands
+  assert.equal(marginPage(72.3, [[more[0], 75.1]]).ctx.ocrStartColumn(bar, 4).lines, 5);
+  // the barred line itself is on the list, and no start: its first letters are hidden
+  assert.equal(ctx.hvStarts(1).length, 6); assert.equal(ctx.hvStarts(1).filter(s => s.ok).length, 5);
+  // a line with a start of its own: the lines next to it start elsewhere, whatever stands in reach further off
+  // (a label set flush right between two others, beside a margin five lines down hold)
+  const label = marginPage(72.3, [[more[0], 61.4, 150], [more[1], 83.7, 170]]).ctx;
+  assert.equal(label.ocrStartColumn(bar, 4), null, 'the line above and the line below start elsewhere');
+  assert.ok(marginPage(72.3, [[more[0], 61.4, 150]]).ctx.ocrStartColumn(bar, 4), 'one of the two is enough');
+});
+
+test('a bar that opens its line is a hole with the margin for its left side', { skip }, async () => {
+  const { ctx, after } = marginPage();
+  const col = ctx.ocrStartColumn({ page: 1, y: 160, h: 16, ink: { x0: 71.2, x1: 150 } }, 4);
+  const nb = { left: null, right: wordAt(after, 'states') };
+  nb.right.pens = ctx.ocrWordPens(after, nb.right.x0, nb.right.x1);
+  const box = { page: 1, x: col.x, w: nb.right.pens.x0 - 4 - col.x };
+  box.refineInfo = { exact: true, x: box.x, w: box.w, slack: col.slack + nb.right.pens.slack, left: { kind: 'column', edge: col.x, slack: col.slack }, right: { kind: 'word', space: 4 } };
+  const hole = await ctx.hvHole(box, nb, TYPED, { quant: 1000, scale: 1, kerned: true }, 1);
+  assert.ok(hole, 'the hole is made');
+  const r = hole('Anna Morse');
+  assert.ok(Math.abs(r.offset) <= r.slack + 1e-9, `${r.offset} within ${r.slack}`);
+  assert.ok(r.slack < 0.1);
+  const wrong = hole('Anne Morse'), short = hole('Ann Morse');
+  near(wrong.offset, r.offset, 0.02);                                // a and e are as wide: the width cannot tell them apart
+  assert.ok(Math.abs(short.offset) > 5);
 });

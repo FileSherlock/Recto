@@ -23,6 +23,7 @@
     "box-rules.js",
     "line-boxes.js",
     "page-kind.js",
+    "producer-rule.js",
     "ocr-tool.js",
     "pixel-view.js",
     "hypothesis-view.js"

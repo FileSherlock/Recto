@@ -278,10 +278,11 @@
       for (let k = 0; k < wordFace.length; k++) if (wordFace[k].face == null)
         wordFace[k].face = wordFace.slice(0, k).reverse().find(w => w.face != null)?.face ?? wordFace.slice(k + 1).find(w => w.face != null)?.face ?? '';
       for (const w of wordFace) for (let k = 0; k < w.n; k++) faceOf.push(w.face);
-      const segs = [[L.entries[0]]];
+      const segs = [[L.entries[0]]], afterBar = new Set();
       for (let i = 1; i < L.entries.length; i++) {
-        const a = L.entries[i - 1], b = L.entries[i];
-        if (boxBetween(rects, a, b) || under.has(a) !== under.has(b) || inkOf[i - 1] !== inkOf[i] || faceOf[i - 1] !== faceOf[i]) segs.push([]);
+        const a = L.entries[i - 1], b = L.entries[i], bar = boxBetween(rects, a, b);
+        if (bar || under.has(a) !== under.has(b) || inkOf[i - 1] !== inkOf[i] || faceOf[i - 1] !== faceOf[i]) segs.push([]);
+        if (bar) afterBar.add(b);
         segs[segs.length - 1].push(b);
       }
 
@@ -315,6 +316,10 @@
           // drawing set) — what the pixel view re-lays an EDITED line from: the
           // unchanged part keeps its pens, the rest follows the producer's law
           entries: segLine.entries,
+          // where the segment starts in its line's text, and whether a box of
+          // the page (a bar) stands before it: the line is put together again
+          // from its segments to see how it was laid (hypothesis-view.js hvLine)
+          at: startOff, ...(afterBar.has(first) ? { afterBar: true } : {}),
           union: !!pass.union, font: L.font, baseline: L.baseline, fails: L.fails.length,
           // the y-phase records the reader pinned the line to (0, or 0.5 on a
           // legacy set) — the pixel view re-draws with the same records

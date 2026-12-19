@@ -45,7 +45,7 @@ globalThis.fetch = async () => ({ ok: false, status: 404 });
 
 vm.runInThisContext(fs.readFileSync(path.join(root, 'api.js'), 'utf8'));
 for (const fn of ['getBoxMatchInfo', 'getBoxMatches', 'effectiveTolerance', 'scoreMatches', 'shownMatch', 'matchesLetterFilter',
-                  'linkFor', 'halfStrings', 'setBoxMatch', 'cycleBoxMatch', 'fitRange', 'parseNamePattern', 'nameFromPattern',
+                  'linkFor', 'halfStrings', 'setBoxMatch', 'cycleBoxMatch', 'fitRange', 'seenPadding', 'parseNamePattern', 'nameFromPattern',
                   'namesOfPattern', 'patternOfNameTree', 'makeNames', 'setNameList', 'calculateWidthsForRedaction']) {
   assert.equal(typeof globalThis[fn], 'function', `${fn} is a global`);
 }
@@ -106,6 +106,8 @@ test('solved anchors: what they leave open is the tolerance, for names in the pa
   assert.deepEqual(getBoxMatches(at(0.05)), ['Justin Nelson', 'Sarah Kellen']);
   assert.deepEqual(getBoxMatches(at(0.01)), ['Justin Nelson']);
   assert.ok(Math.abs(effectiveTolerance(at(0.05)) - 0.1) < 1e-9);
+  // names the reader laid into the bar's line are held to the same (a smaller allowance let no fewer wrong names in)
+  assert.ok(Math.abs(effectiveTolerance(at(0.05, { widthRule: 'links' })) - 0.1) < 1e-9);
   assert.ok(Math.abs(getBoxMatchInfo(at(0)).tol - 3) < 1e-9, 'nothing fits: the near misses, flagged loose');
   // never wider than the lattice; a tighter field still wins
   assert.equal(effectiveTolerance(at(0.4)), 0.3);
@@ -199,7 +201,7 @@ test('a detector edge admits names narrower than the bar by the redactor\'s padd
   const box = bar({ w: 55.84, widths: { Bledsoe: 51.4, Wide: 59.5, Far: 48.0 } });
   box.refineInfo = { ...exactInfo(box), exact: false, left: { kind: 'punct' }, right: null };
   const r = fitRange(box);
-  assert.equal(r.over, 3);
+  assert.equal(r.over, 2, 'a pen on one side, the black on the other: the black covers the name');
   assert.ok(Math.abs(r.under - 0.4 * 16) < 1e-9, `under = 0.4 em: ${r.under}`);
   assert.equal(fitRange({ ...box, sizePt: 72 }).under, 10, 'the padding is capped — a 72 pt bar does not get 38 px');
   assert.deepEqual(getBoxMatches(box), ['Bledsoe']);
@@ -209,7 +211,35 @@ test('a detector edge admits names narrower than the bar by the redactor\'s padd
   assert.deepEqual(getBoxMatches(box), []);
   // No refiner at all: every edge is the detector's.
   delete box.refineInfo;
+  assert.deepEqual(fitRange(box), { over: 3, under: 0.4 * 16 });
   assert.deepEqual(getBoxMatches(box), ['Bledsoe']);
+});
+
+test('the redactor\'s padding is measured on the document\'s bars between two pens, once a few are seen', () => {
+  useNames([person(null, 'Bledsoe')]);
+  const box = bar({ w: 55.84, widths: { Bledsoe: 51.4 } });
+  box.refineInfo = { ...exactInfo(box), exact: false, left: { kind: 'word', space: 4 }, right: null };
+  // a bar between two words: its black starts `l` px before the text and ends `r` px after it
+  const seen = (l, r, over = {}) => { const b = bar({ id: `seen${Math.random()}`, x: 300, w: 60, ...over }); b.ink = { x0: b.x - l, x1: b.x + b.w + r };
+    b.refineInfo = { ...exactInfo(b), left: { kind: 'word', space: 4 }, right: { kind: 'word', space: 4 } }; return b; };
+  utbState.boxes = [box, seen(1.2, 2.1), seen(0.9, 1.4)];
+  assert.equal(seenPadding(), null, 'four sides say too little');
+  assert.ok(Math.abs(fitRange(box).under - 6.4) < 1e-9);
+  utbState.boxes = [box, seen(1.2, 2.1), seen(0.4, 1.7), seen(0.9, 1.4)];
+  assert.ok(Math.abs(seenPadding() - 2.1) < 1e-9);
+  assert.ok(Math.abs(fitRange(box).under - 3.6) < 1e-9, 'the widest seen and a pixel and a half');
+  // a mark that touches the name is where the redactor stopped: no padding to learn from; nor from a bar moved since
+  const touching = seen(0.1, 5, {}); touching.refineInfo.right = { kind: 'punct', space: 0 };
+  const moved = seen(9, 9); moved.x += 1;
+  utbState.boxes = [box, seen(1.2, 2.1), seen(0.9, 1.4), touching, moved];
+  assert.equal(seenPadding(), null, 'five sides');
+  // a redactor who leaves a lot of room: never more than the cap the guess has
+  utbState.boxes = [box, seen(8, 9), seen(7, 9.5), seen(7.5, 8)];
+  assert.ok(Math.abs(fitRange(box).under - 6.4) < 1e-9);
+  // a bar that opens its line, placed by the lines' shared start, speaks for its left side
+  const opens = seen(2.6, 0.3); opens.refineInfo.left = { kind: 'column', space: 0 };
+  utbState.boxes = [box, seen(1.2, 2.1), seen(0.9, 1.4), opens];
+  assert.ok(Math.abs(seenPadding() - 2.6) < 1e-9);
 });
 
 test('widths come from the page\'s own face when a reader offers them, else from HarfBuzz', async () => {
@@ -232,6 +262,12 @@ test('widths come from the page\'s own face when a reader offers them, else from
   assert.deepEqual(asked, [['Ada', 'Bob', 'Cy Dee']]);
   assert.deepEqual(box.widths, { Ada: 30.5, Bob: 40.0, 'Cy Dee': 50.5 });
   assert.equal(box.widthFace, 'calibri102');
+  assert.equal(box.widthRule, null);
+  // … and says so where it laid the names into the bar's line
+  globalThis.ocrMeasureWidths = async (b, strings) => ({ widths: strings.map(s => HB[s]), face: 'calibri102', rule: 'links' });
+  box = mk();
+  await calculateWidthsForRedaction(box.id);
+  assert.equal(box.widthRule, 'links');
   // No reader row → null → HarfBuzz stands. A throwing provider too.
   globalThis.ocrMeasureWidths = async () => null;
   box = mk();

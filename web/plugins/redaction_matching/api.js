@@ -1096,12 +1096,15 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 // when the bar's family or style is not installed — Garamond measured in
 // Times New Roman said nothing) and which characters it has no glyph for: a
 // name it cannot draw gets no width ("王小明" in Times "fitted" at the
-// placeholder's 37.34 px). → { widths, face, error, shaped, unshaped }
+// placeholder's 37.34 px). → { widths, face, rule, error, shaped, unshaped }
+// `rule`: where the reader did not measure a width at all but laid each name
+// into the bar's line, by the rule the page was laid with — a width it gives
+// is then the bar's own and how far the name is from fitting.
 const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms
 async function measureNames(box, strings) {
   const widths = {};
-  let face = null, error = null, shaped = null, unshaped = 0;
-  if (!strings.length) return { widths, face, error, shaped, unshaped };
+  let face = null, rule = null, error = null, shaped = null, unshaped = 0;
+  if (!strings.length) return { widths, face, rule, error, shaped, unshaped };
   // letter-spacing (rare on redactions) adds a fixed advance between every
   // pair of glyphs; the shaper does not model it, so it is folded in
   const lsPx = box.letterSpacing ? box.letterSpacing * GEO.docPtToPx(box.sizePt) : 0;
@@ -1143,13 +1146,14 @@ async function measureNames(box, strings) {
       if (r && Array.isArray(r.widths)) {
         strings.forEach((c, i) => { if (r.widths[i] != null) widths[c] = spaced(c, r.widths[i]); });
         face = r.face || null;
+        rule = r.rule || null;
       }
     } catch (e) {
       console.warn('[redaction_matching] page-face widths failed', e);
     }
   }
   if (Object.keys(widths).length) error = null;   // what was measured counts; a failure is the case of none
-  return { widths, face, error, shaped, unshaped };
+  return { widths, face, rule, error, shaped, unshaped };
 }
 
 // The open document's generation: work still running for another document's
@@ -1188,10 +1192,11 @@ async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
     // every person measured, so the pair readings can be judged bar by bar.
     const link = linkFor(box);
     const strings = [...new Set([...list, ...(link ? halfStrings(box, link) : [])])];
-    const { widths, face, error, shaped, unshaped } = await measureNames(box, strings);
+    const { widths, face, rule, error, shaped, unshaped } = await measureNames(box, strings);
     if (stale()) return;
     box.widths = widths;
     box.widthFace = face;
+    box.widthRule = rule;
     box.widthError = error;
     box.shapedFace = shaped;
     box.unshaped = unshaped;
@@ -1237,6 +1242,13 @@ const PEN_TOL_PX = 0.3;
 // for rounding: on 842 pen-exact bars with a known text (recto-eval bars.mjs)
 // 99.0 % of the right texts stay within it, 99.2 % within ±0.3 px, and the
 // limit is ±0.14 px on average.
+// Where the reader laid each name into the bar's line (box.widthRule: the
+// rule the page's producer laid its lines by), the name fits when one start
+// puts every letter on both sides on its pen: on 4,011 such bars with a known
+// text 99.3 % of the right texts fit with no allowance at all (95.6 % as
+// widths against the anchors), 99.8 % with this one. A smaller allowance was
+// tried and is not worth it: at 0.03 px as many other names fit (1.817 %
+// against 1.819 %), and three right ones in 774 are lost.
 const PEN_ROUNDING_PX = 0.05;
 
 /** Is the bar's width pen-exact? Set by an optional refiner on
@@ -1273,13 +1285,41 @@ const DETECTOR_PAD_MAX_PX = 10;
 // A side whose ink reaches the text column's edge (refineInfo.margin) runs to
 // the margin: the name may end anywhere before it, so no narrower name is too
 // narrow (the padding cap used to apply, against the chip's own tooltip).
+// Two things are known better than that where a refiner is at work:
+// - A bar with a pen on one side and its black on the other is measured from
+//   that pen to the black's edge, and the black covers the text: a name may
+//   be wider than the bar only by what the detector's edge sits inside the
+//   box's (on 490 such bars with a known text, at most 0.53 px).
+// - How much room THIS redactor leaves: on the document's bars whose two edges
+//   are pens, the black's edges against them show it (over 2,700 such sides,
+//   0–3 px where a space stands beside the text, a quarter pixel where a mark
+//   touches it). With a few of them seen, the padding is theirs and a margin.
+const INK_OVER_PX = 2;
+const PAD_SEEN_MIN = 6;
+const PAD_SEEN_MARGIN_PX = 1.5;
+/** The widest padding seen on the document's pen-exact bars, px — null until
+ *  PAD_SEEN_MIN sides say it. Only sides with a space: a mark that touches
+ *  the name is where the redactor stopped. */
+function seenPadding() {
+  const pads = [];
+  for (const b of getRedactionBoxes()) {
+    const i = b.refineInfo;
+    if (!b.ink || !penExact(b)) continue;
+    if (i.left && (i.left.kind === 'column' || i.left.space > 0)) pads.push(b.x - b.ink.x0);
+    if (i.right && i.right.space > 0) pads.push(b.ink.x1 - (b.x + b.w));
+  }
+  return pads.length >= PAD_SEEN_MIN ? Math.max(0, ...pads) : null;
+}
 function fitRange(box) {
-  const over = effectiveTolerance(box);
+  const tol = effectiveTolerance(box);
   const i = box.refineInfo;
-  if (i?.margin?.left || i?.margin?.right) return { over, under: Infinity };
-  const detectorEdge = !i || !i.left || !i.right || i.left.kind === 'ink' || i.right.kind === 'ink';
-  const pad = Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box));
-  return { over, under: detectorEdge ? Math.max(over, pad) : over };
+  if (i?.margin?.left || i?.margin?.right) return { over: tol, under: Infinity };
+  const isPen = s => !!s && s.kind !== 'ink';
+  if (i && isPen(i.left) && isPen(i.right)) return { over: tol, under: tol };
+  const over = i && isPen(i.left) !== isPen(i.right) ? Math.min(tol, INK_OVER_PX) : tol;
+  const seen = seenPadding();
+  const pad = Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box), seen == null ? Infinity : seen + PAD_SEEN_MARGIN_PX);
+  return { over, under: Math.max(over, pad) };
 }
 const fitsRange = (r, d) => d <= r.over && -d <= r.under;   // d = measured − bar
 
@@ -1317,8 +1357,11 @@ function nextRow(a, b) {
   const dy = b.y - a.y;
   return dy >= LINK_LINE_PITCH[0] * a.h && dy <= LINK_LINE_PITCH[1] * a.h && b.x < a.x + a.w;
 }
-// A bar with nothing readable on `side`: no word and no sibling bar.
-const openSide = (b, side) => !!b.refineInfo && !b.refineInfo[side] && !b.refineInfo.blocked?.[side];
+// A bar with nothing readable on `side`: no word and no sibling bar. A bar
+// that opens its line is one too, also where a refiner knows where that line
+// starts (kind 'column': the start the page's lines share): the name may
+// still have begun on the row above.
+const openSide = (b, side) => !!b.refineInfo && (!b.refineInfo[side] || b.refineInfo[side].kind === 'column') && !b.refineInfo.blocked?.[side];
 // A bar whose only company on `side` is a sibling bar.
 const barSide = (b, side) => !!b.refineInfo && !b.refineInfo[side] && !!b.refineInfo.blocked?.[side];
 
@@ -1803,7 +1846,9 @@ function rmTolChip(box) {
   const range = fitRange(box);
   const tol = range.over;
   if (penExact(box)) {
-    const why = penTolerance(box) < PEN_TOL_PX ? "Both edges are worked out from all letters of the words beside the bar: this is what they leave open."
+    const why = box.refineInfo?.left?.kind === 'column' ? "The bar opens its line: the name starts where the page's other lines start, and is laid from there as the page's producer laid them. This is what those lines and the letters after the bar leave open."
+      : box.widthRule && penTolerance(box) < PEN_TOL_PX ? "Each name is laid into the line as the page's producer laid it: it fits when every letter on both sides of the bar stays where it is. This is what those letters leave open."
+      : penTolerance(box) < PEN_TOL_PX ? "Both edges are worked out from all letters of the words beside the bar: this is what they leave open."
       : "Both edges come from the reader's ¼-px pens: the width is exact to the lattice.";
     return `<span class="rm-chip is-pens" title="${escAttr(why)}">±${+tol.toFixed(2)} px · pens</span>`;
   }
@@ -1811,7 +1856,10 @@ function rmTolChip(box) {
   const ink = ['left', 'right'].filter(s => ri?.[s]?.kind === 'ink');
   const margin = ['left', 'right'].filter(s => ri?.margin?.[s]);
   const why = ['Edges from the raster: the Tolerance in Settings applies.'];
-  if (range.under > range.over && Number.isFinite(range.under)) why.push(`A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and a redactor draws the box with room to spare.`);
+  if (range.over < effectiveTolerance(box)) why.push(`A name may be ${+range.over.toFixed(1)} px wider at most: one edge is a letter's own, the other the bar's black, and the black covers the name.`);
+  if (range.under > range.over && Number.isFinite(range.under)) why.push(seenPadding() != null && range.under < Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box))
+    ? `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and that is the room this document's redactor leaves, measured on its bars between two words.`
+    : `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and a redactor draws the box with room to spare.`);
   if (ink.length) why.push(`The bar ends at its black ink on the ${ink.join(' and ')}: the nearest word there is further off than a space.`);
   if (margin.length) why.push(`The ink reaches the text column's ${margin.join(' and ')} edge: the name may end anywhere before it.`);
   const note = [ink.length ? `ink ${ink.join(' + ')}` : '', margin.length ? `${margin.join(' + ')} margin` : ''].filter(Boolean).join(' · ');

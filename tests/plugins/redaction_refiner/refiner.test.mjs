@@ -1094,6 +1094,48 @@ test('the neighbours\' solved ends are the anchors, once their producer\'s law i
   } finally { delete globalThis.ocrWordPens; delete globalThis.calculateWidthsForRedaction; }
 });
 
+test('a bar that opens its line starts where the page\'s lines start, when a reader knows that place', async () => {
+  reset();
+  const ocr = { clean: true, trusted: true, font: 'times16' };
+  const right = span({ type: 'ocr', ocr, text: 'today', x: 220, w: widthPx('today', 12), baseCharPositions: charsFor('today'), lineId: 'L' });
+  const mk = () => { const b = redaction(131, 218); b.lineId = 'L'; b.ink = { x0: 131, x1: 218 }; b.sizePt = 12; return b; };   // the black reaches the space before "today"
+
+  let box = mk();
+  utbState.boxes.push(right, box);
+  // no reader that knows it: the left edge is the black's, and the bar is not exact
+  await R.refineRedaction(box);
+  assert.equal(box.refineInfo.left, null); assert.equal(box.refineInfo.exact, false); assert.equal(box.x, 131);
+  const asked = [];
+  globalThis.ocrStartColumn = (b, reach) => { asked.push(reach); return { x: 133.4, slack: 0.004, lines: 7 }; };
+  globalThis.ocrWordPens = (s, x0, x1) => ({ x0, x1, slack: 0.05 });
+  try {
+    reset(); box = mk(); utbState.boxes.push(right, box);
+    await R.refineRedaction(box);
+    const i = box.refineInfo;
+    assert.equal(i.left.kind, 'column'); assert.equal(i.left.lines, 7); assert.equal(i.exact, true);
+    near(box.x, 133.4, 1e-9, 'the text starts at the lines\' start'); near(i.slack, 0.054, 1e-9, 'what the lines and the word after it leave open');
+    assert.equal(i.margin.left, false, 'it does not run to the margin: it starts at it');
+    near(asked[0], 4, 1e-9, 'how far inside the black the text may start, while no padding has been seen');
+    // … and what the document's bars between two pens show of it, once six sides have: the widest and a pixel and a half
+    const seen = (l, r) => { const b = redaction(300, 360, 40); b.ink = { x0: 300 - l, x1: 360 + r };
+      b.refineInfo = { exact: true, x: b.x, w: b.w, left: { kind: 'word', space: 4 }, right: { kind: 'word', space: 4 } }; return b; };
+    reset(); box = mk(); utbState.boxes.push(right, box, seen(1, 2.2), seen(0.5, 1.1), seen(2.9, 0.2));
+    await R.refineRedaction(box);
+    near(asked[asked.length - 1], 2.9 + 1.5, 1e-9, 'the reach is the padding seen');
+    // no such place in reach: as before
+    globalThis.ocrStartColumn = () => null;
+    reset(); box = mk(); utbState.boxes.push(right, box);
+    await R.refineRedaction(box);
+    assert.equal(box.refineInfo.left, null); assert.equal(box.refineInfo.exact, false);
+    // a bar behind another bar is not at the line's start
+    globalThis.ocrStartColumn = () => ({ x: 133.4, slack: 0.004, lines: 7 });
+    reset(); box = mk(); const sib = redaction(60, 120); sib.lineId = 'L';
+    utbState.boxes.push(right, sib, box);
+    await R.refineRedaction(box);
+    assert.equal(box.refineInfo.left, null, 'its left side is the other bar\'s');
+  } finally { delete globalThis.ocrStartColumn; delete globalThis.ocrWordPens; }
+});
+
 for (const t of tests) {
   try {
     await t.fn();

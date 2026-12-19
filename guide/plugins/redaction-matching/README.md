@@ -281,17 +281,42 @@ A name fits when its measured width lies within the bar's **fit range**:
   that slack and 0.05 px for rounding is the tolerance (`penTolerance`): often
   ±0.1 px, up to ±0.3 between two lone marks. The bar's chip shows which
   (`±0.1 px · pens` / `±0.3 px · pens` / `±3 px`).
+  On a page laid in whole lines the reader does not measure a width at all: it
+  lays each name into the bar's line, by the rule the page's producer laid it
+  with, and a name fits when one start puts every letter on both sides of the
+  bar on its pen (`box.widthRule` names the rule; Recto's
+  `guide/plugins/ocr-tool/README.md`, "a bar as a hole in its line"). The width
+  it hands back is the bar's own and how far the name is from fitting, on the
+  scale of this same tolerance — so nothing here changes, and of two names that
+  fit the one with more room to spare is the nearer. The allowance stays 0.05
+  px: at 0.03 px as many other names fit, and a few right ones are lost.
+  With **a pen on one side and the black on the other**, a name may be wider
+  than the bar by 2 px at most, whatever the field says (`INK_OVER_PX`): the
+  bar is measured from that pen to the black's edge, and the black covers the
+  name (on 490 such bars with a known text the right one was at most 0.53 px
+  wider).
 - **Under** (narrower than the bar): the same, unless an edge is the
   **detector's** — no reader pen on that side (a line end, a bar bounded by a
   sibling bar, an edge the ink held against a word a tab stop away —
   `refineInfo.left/right.kind === 'ink'` — or no refiner at all) — in which
   case the bar ends where the black box ends, and the redactor drew that box
   with room to spare (4.4 px past *BLEDSOE* on the reference page). Then a
-  name may be narrower by up to 0.4 em, capped at 10 px. A side whose ink
-  reaches the text column's edge runs to the **margin** (`refineInfo.margin`):
-  the name may end anywhere before it, so no narrower name is too narrow. The
-  chip names what bounds the bar where no pen does (`· ink right`,
-  `· right margin`), and its tooltip says why.
+  name may be narrower by up to 0.4 em, capped at 10 px — or by **the padding
+  this redactor leaves**, where the document shows it (`seenPadding`): on its
+  bars whose two edges are pens, the black's edges against them say how much
+  room was left (sides with a space only; a mark that touches the name is
+  where the redactor stopped). Once six such sides are seen, the padding is
+  the widest of them and a pixel and a half. The redactions in the corpus this
+  was measured on are tight — half a pixel in the median — so a bar at a
+  line's end there is nearly as good as one between two words. A side whose
+  ink reaches the text column's edge runs to the **margin**
+  (`refineInfo.margin`): the name may end anywhere before it, so no narrower
+  name is too narrow. A bar that opens its line may instead have the start the
+  page's lines share for its left edge (`refineInfo.left.kind === 'column'`,
+  from the refiner): that is a pen like any other, and the bar pen-exact if
+  its right edge is one — though for pairing it is still an open side, since
+  the name may have begun on the row above. The chip names what bounds the bar
+  where no pen does (`· ink right`, `· right margin`), and its tooltip says why.
 
 Names are listed best first: by **page verdict** when a hypothesis tester
 scored them (below), then a pair reading before a single one, then a fit
@@ -438,7 +463,7 @@ kept.
   holds its script list to the recorded one. The lists are fetched by
   `api.js` through `assetURL`.
 - Reads `utbState.boxes` (text_tool) and writes `box.text` / `box.labelText`,
-  `box.labelColor`, `box.labelAlign`, `box.widths`, `box.widthFace`,
+  `box.labelColor`, `box.labelAlign`, `box.widths`, `box.widthFace`, `box.widthRule`,
   `box.widthError`, `box.shapedFace`, `box.unshaped`, `box.verdicts`,
   `box.matchPick`, `box.nameSettings`, `box.candidates`.
 - Listens to **`redaction:refined`** (remnant letters → letter filter) and
