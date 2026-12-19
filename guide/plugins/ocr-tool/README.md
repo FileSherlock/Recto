@@ -517,8 +517,10 @@ the line's own to 0.03 px for 99.98 % of those. The refiner makes it the bar's l
 edge (`kind: 'column'`), and `hvHole` lays the string from there.
 
 Measured 2026-12-19 on bars painted over open, certified text of real pages
-(`../recto-eval`, `bars.mjs`; 5,993 bars on 1,481 pages, four samples, three of them
-not used to find any of this), against the release before it:
+(`../recto-eval`, `bars.mjs`; 5,993 bars on 1,481 pages in four samples), against
+the release before it. Misses of three samples were looked at bar by bar to find
+these rules; the largest, 2,440 bars, never was, and shows the same (a text that
+is not the hidden one fits 4.0 % of the time where 6.3 % did, the right one 99.2 %):
 
 - **Laid into their line** (4,011 bars): the right text fits with no allowance at
   all on 99.3 % (95.6 % as a width against the anchors), with the matcher's 0.05 px
