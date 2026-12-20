@@ -62,15 +62,20 @@ the page, 0.78 in the export), and at 12 pt "1/600 in" and "1/100 em" are
 the same number. Both are settled by exports made on purpose, not by more
 pages:
 
-- **Probe documents**, generated here as `.docx` (a script, no typing):
-  each letter repeated across a line at every phase; the sizes 8 to 14 pt in
-  half points; one paragraph per face (Times New Roman, Calibri, Arial,
-  Courier New); justified lines with a right indent stepped a twip at a
-  time; kerning on and off; tabs and list labels.
-- **An export matrix**, run once on the Windows side by a script given to
-  the user (Word automation): Save as PDF standard and minimum size, PDF/A,
-  Print to PDF, compatibility modes 11, 12, 14 and 15, "use printer
-  metrics" on and off. Each file named by its settings.
+- **Probe documents** — made (2026-12-20): `recto-eval/probes/word/*.docx`,
+  written by `tools/word-probes.mjs`, each with a `.json` saying what every
+  paragraph is. Every letter, figure and mark at 8 to 14 pt in four faces and
+  runs of one letter (`advances-*`); one justified paragraph with its right
+  indent stepped a twip at a time, then a point at a time (`justified-*`);
+  the same lines with kerning off and on (`kerning-*`); labels and tab stops
+  (`tabs`). No real text. LibreOffice opens and converts them; Word has not
+  seen them yet.
+- **An export matrix** — written, **not run**: `recto-eval/tools/
+  word-make-pdfs.ps1` drives Word itself: Save as PDF standard and minimum
+  size, PDF/A, Microsoft Print to PDF, "use printer metrics", kerning on,
+  each in the compatibility modes asked for. Each file is named by its
+  settings, and `manifest.json` records Word's version and build. See
+  "Continuing on Windows" below.
 - Read with `recto-eval/tools/word-export.mjs` (summaries only — a stream is
   long), then rendered at 96 dpi and read by tol0, so a rule is tested the
   way the corpus pages are: on rasters.
@@ -121,7 +126,8 @@ panel and used to pick the rule where few lines can vote.
 
 ## Material
 
-- **The Word files** (`…/Recources/Reversed Word`, also on the Windows side):
+- **The Word files** (`…/Recources/Reversed Word` on the Windows partition,
+  readable from Linux while it is mounted):
   five documents typed again — EFTA00009896, EFTA00038617, EFTA00173953,
   EFTA01150379, EFTA00018586 (whole, and pages 5–8) — Word 16, compatibility
   mode 15, one in mode 14. Faces: Times New Roman XP, Times, Calibri,
@@ -144,15 +150,53 @@ panel and used to pick the rule where few lines can vote.
 
 1. Step 1's histogram on the real bars already read (an hour; it decides
    whether the rest of step 1 is worth building).
-2. Generate the probe documents and write the export script for the Windows
-   side (step 2) — so the exports can be made while the rest goes on.
+2. Step 2's exports are made on the Windows side (below); here, once they
+   exist, they are rendered and read.
 3. Step 3's line-break check on open text; step 4's table.
 4. Build what the measurements support, each against the 5,993 bars.
 
+## Continuing on Windows
+
+Step 2 needs Word, so that half is done in a session on the Windows side.
+Everything it needs is in the repositories; nothing has to be prepared by
+hand — not even the typed documents, whose background picture and green,
+transparent text the script removes in memory (`-Clean`) before it exports.
+
+1. `git pull` in Recto and recto-eval (and tol0, redaction-matching if they
+   are there).
+2. One probe first, to see that the script runs — it was written without a
+   Word to try it on, so expect to correct a constant or a call:
+   `powershell -ExecutionPolicy Bypass -File tools\word-make-pdfs.ps1 -In probes\word\kerning-times.docx -Out <exports>\probes`
+   Check: five PDFs and a `manifest.json`; no dialog left open; Word closed.
+3. All probes, in every mode:
+   `… -In probes\word -Out <exports>\probes -Modes 15,14,12,11 -Kern`
+4. The typed documents, cleaned in memory, in their own mode:
+   `… -In "C:\Users\…\Recources\Reversed Word" -Clean -Kern`
+   Open one result and look: no picture behind the text, the text black, the
+   line breaks as on the scan. A document whose text sits in a text box
+   keeps it; one whose pictures are not removed says so in the manifest
+   (`picturesRemoved`).
+5. Read every PDF with `node tools\word-export.mjs <file.pdf>` (it prints
+   summaries only) and write what each setting does into
+   `recto-eval/IMPROVEMENTS.md` 25: the unit advances are rounded to at each
+   size (1/600 in or 1/100 em), how a justified line's slack is shared, which
+   settings change nothing.
+
+Where the files go: `<exports>` is a folder **outside the repositories**,
+best beside the typed documents (`…\Reversed Word\exports`), which the
+Linux side can read. The probes' PDFs hold no real text and may be committed
+to `recto-eval/probes/word/exports/`; the typed documents' PDFs hold the text
+of real pages and are never committed.
+
+What stays on the Linux side: steps 1, 3 and 4 — they need the corpus and the
+kept reads — and reading the exports as rasters (render at 96 dpi, read with
+tol0, lay again with `engine/producer-rule.js`).
+
 ## Needed from the user
 
-- Run the export script in Word on Windows, once (step 2).
-- PDF exports of the three typed documents that have none.
+- A session started on Windows in `recto-eval` with: "work Recto's
+  `guide/plugins/ocr-tool/producer-plan.md`, section Continuing on Windows".
+  Nothing else: no cleaning of the documents, no exporting by hand.
 - If known: which tools the releasing office used. Everything above is
   inference from the files.
 
