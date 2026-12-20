@@ -1,6 +1,11 @@
 # How the page images were made — plan for the next session
 
-Written 2026-12-20. The goal is accuracy: the better we know every step
+Written 2026-12-20. **Step 2 was done on Windows the same day** — Word 365's
+rule is known exactly (`../recto-eval/probes/word/FINDINGS.md`,
+`../tol0/engine/word-layout.mjs`) and it is *not* the rule of the corpus's
+Word-like pages (22 of 128 stretches against 90 with exact advances). What is
+left of step 2 is the question it could not answer: which producer laid
+those. Steps 1, 3, 4 and 5 stand as written. The goal is accuracy: the better we know every step
 between a typed document and the page image in the corpus, the more of the
 hidden text's position survives. This is a plan, not a result; every step
 names how it is measured and when it is done.
@@ -18,7 +23,7 @@ source (Word, a browser's mail view, …)
 
 | Step | What is known | Evidence | What is not |
 |---|---|---|---|
-| Layout | Three kinds: a browser (exact layout, pen by 1/1000 em, put back at kerned pairs, runs on 1/64 px); an unrounded pen; Word 365 "Save as PDF" (every advance rounded to 1/600 in) | 1,341 pages laid again, 95.4 % whole; the Word export read from its content stream | Which Word made the corpus's Word pages; what the 98 of 427 runs one unit off are; sizes other than 12 pt |
+| Layout | Three kinds: a browser (exact layout, pen by 1/1000 em, put back at kerned pairs, runs on 1/64 px); an unrounded pen; Word 365 "Save as PDF" (whole units of 1/600 in: Windows' device width of each glyph, following the exact layout to 1½ units) | 1,341 pages laid again, 95.4 % whole; the Word export read from its content stream | Which Word made the corpus's Word pages; what the 98 of 427 runs one unit off are; sizes other than 12 pt |
 | Justification | Every space of a line alike; Word gives whole 1/600 in and one more to some, spread evenly | the same export; 122 of 128 stretches on the corpus's unrounded pages | Word's shrink limit on our pages; how a tab or a list label changes it |
 | Redaction boxes | Black body, edges carry the box's partial coverage; real boxes pad the text by 0.38 px in the median | tol0 LAWS §8, §11; 147 real bars on 77 pages | **The tool's rule for where a box's edges go** |
 | Image | MuPDF: tol0's rasterizer reproduces the glyphs byte for byte, and MuPDF 1.28's path filler the rectangles | `npm run certify:ftclone`, `certify:rect` in tol0 | Which version and settings; whether other renderers would fit as well |

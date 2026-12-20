@@ -654,13 +654,26 @@ Asked of the pages and **not held**, so nobody asks again:
   A free space takes up the rounding a wrong rule adds along a line: counted so,
   14 of 1,341 pages were given a rule that lays fewer of their lines with the
   face's space. Such lines only part a tie.
-- *Word rounds to twips, or lays on a 600-dpi grid.* A Word 365 export read from
-  its content stream: no grid in the glyph positions. What it does round is each
-  **advance**, to 1/600 in (1/100 em at 12 pt: `e` 0.44, `t` 0.28, `m` 0.78 em),
-  and the PDF's whole-number widths are put right by a `TJ` number wherever the
-  two differ. The eight such pages of the corpus were *not* laid so (advances to
-  1/600 in bring 77 of 128 stretches back, exact ones 122): another producer, or
-  another Word. A rule for the export's kind waits for pages of it.
+- *Word 365 rounds each advance to 1/600 in.* Said here on 2026-12-20 from one
+  export at 12 pt, and wrong. Read on Windows the same day from Word's exports
+  of probe documents (`../recto-eval/probes/word/FINDINGS.md`): Word lays a line
+  twice. The reference layout is exact. The device layout is in whole units of
+  1/600 in, where each glyph has the width **Windows gives it at the size
+  written** (DirectWrite's GDI-compatible natural advance: Arial `m` at 12 pt is
+  84 units, its advance 83.3; and 10 pt is written as 9.96), and follows the
+  reference lazily: a glyph moves one unit only when its end would stand more
+  than 1½ units off, and every 1024 units the two meet again. A justified
+  line's slack is shared on a grid of 1/4096 pt, and mode 15 takes one more
+  word where the spaces need shrink by no more than a quarter. As pure
+  functions in `../tol0/engine/word-layout.mjs` (optional, nothing here loads
+  it): every advance and every line break of Word's exports of the probes, and
+  of a set made after the rules were fixed (78,620 of 78,620 advances, 360 of
+  360 paragraphs) — checked again on Linux.
+- *The corpus's Word-like pages are Word 365's.* They are not: laid by that
+  model, 22 of the 128 stretches on the eight pages of the linear sets come
+  back, 90 with the font's exact advances (and 122 with a line's own space).
+  Another producer, or another Word; no setting of Word 365 gives the
+  affidavit's `m` of 0.773 em either.
 
 Two rules for measuring: no edit to the sources while a replay runs (the result is
 of neither version), and a rule found by looking at misses is confirmed on a sample
@@ -669,7 +682,8 @@ nobody looked at.
 **Open** (`../recto-eval`, `IMPROVEMENTS.md` 21, 25, 26): the second point from
 the alignment — a justified line ends at the column's edge, a line set flush right
 where its neighbours end, a centred line's middle is theirs — for a bar with text
-on one side only; a page whose advances are rounded to 1/600 in has no rule yet.
+on one side only; which producer laid the corpus's Word-like pages (Word 365's own rule is known
+now and is not it).
 
 ## Measuring it: the evaluation harness
 
