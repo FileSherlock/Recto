@@ -100,6 +100,17 @@
     return { onLine: best / h, gap };
   }
 
+  // How tall a line of the page is, for a bar to be measured against: the
+  // pitch of its rows, but no more than LINE_BAND × what the letters of a line
+  // take (the median band, top to bottom) — single-spaced text has its pitch
+  // within that (a pitch of 18 on bands of 14), loosely spaced text does not.
+  const LINE_BAND = 1.3;
+  function lineHeight(lines, g) {
+    const bands = (lines || []).map(L => L.bot - L.top).filter(h => h > 0).sort((p, q) => p - q);
+    const band = bands.length ? bands[bands.length >> 1] : 0;
+    return band ? Math.min(g.pitch, LINE_BAND * band) : g.pitch;
+  }
+
   // one box: { keep, why, black, onLine, gap, hPitch } — why names what
   // failed ('not black', 'narrow and taller than a line', 'shorter than a
   // line', 'away from the text'), null when the box stays
@@ -134,8 +145,12 @@
     if (w < NARROW_PX && h > NARROW_TALL * g.pitch) return { ...out, keep: false, why: 'narrow and taller than a line' };
     // a bar is never shorter than GRID_MIN_H of a line: a thick rule (5–8
     // rows, past the engine's 4-row rule limit) is, and would still touch
-    // the next line's band by half its own height
-    if (h < GRID_MIN_H * g.pitch && !atText) return { ...out, keep: false, why: 'shorter than a line' };
+    // the next line's band by half its own height. A line here is what its
+    // letters take, not what the page leaves between two of them: on a page
+    // set with double spacing the pitch is two and three lines' height, and a
+    // bar over one line of it was "shorter than a line" (the vector golden's
+    // 22-row bar at a pitch of 49, once its headings were read too).
+    if (h < GRID_MIN_H * lineHeight(lines, g) && !atText) return { ...out, keep: false, why: 'shorter than a line' };
     if (a.onLine >= ON_LINE || a.gap <= GRID_GAP * g.pitch) return out;
     return { ...out, keep: false, why: 'away from the text' };
   }

@@ -622,6 +622,15 @@
         for (let x = x0; x < x1; x++)
           for (let y = y0 - 3; y <= y0 - 2; y++) if (at(x, y) < 160) { over++; break; }
         if (over < 0.4 * (x1 - x0)) continue;
+        // and the word's letters over their feet: a word rises from its
+        // feet, an `=` sign's top bar is one stroke with paper over it. In
+        // Times 12 pt the top bar can lie exactly in those two rows (pen
+        // phase 0, synth/specs/memo.json: `56789:; ?@` lost its `<=>` to a
+        // 9-px "underline" and the masked bar)
+        let body = 0;
+        for (let x = x0; x < x1; x++)
+          for (let y = Math.max(0, y0 - 6); y <= y0 - 5; y++) if (at(x, y) < 160) { body++; break; }
+        if (body < 0.2 * (x1 - x0)) continue;
         for (const q of shortRuns) if (q.y >= y0 && q.y < y1 && q.x0 < x1 && q.x1 > x0) seen.add(q.y * w + q.x0);
         objects.push({ y0, y1, x0, x1 });
       }
@@ -1074,6 +1083,7 @@
       for (let y = Math.max(0, b.y0 - 1); y < Math.min(h, b.y1 + 1); y++)
         owned.fill(1, y * w + Math.max(0, b.x0 - 1), y * w + Math.min(w, b.x1 + 1));
     const links = objects.map(() => []);                  // boxes whose core joins this one's
+    const stackOf = objects.map(() => null);              // a thin box's taller neighbours: its stack
     const verdicts = objects.map((o, i) => {
       if (o.type !== 'box') return null;
       const bw = o.x1 - o.x0, bh = o.y1 - o.y0;
@@ -1210,10 +1220,14 @@
       }
       v.peek = peek; v.beside = beside;
       if (bh > THIN_ROWS) return v;
-      // a thin box: a slice of a stack is its stack's business
-      if (objects.some(b => b !== o && b.type === 'box' && b.y1 - b.y0 > THIN_ROWS &&
-          b.x0 < o.x1 && b.x1 > o.x0 && b.y0 <= o.y1 + 3 && b.y1 >= o.y0 - 3))
-        return v;
+      // a thin box: a slice of a stack is its stack's business — it takes
+      // the stack's verdict once that is known (below)
+      const stack = [];
+      objects.forEach((b, j) => {
+        if (b !== o && b.type === 'box' && b.y1 - b.y0 > THIN_ROWS &&
+            b.x0 < o.x1 && b.x1 > o.x0 && b.y0 <= o.y1 + 3 && b.y1 >= o.y0 - 3) stack.push(j);
+      });
+      if (stack.length) { stackOf[i] = stack; return v; }
       if (fill) return { ...v, bar: false, why: 'dark shape' };
       if (peek < 3 && beside < 3) return { ...v, bar: false, why: 'lone rule' };
       return v;
@@ -1230,6 +1244,15 @@
         for (const j of links[group[k]]) if (!seen[j]) { seen[j] = 1; group.push(j); }
       if (group.some(j => verdicts[j]?.why === 'dark shape'))
         for (const j of group) if (verdicts[j]?.bar) verdicts[j] = { ...verdicts[j], bar: false, why: 'dark shape' };
+    });
+    // A slice resting on a stack of dark shapes is a piece of that shape: the
+    // black between a seal's two white letters, cut off from the rest of the
+    // seal's core by the letters themselves (synth/specs/memo.json). Only a
+    // slice whose every taller neighbour is a dark shape, and nothing spreads
+    // on through it — a bar it also rests on keeps it a bar.
+    stackOf.forEach((stack, i) => {
+      if (stack && verdicts[i]?.bar && stack.every(j => verdicts[j]?.why === 'dark shape'))
+        verdicts[i] = { ...verdicts[i], bar: false, why: 'dark shape' };
     });
     return verdicts;
   }

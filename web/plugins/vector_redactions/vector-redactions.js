@@ -53,12 +53,33 @@
     return removed;
   }
 
+  // webgl_mask's region finder. That plugin runs it in a worker of its own,
+  // so the page itself has none until it is asked for here: once, by the
+  // build's content-hashed URL. (Without this the detector never ran in the
+  // page — `MaskCore` was undefined there — and the bars of a rendered page
+  // were whatever another reader made of them.)
+  let maskCore = null;
+  function ensureMaskCore() {
+    if (typeof MaskCore !== 'undefined') return Promise.resolve(true);
+    const path = 'plugins/webgl_mask/mask-core.js';
+    if (typeof document === 'undefined' || typeof assetURL !== 'function' || !globalThis.RECTO_ASSETS?.[path]) return Promise.resolve(false);
+    maskCore ||= new Promise(resolve => {
+      const el = document.createElement('script');
+      el.src = assetURL(path);
+      el.onload = () => resolve(typeof MaskCore !== 'undefined');
+      el.onerror = () => { maskCore = null; resolve(false); };
+      document.head.appendChild(el);
+    });
+    return maskCore;
+  }
+
   async function detectPage(pageNum) {
-    if (typeof Doc === 'undefined' || typeof MaskCore === 'undefined' ||
+    if (typeof Doc === 'undefined' ||
         typeof VectorRedactionsCore === 'undefined' || typeof utbState === 'undefined' ||
         typeof UnifiedTextBox !== 'function') {
       return 0;
     }
+    if (!(await ensureMaskCore())) return 0;
     const hash = syncDocHash();
     if (!hash || !(pageNum >= 1)) return 0;
     if (vrState.donePages.has(pageNum) || vrState.inflightPages.has(pageNum)) return 0;

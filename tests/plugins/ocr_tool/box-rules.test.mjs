@@ -188,3 +188,12 @@ test('filter with the engine: shapes that are no bars go, a thin bar at its text
     assert.deepEqual(dropped.map(d => d.why), ['lone rule']);
   } finally { delete globalThis.OCREngine; }
 });
+
+test('a page set with double spacing: a bar over one line is as tall as a line, a thick rule is not', { skip }, () => {
+  const lines = rows(12, 60, 49);                                             // the same letters, a pitch of 49
+  const bar = { x0: 100, y0: 190, x1: 400, y1: 212 }, rule = { x0: 40, y0: 222, x1: 500, y1: 229 };   // on the row at 207; between two rows
+  const p = page(600, 700, [bar, rule]), shown = lines.filter((_, i) => i !== 3);
+  const v = r => R.verdict(p, shown, box(r.x0, r.y0, r.x1, r.y1));
+  assert.equal(v(bar).keep, true, v(bar).why);                                // 22 rows: 0.45 of the pitch, 1.6 of the letters' band
+  assert.deepEqual([v(rule).keep, v(rule).why], [false, 'shorter than a line']);
+});

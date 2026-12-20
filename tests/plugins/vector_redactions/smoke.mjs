@@ -14,9 +14,10 @@ export async function exercise(page, doc, note) {
         if (VectorRedactionsCore.overlapShare(reds[i], reds[j]) > 0.45) dupes++;
       }
     }
-    return { count: reds.length, dupes };
+    return { count: reds.length, dupes, ran: VectorRedactions.state.donePages.has(1) || VectorRedactions.state.inflightPages.has(1) };
   });
   if (!info) return;
+  if (!info.ran) throw new Error('vector_redactions did not look at vector.pdf page 1 (the mask core did not load?)');
   if (info.count < 1) throw new Error('vector_redactions detected 0 bars on vector.pdf page 1');
   if (info.dupes > 0) throw new Error(`vector_redactions left ${info.dupes} stacked duplicate box(es) on vector.pdf`);
   note.push(`vector bars ${info.count}`);
