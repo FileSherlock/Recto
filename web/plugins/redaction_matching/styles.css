@@ -138,6 +138,48 @@ textarea.rm-input { display: block; min-height: 32px; resize: none; overflow-y: 
 .rm-chip.is-pens { color: #81c995; }
 .rm-chip.is-warn { color: #fdd663; }
 .rm-bar-n { margin-left: auto; color: #9aa0a6; font-size: 12px; cursor: default; }
+
+/* How the bar's width is found: a grade, a picture of the bar between its
+   neighbours with each edge coloured by where it comes from, and the reasons */
+.rm-grade {
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: default;
+  background: rgba(255, 255, 255, 0.07);
+  color: #bdc1c6;
+}
+.rm-grade.is-exact { background: rgba(129, 201, 149, 0.16); color: #81c995; }
+.rm-grade.is-side, .rm-grade.is-guess { background: rgba(253, 214, 99, 0.14); color: #fdd663; }
+.rm-grade.is-bound, .rm-grade.is-none { background: rgba(242, 139, 130, 0.14); color: #f28b82; }
+.rm-how { margin: 0 0 8px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 6px 8px; }
+.rm-how > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; color: #bdc1c6; list-style: none; }
+.rm-how > summary::-webkit-details-marker { display: none; }
+.rm-how > summary::after { content: '▸'; margin-left: auto; color: #9aa0a6; }
+.rm-how[open] > summary::after { content: '▾'; }
+.rm-how-line { display: flex; align-items: center; gap: 0; margin: 8px 0 6px; min-height: 18px; overflow: hidden; }
+.rm-how-word { flex: 0 1 auto; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; font-size: 12px; color: #e8eaed; }
+.rm-how-bar { flex: 1 1 40px; height: 12px; background: #000; border-top: 1px solid #5f6368; border-bottom: 1px solid #5f6368; }
+.rm-how-edge { flex: 0 0 3px; height: 18px; border-radius: 1px; }
+.rm-how-edge.is-pen, .rm-how-dot.is-pen { background: #81c995; }
+.rm-how-edge.is-black, .rm-how-dot.is-black { background: #fdd663; }
+.rm-how-edge.is-open, .rm-how-dot.is-open { background: #f28b82; }
+.rm-how-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.rm-how-what { margin: 0 0 6px; color: #9aa0a6; font-size: 12px; line-height: 1.4; }
+.rm-how-list { margin: 0; font-size: 12px; line-height: 1.45; }
+.rm-how-list dt { margin-top: 6px; color: #e8eaed; font-weight: 600; }
+.rm-how-list dd { margin: 1px 0 0; color: #bdc1c6; }
+.rm-over { margin: 8px 0 4px; }
+.rm-over-title { margin: 0 0 6px; color: #bdc1c6; font-size: 12px; }
+.rm-over-list { margin: 0; padding: 0; list-style: none; }
+.rm-over-row { display: flex; align-items: baseline; gap: 8px; margin: 5px 0; }
+.rm-over-n { min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; color: #e8eaed; font-size: 12px; }
+.rm-over-bars { display: flex; flex-wrap: wrap; gap: 4px; }
+.rm-over-bar { padding: 0 6px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px; background: none; color: #8ab4f8; font: inherit; font-size: 11px; cursor: pointer; }
+.rm-over-bar:hover { background: rgba(138, 180, 248, 0.12); }
+.rm-over-more { color: #9aa0a6; font-size: 11px; }
 .rm-link { display: flex; align-items: center; gap: 6px; color: #8ab4f8; }
 
 .rm-fits { margin: 0; padding: 0; list-style: none; }

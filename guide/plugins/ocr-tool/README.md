@@ -461,18 +461,40 @@ pen less exact: a few hundredths of a pixel). It is what a browser printing to P
 does — layout in 1/64 px, a new text position wherever a glyph does not stand where
 the widths put it; the files name no producer, and the rule is held by the pages
 alone. One run with rounded pairs, as `layoutLine` lays a text, brings 92.5 % of the
-stretches back at their pens and 43 % of the pages whole; this rule 98.7 % and 92 %,
-and with the rule each page votes for 99.1 % and 94 % (Times 94.5 % of 1,009 pages,
-Courier 96.5 %, Arial 97 %). Pages made in Word do not come back under any rule
-(tol0 LAWS §10).
+stretches back at their pens and 43 % of the pages whole; this rule 98.7 % and 92 %.
+
+Two more rules are for a producer whose **pen is not rounded at all** — a word
+processor that writes every glyph where its layout has it (the reader's "linear"
+sets): `exact`, the font's advances as they are, and `kerned`, with every kern
+pair. And a **justified line** has a space of its own: every space of the line is
+as wide as every other, and nothing else about the line changes. So such a line
+comes back with one start *and one space* (`OCRProducerRule.back`, `spaceFit`:
+what one count of spaces leaves the start against another bounds the space, and
+the spaces that lay a line are one interval), looked for in a stretch of four
+words and more, between 0.6 and 4 times the face's space. That is what the files
+say too: a Word document typed again and saved as PDF, read from its content
+stream, gives each space of a justified line the same whole number of 1/600 in,
+and one more to some of them, spread evenly — a sixth of a pixel here, below what
+a page shows.
+
+With these, and the rule each page votes for: 99.5 % of the stretches and 95.4 %
+of the pages whole (2026-12-20; Times 95.7 % of 1,009 pages, Courier 96.5 %,
+Arial 97 %). The eight pages set with an unrounded pen, of which none came back,
+give 93.5 % of their stretches and three pages whole; 59 stretches on 22 pages
+come back by a space of their own. Twelve pages vote for an unrounded pen, seven
+of them Times e-mails that had passed for `links`.
 
 A page gets the rule that brings most of its stretches back (`hvPageRule`,
-`OCRProducerRule.choose`: `plain`, `words`, `rounded`, `pairs`, `links`; a tie goes
-to the richest, and for a typewriter face a link's edges come last — plain-text
-mails have addresses and no links). Asked of a stretch it has not seen, that vote
-is right for 99.0 % (92.5 % as one run). A page whose lines do not hold together —
-of its stretches of three words and more, four in five must — has no rule, and
-everything below falls back to the word alone and the width above.
+`OCRProducerRule.choose`: `plain`, `words`, `rounded`, `pairs`, `links`, `exact`,
+`kerned`; a tie goes to the richest, for a typewriter face a link's edges come
+last — plain-text mails have addresses and no links — and an unrounded pen must
+lay more to win). The vote counts the stretches laid with the face's space; those
+laid by a space of their own only part a tie, for such a space takes up what a
+wrong rule's rounding adds along a line. Asked of a stretch it has not seen, the
+vote is right for 99.4 % (92.5 % as one run). A page whose lines do not hold
+together — of its stretches of three words and more, four in five must, either
+way — has no rule, and everything below falls back to the word alone and the
+width above.
 
 With a rule, a text is not measured by a width at all (`hvHole`,
 `OCRProducerRule.hole`). What stands under a bar is part of the run its neighbours
@@ -489,7 +511,33 @@ each string that gives an `offset` — how much too wide it is for the hole — 
 string is from fitting on the scale of the bar's tolerance (`refineInfo.slack`), so
 a matcher that compares widths needs no change; `rule`, `offsets` and `slacks` are
 there for one that wants them. Not for a bar moved since it was refined, an edge
-that is not a pen, a row with stretched spaces, or neighbours of two lines.
+that is not a pen (the black's, or a word the bar partly covers), or neighbours of
+two lines.
+
+**How many spaces stand beside the text is asked of each text**, where the page
+leaves it open (`hvReadings`). The refiner settles it once for the bar, by rules
+of thumb and the black, and where it had to guess its verdict is not exact. Here
+each string is laid every way, the refiner's own first, and fits where one of
+them does (`readings`; `reads` says by which, where not by the first):
+
+- a word the bar may hide the rest of (`fragment`): with that rest and a space
+  before the string — or with the neighbour as a whole word the list does not
+  know;
+- a dash, a stroke or an ampersand that touches the bar: set tight, or spaced;
+- a full stop on a page that puts two spaces after a sentence: two, or one;
+- a second space the black asked for after the text: that, or a comma the black
+  swallowed, which is as wide as a space.
+
+So a bar the refiner could only call a guess is judged by the letters on both
+sides all the same; a matcher may hold it to the pens.
+
+**On a justified line** the string is laid with spaces of no width, and it fits
+when one start and one space put both sides on their pens (`cand.free`,
+`justified` in the result): the string's own spaces count like the visible ones,
+so a name of two words and one as wide in one word are told apart by a whole
+space. The refiner's measured row space, or a left side that only a space of its
+own lays, says the line is such a one; the two sides must then show three spaces
+between them, and each side that has one must be laid by some space.
 
 The **anchor seam** `window.ocrWordPens(span, x0, x1) → { x0, x1, slack, set } | null`
 gives a word's true start and end. The producer laid its glyphs from one start, and
@@ -537,6 +585,21 @@ is not the hidden one fits 4.0 % of the time where 6.3 % did, the right one 99.2
   the time: with 10, 100 and 1,000 names on a list, only the right one fits for
   90 %, 41 % and 8 %.
 
+Measured again 2026-12-20 on the same 5,993 bars, with the spaces asked of each
+text, the justified line and the unrounded pen (runs `g-*` against `j-*`):
+
+- **The right text fits** 99.5 % of the measured bars (99.2 %): 27 misses where 45
+  were. On the sample never looked at bar by bar 99.55 % (99.24 %).
+- **Laid into their line**: 4,107 bars (4,011), the right text fits 99.9 %. Of
+  them 58 are bars the refiner could only call a guess — a second space, the
+  rest of a word — and every right text among them fits: 12 by the refiner's own
+  reading, 25 with a comma for the second space, 13 with the neighbour as a
+  whole word, 5 with a dash spaced. 14 stand in a justified line: all fit, and
+  another text 1.2 % of the time.
+- **A text that is not the hidden one** fits as often as before (5.20 % of the
+  time over all measured bars, 5.23 %; between two pens 2.4 %): what was gained
+  is right texts that were lost, not sharper widths.
+
 The width's limit is not this code's: in Times New Roman every letter is a multiple
 of 1/18 em to a font unit or two, so the widths of names fall into groups 0.9 px
 apart, and what tells two names of one group apart is a few hundredths of a pixel —
@@ -583,16 +646,27 @@ Asked of the pages and **not held**, so nobody asks again:
   the sums were made in (`TIE`), or two paths through the same rule differ in one
   case in a thousand.
 - *A smaller allowance (0.03 px) sorts better.* See above.
+- *A line that comes back by a space of its own counts for a rule like any other.*
+  A free space takes up the rounding a wrong rule adds along a line: counted so,
+  14 of 1,341 pages were given a rule that lays fewer of their lines with the
+  face's space. Such lines only part a tie.
+- *Word rounds to twips, or lays on a 600-dpi grid.* A Word 365 export read from
+  its content stream: no grid in the glyph positions. What it does round is each
+  **advance**, to 1/600 in (1/100 em at 12 pt: `e` 0.44, `t` 0.28, `m` 0.78 em),
+  and the PDF's whole-number widths are put right by a `TJ` number wherever the
+  two differ. The eight such pages of the corpus were *not* laid so (advances to
+  1/600 in bring 77 of 128 stretches back, exact ones 122): another producer, or
+  another Word. A rule for the export's kind waits for pages of it.
 
 Two rules for measuring: no edit to the sources while a replay runs (the result is
 of neither version), and a rule found by looking at misses is confirmed on a sample
 nobody looked at.
 
-**Open** (`../recto-eval`, `IMPROVEMENTS.md` 17–23): a bar alone on its line is not
+**Open** (`../recto-eval`, `IMPROVEMENTS.md` 20–26): a bar alone on its line is not
 measured; a label set flush right has no anchor though its end is shared as a
-start is; the number of spaces is counted once for the bar, not for each string;
-a row the reader did not certify gives no pens; pages made in Word follow another
-rule (tol0 LAWS §10).
+start is, and a justified line's end is the column's; a row the reader did not
+certify gives no pens; a page whose advances are rounded to 1/600 in has no rule
+yet.
 
 ## Measuring it: the evaluation harness
 

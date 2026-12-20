@@ -1,6 +1,6 @@
 // How a page's producer arrived at its pens (web/plugins/ocr_tool/
-// producer-rule.js): the five rules, the stretches of a line, the page's
-// vote, and a text tested as a hole in its line. Faces with numbers made up
+// producer-rule.js): the rules, the stretches of a line, a justified line's
+// own space, the page's vote, and a text tested as a hole in its line. Faces with numbers made up
 // for the cases; the rule's measured record on real pages is ../recto-eval's
 // (recreate.mjs). Skipped when the plugin is not installed.
 //
@@ -209,4 +209,103 @@ test('stretched spaces: the text\'s own and the two beside it take the line\'s w
   assert.ok(Math.abs(r.offset) <= r.slack + 1e-9);
   // without it the space before the text and the one inside it are the face's: 4 px short
   near(fit({ text: 'Anna Morse', run: 'f', gapL: 1, gapR: 1 }, faceOf, 'plain').offset, r.offset - 4, 1e-9);
+});
+
+// ── a pen that is not rounded, and a line with a space of its own ──
+// a justified line as a word processor writes it: exact advances, every space S wide
+const justified = (text, S, rule = 'exact', start = 100.07) => {
+  const g = glyphs(text).map(e => ({ ...e, gapW: S })), pens = PR.snapped(start, PR.tracks(g, text, faceOf, rule).P);
+  return glyphs(text).map((e, k) => ({ ...e, pen: pens[k] }));
+};
+
+test('a pen that is not rounded: the exact rules lay what the rounded ones do not, and the other way round', { skip }, () => {
+  const text = `${LONG} To Ann offers it`;
+  const exact = page(text, 'exact'), kerned = page(text, 'kerned'), plain = page(text, 'plain');
+  assert.ok(back(exact, text, 'exact') && back(kerned, text, 'kerned'));
+  assert.ok(!back(exact, text, 'plain'), 'whole-number widths drift off a line of 120 letters');
+  assert.ok(!back(plain, text, 'exact'));
+  assert.ok(!back(kerned, text, 'exact') && !back(exact, text, 'kerned'), 'the pairs tell the two apart');
+  // nothing is rounded: the pens are the font's sums
+  const t = PR.tracks(glyphs('momento'), 'momento', faceOf, 'exact');
+  near(t.P[6], (777.83 + 500 + 777.83 + 443.85 + 500 + 277.83) * U, 1e-9); near(t.endP, t.P[6] + 500 * U, 1e-9);
+  assert.equal(PR.gridOf(F, 'exact'), 0); assert.equal(PR.gridOf(F, 'links'), U);
+  // on a tie the rounded rules keep the page: an unrounded pen must lay more
+  assert.equal(PR.choose({ links: 5, exact: 5, kerned: 5 }, false), 'links');
+  assert.equal(PR.choose({ links: 5, exact: 9, kerned: 9 }, false), 'kerned');
+  assert.equal(PR.choose({ plain: 5, exact: 9, kerned: 8 }, true), 'exact');
+  // lines that come back by a space of their own only part a tie: such a space takes up a wrong rule's rounding
+  assert.equal(PR.choose({ links: 30, rounded: 27 }, false, { rounded: 8 }), 'links');
+  assert.equal(PR.choose({ links: 2, exact: 2 }, false, { links: 3, exact: 11 }), 'exact');
+});
+
+test('a justified line comes back with one start and one space of its own', { skip }, () => {
+  const text = 'a statement is seen no sooner as a moment attains its states', g = justified(text, 6.37);
+  assert.ok(!back(g, text, 'exact'), 'not with the face\'s space');
+  const b = PR.back(g, text, faceOf, 'exact');
+  assert.ok(b.ok);
+  assert.ok(b.space.S.lo <= 6.37 && 6.37 <= b.space.S.hi && b.space.S.hi - b.space.S.lo < 0.06, `ten spaces say it to ${b.space.S.hi - b.space.S.lo}`);
+  // the start it names goes with the space it names: together they put every glyph on its pen
+  assert.ok(b.start.hi >= b.start.lo && Math.abs((b.start.lo + b.start.hi) / 2 - 100.07) < 0.13);
+  g.forEach((e, k) => near((b.start.lo + b.start.hi) / 2 + b.P[k], e.pen, 0.125 + 1e-9));
+  // the same with a rounded pen, and narrower than the face's space
+  for (const [rule, S] of [['links', 5.1], ['plain', 3.2], ['kerned', 9]]) assert.ok(PR.back(justified(text, S, rule), text, faceOf, rule).ok, rule);
+  // not asked of a short stretch (two spaces agree with anything), nor when told not to
+  const short = justified('a statement is', 6.37);
+  assert.equal(PR.back(short, 'a statement is', faceOf, 'exact').ok, false);
+  assert.equal(PR.back(g, text, faceOf, 'exact', { natural: true }).ok, false);
+  // words with starts of their own are no line: one word off by a pixel
+  const off = g.map(e => (e.i >= 12 && e.i < 14 ? { ...e, pen: e.pen + 1 } : e));
+  assert.equal(PR.back(off, text, faceOf, 'exact').ok, false);
+  // a space outside what a line's space may be
+  assert.equal(PR.back(justified(text, 17), text, faceOf, 'exact').ok, false);
+});
+
+test('spaceFit: what the counts of spaces leave the space; a place known besides joins in', { skip }, () => {
+  // three words at 0, 10 + S, 20 + 2S with S = 5.5, pens snapped
+  const snap = x => Math.floor(x * 4 + 0.5) / 4, A = [0, 10, 20], N = [0, 1, 2], pens = [50.1, 65.6, 81.1].map(snap);
+  const f = PR.spaceFit(pens, A, N);
+  assert.ok(f.ok && f.S.lo <= 5.5 && 5.5 <= f.S.hi);
+  near(f.S.hi - f.S.lo, 0.25, 1e-9);                                 // two pens two spaces apart: (¼ + ¼) / 2
+  assert.ok(f.miss < 0);
+  // the middle word a pixel off: no space lays it, and it says by how much
+  const bad = PR.spaceFit([pens[0], pens[1] + 1, pens[2]], A, N);
+  assert.equal(bad.ok, false); near(bad.miss, 0.75, 0.01);           // the outer two hold the space: 1 px off, less the ¼ open
+  // a glyph that is not seen takes no part; bounds hold
+  assert.ok(PR.spaceFit([pens[0], 0, pens[2]], A, N, { skip: k => k === 1 }).ok);
+  assert.equal(PR.spaceFit(pens, A, N, { max: 5 }).ok, false);
+  // the start known from elsewhere narrows the space
+  const known = PR.spaceFit(pens.slice(1), A.slice(1), N.slice(1), { also: [{ n: 0, lo: 50.09, hi: 50.11 }] });
+  assert.ok(known.ok && known.S.hi - known.S.lo < 0.15);
+  assert.deepEqual(PR.spacesBefore(glyphs('ab  c d')), [0, 0, 2, 3]);
+});
+
+test('a hole in a justified line: the text\'s own spaces are the line\'s', { skip }, () => {
+  const text = 'a statement is seen no sooner as To Ann attains its states in a moment', S = 6.37, g = justified(text, S, 'kerned');
+  const a = text.indexOf('To Ann'), L = g.filter(e => e.i < a), Rg = g.filter(e => e.i >= a + 7), fit = PR.hole(L, Rg), free = { min: 2.4, max: 16 };
+  const ask = t => fit({ text: t, run: 'f', gapL: 1, gapR: 1, free }, faceOf, 'kerned'), fits = t => { const r = ask(t); return Math.abs(r.offset) <= r.slack + 1e-9; };
+  assert.ok(fits('To Ann'));
+  near(ask('To Ann').space.mid, S, 0.03);
+  assert.ok(!fits('To Anne') && !fits('To An') && !fits('ToaAnn'), 'a letter more, a letter less, a space less');
+  assert.ok(ask('To Anne').offset > 0 && ask('To An').offset < 0, 'too wide, too narrow');
+  // laid with the face's space it is far off: the line's spaces are not the face's
+  const nat = fit({ text: 'To Ann', run: 'f', gapL: 1, gapR: 1 }, faceOf, 'kerned');
+  assert.ok(Math.abs(nat.offset) > nat.slack + 1);
+  // where the text starts and ends, at the line's space
+  const r = ask('To Ann'), t = PR.tracks(glyphs(text).map(e => ({ ...e, gapW: r.space.mid })), text, faceOf, 'kerned');
+  near(r.T0, t.P[L.length], 1e-6); near(r.R0, t.P[g.length - Rg.length], 1e-6);
+  // the quick way (the sides laid once) and the whole line laid again say the same, text by text
+  for (const c of ['To Ann', 'To Anne', 'To An', 'a moment', 'in', 'see annie@moon.io', 'To.']) {
+    const q = ask(c), w = fit({ text: c, run: 'f', gapL: 1, gapR: 1, free, whole: true }, faceOf, 'kerned');
+    for (const k of ['T0', 'T1', 'L1', 'R0', 'offset', 'slack']) near(q[k], w[k], 1e-6);
+  }
+  for (const rule of ['links', 'exact']) {
+    const gl = justified(text, 5.2, rule), hf = PR.hole(gl.filter(e => e.i < a), gl.filter(e => e.i >= a + 7));
+    for (const c of ['To Ann', 'at annie@moon.io', 'To a']) { const q = hf({ text: c, run: 'f', gapL: 1, gapR: 1, free }, faceOf, rule), w = hf({ text: c, run: 'f', gapL: 1, gapR: 1, free, whole: true }, faceOf, rule);
+      near(q.offset, w.offset, 1e-6); near(q.slack, w.slack, 1e-6); near(q.R0, w.R0, 1e-6); }
+  }
+  // a bar that opens the line: the margin stands for the left side
+  const open = PR.hole([], g.filter(e => e.i >= 12), { start: { lo: 100.06, hi: 100.08 } });
+  const o = open({ text: 'a statement', run: 'f', gapR: 1, free }, faceOf, 'kerned');
+  assert.ok(Math.abs(o.offset) <= o.slack + 1e-9);
+  assert.ok(Math.abs(open({ text: 'a statemento', run: 'f', gapR: 1, free }, faceOf, 'kerned').offset) > 1);
 });

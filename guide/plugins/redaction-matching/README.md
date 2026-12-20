@@ -290,6 +290,16 @@ A name fits when its measured width lies within the bar's **fit range**:
   scale of this same tolerance — so nothing here changes, and of two names that
   fit the one with more room to spare is the nearer. The allowance stays 0.05
   px: at 0.03 px as many other names fit, and a few right ones are lost.
+  A bar whose names were laid so is judged to the pens (`penExact`) even where
+  the refiner's own verdict is not exact because it had to guess what stands
+  beside the name — a second space the black asked for, the rest of a word the
+  bar may hide, a dash that may be set tight or spaced. The reader lays each
+  name every such way (`box.widthHow.readings`; `reads` says by which a name
+  fits where not by the first) and the letters on both sides decide. On a
+  justified line (`widthHow.justified`) the spaces are the line's own, found
+  with the start, and a name's own spaces count as such. The padding a document
+  shows (`seenPadding`) is still taken only from bars whose anchors are exact
+  (`exactAnchors`).
   With **a pen on one side and the black on the other**, a name may be wider
   than the bar by 2 px at most, whatever the field says (`INK_OVER_PX`): the
   bar is measured from that pen to the black's edge, and the black covers the
@@ -408,6 +418,32 @@ The *Name matching* panel, top to bottom:
   bar in px, a pin on the pinned one, and the hide button. Twelve show, then
   *Show all*; near misses fold away. With no bar selected it says to select
   one.
+- **How this width is found** (`rmHowHtml`, under the bar's head; open, and it
+  stays as it is left) — a grade and the reasons, so nobody takes an
+  estimate for a measurement:
+  - the **grade** (`rmGrade`): *Exact* — both edges worked out from letters;
+    *Likely* — both from letters, one resting on a guess (a second space, the
+    rest of a word, a word the bar partly covers), so the Tolerance field
+    applies; *One edge* — the other is the bar's own black, wider than the text
+    by the redactor's padding; *Upper bound* — no letters beside the bar place
+    it, only the black's width is known; *Estimated* — the edges are the
+    raster's (no refiner verdict, or the bar was moved by hand); *Not measured*
+    — no name could be measured, and why;
+  - a **picture**: the neighbouring words as read, the bar between them, and
+    each edge coloured by where it comes from — green a letter's, amber the
+    black's, red open (the text column's edge, or not worked out);
+  - **Left edge / Right edge** in words (`rmEdgeText`): the word or mark and how
+    many spaces, the lines whose start a bar that opens its line shares, the tab
+    that makes an edge the black's, the other bar beside it, the part of a word
+    the refiner took the neighbour for;
+  - **Names** (`rmMeasureText`): laid into the line by the page's rule (named),
+    with what was tried beside each name and whether the line is justified — or
+    widths added up from the page's own letters and why the line could not be
+    used — or widths from the font file and why the page's letters could not;
+  - **Fits** (`rmRangeText`): how much wider and how much narrower a name may be.
+- **With no bar selected**, the document's bars by grade (`rmOverviewHtml`):
+  how many of each and a button per bar (`p3 · 142 px`) that goes to its page and
+  selects it — where widths cannot be found is seen before any name is tried.
 - **The name field** — measures what is typed against the selected bar as you
   type (`140.92 px −0.81 too narrow`); Enter (or *Add*) adds it to Your names,
   Shift+Enter starts another line, and a pasted list adds every name.

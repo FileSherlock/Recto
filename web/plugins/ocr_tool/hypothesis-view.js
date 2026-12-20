@@ -393,7 +393,9 @@ window.OCRHypothesisView = hypothesisView;
 // back is the bar's width and how far the string is from fitting. The result
 // then also says the page's `rule`, and for each string its `offsets` (how
 // much too wide it is for the hole) and `slacks` (what the two sides leave
-// open with it): it fits where |offset| ≤ slack.
+// open with it): it fits where |offset| ≤ slack. Where the page leaves the
+// number of spaces beside the text open, each string is laid every way
+// (`readings`), and `reads` says by which it fits.
 async function ocrMeasureWidths(box, strings) {
   if (typeof OCRRender === 'undefined' || typeof RedactionRefiner === 'undefined') return null;
   if (!box || box.type !== 'redaction' || !Array.isArray(strings)) return null;
@@ -414,7 +416,7 @@ async function ocrMeasureWidths(box, strings) {
   const law = await hvLaw(box, span, set);
   const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
   const hole = await hvHole(box, nb, set, law, sx);
-  const slack = hole ? box.refineInfo.slack / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null;
+  const slack = hole ? box.refineInfo.slack / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null, reads = hole ? [] : null;
   const widths = strings.map(s => {
     const text = typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s);
     if (hole) {
@@ -425,7 +427,7 @@ async function ocrMeasureWidths(box, strings) {
       // lays both sides", and of two texts that fit, the one with more room
       // to spare is the nearer: the likelier, were every start alike.
       const r = text ? hole(text) : null;
-      offsets.push(r ? r.offset * sx : null); slacks.push(r ? r.slack * sx : null);
+      offsets.push(r ? r.offset * sx : null); slacks.push(r ? r.slack * sx : null); reads.push(r?.reading ? hvReadingOut(r.reading) : null);
       if (!r) return null;
       const miss = Math.abs(r.offset) - r.slack + slack;
       return box.w + (miss > 0 ? Math.sign(r.offset) * miss : 0) * sx;
@@ -433,8 +435,12 @@ async function ocrMeasureWidths(box, strings) {
     const lay = OCRRender.layoutLine(set, text, 0, { spaceAdv: space / sx, metrics: law });
     return lay.missing.length ? null : (lay.advanceW + (text ? kerning.inside(text) + kerning.before(text) + kerning.after(text) : 0)) * sx;
   });
-  return { widths, face: set.name, ...(hole ? { rule: hole.rule, offsets, slacks } : {}) };
+  // readings: what was tried beside each text (hvReadings), the refiner's own
+  // first; reads: for each string the one it fits by, null where that is the
+  // first. justified: the line's spaces are its own.
+  return { widths, face: set.name, ...(hole ? { rule: hole.rule, offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
+const hvReadingOut = c => ({ spaces: [c.l.gap, c.r.gap], before: c.l.pre || '', after: c.r.post || '', why: [c.l.why, c.r.why].filter(Boolean) });
 window.ocrMeasureWidths = ocrMeasureWidths;
 
 // ── A bar as a hole in its line ──
@@ -446,18 +452,47 @@ window.ocrMeasureWidths = ocrMeasureWidths;
 // laying the line with it (OCRProducerRule.hole), between the stretch that
 // ends with the left neighbour and the one that starts with the right one:
 // it fits when one start puts every visible letter of both on its pen.
-// → fit(text) → { offset, slack } | null (a glyph the set lacks), with .rule;
-// or null where this is not the case to make: a page without a rule, an edge
-// that is not a pen (ink, a fragment, a word the bar partly covers), a bar
-// moved since it was refined, spaces the row stretched, neighbours of two
+//
+// How many spaces stand beside the text is asked of each text, where the page
+// leaves it open (hvReadings): the readings are all laid, and the text fits
+// where one of them does.
+//
+// On a justified line the spaces are the line's own, and their width is found
+// with the start (`free`): the text's spaces count like the visible ones.
+//
+// → fit(text) → { offset, slack, reading } | null (a glyph the set lacks),
+// with .rule, .justified and .readings; or null where this is not the case to
+// make: a page without a rule, an edge that is not a pen (ink, a word the
+// bar partly covers), a bar moved since it was refined, neighbours of two
 // lines or of one unbroken stretch, a side the rule cannot lay.
+const HV_MEDIAL = /^[-–—/\\&~]$/u;
+// What may stand between a side's neighbour and the hidden text, the
+// refiner's own reading first: { gap: spaces, pre / post: text of the page
+// that the bar hides with it, why }.
+//   a word whose other part the bar hides (fragment): that part and a space —
+//       or nothing of it, the neighbour being a word the list does not know;
+//   a dash, a stroke, an ampersand that touches the bar: set tight, or spaced;
+//   a full stop on a page that puts two spaces after a sentence: two, or one;
+//   a second space the black asked for after the text: that, or a comma the
+//       black swallowed — a comma is as wide as a space.
+function hvReadings(s, side) {
+  if (s.kind === 'column') return [{ gap: 0 }];
+  const n = s.spaces ?? (s.kind === 'punct' && s.space === 0 ? 0 : 1);
+  if (s.kind === 'fragment' && s.hidden) return [side === 'left' ? { gap: 0, pre: `${s.hidden} `, why: 'word-part' } : { gap: 0, post: ` ${s.hidden}`, why: 'word-part' }, { gap: 1, why: 'whole-word' }];
+  if (s.kind === 'punct' && s.reason === 'abuts' && HV_MEDIAL.test(s.token || '')) return [{ gap: 0 }, { gap: 1, why: 'spaced-mark' }];
+  if (s.kind === 'punct' && s.reason === 'spaced' && side === 'left' && n === 2) return [{ gap: 2 }, { gap: 1, why: 'one-space' }];
+  if (s.unsure && side === 'right' && n >= 2) return [{ gap: n }, { gap: n - 1, post: ',', why: 'comma' }];
+  return [{ gap: n }];
+}
 async function hvHole(box, nb, set, law, sx) {
   const PR = typeof OCRProducerRule === 'undefined' ? null : OCRProducerRule, ri = box.refineInfo;
-  if (!PR || !law || !nb.right || !ri?.exact || ri.x !== box.x || ri.w !== box.w || !Number.isFinite(ri.slack)) return null;
-  const spaced = s => s.kind === 'word' || (s.kind === 'punct' && s.space > 0), touching = s => s.kind === 'punct' && s.space === 0;
+  if (!PR || !law || !nb.right || !ri || ri.source !== 'ocr' || ri.x !== box.x || ri.w !== box.w || !Number.isFinite(ri.slack)) return null;
+  // a side whose neighbour's pens say where the text may stand: not the ink's edge, not a word the bar partly covers
+  const pen = s => !!s && !s.partial && (s.kind === 'word' || s.kind === 'punct' || (s.kind === 'fragment' && !!s.hidden));
+  const spaced = s => s.kind === 'word' || (s.kind === 'punct' && s.space > 0);
   // a bar that opens its line: its left side is the start the page's lines share (ocrStartColumn)
   const column = ri.left?.kind === 'column' ? { lo: (ri.left.edge - ri.left.slack) / sx, hi: (ri.left.edge + ri.left.slack) / sx } : null;
-  if (!(column || (nb.left && (spaced(ri.left) || touching(ri.left)))) || !(spaced(ri.right) || touching(ri.right))) return null;
+  if (!(column || (nb.left && pen(ri.left))) || !pen(ri.right)) return null;
   const a = column ? null : nb.left.span, b = nb.right.span;
   if (b.lineId == null || b.ocr.at == null || (a && (a.lineId !== b.lineId || a.ocr.at == null))) return null;
   const line = hvLine(b), unit = w => { const e0 = w.span.ocr.entries[0]; return e0.pen ? (w.span.x + w.span.baseCharPositions[0].x) / e0.pen : 1; };
@@ -479,17 +514,43 @@ async function hvHole(box, nb, set, law, sx) {
   if (!(tables.spaceExact > 0)) return null;
   const kerned = box.kerningAuto === false ? !!box.kerning : own ? hvLawKerned(box.page, own) : !!law.kerned;
   const face = hvRuleFace({ quant: law.quant, scale: law.scale, setSizePx: set.sizePx, ...tables }, set, kerned);
-  // spaces as the face has them: a row that stretched its spaces was not laid so
-  const natural = PR.snap(face.space, face.grid) * sx;
-  if ([ri.left, ri.right].some(s => s && spaced(s) && Math.abs(s.space - natural) > 0.02)) return null;
   const faceOf = g => (g.own ? face : page.faceOf(g));
-  // each side must be a line the rule lays: the left as it stands, the right
-  // with the text that fits it best — asked of every text, so only the left here
-  const lt = left.length ? PR.tracks(left, line.text, page.faceOf, rule) : null;
-  if (left.length && (!lt || !PR.interval(left.map(g => g.pen), lt.P).ok)) return null;
-  const fit = PR.hole(left, right, { start: column }), gapL = column || touching(ri.left) ? 0 : ri.left.spaces ?? 1, gapR = touching(ri.right) ? 0 : 1;
-  const test = text => fit({ text, run: set.name, gapL, gapR, glyph: { own: true } }, faceOf, rule);
-  test.rule = rule;
+  // Each side must be a line the rule lays: the left as it stands, the right
+  // with the text that fits it best — asked of every text, so only the left
+  // here. With the face's space; or, where the row's spaces are not the
+  // face's (the refiner measured them) or the left side asks for it, with a
+  // space of the line's own — a justified line. Then the two sides must show
+  // three spaces between them, and each side that has a space must be laid
+  // by some space: fewer agree with anything.
+  const natural = PR.snap(face.space, PR.gridOf(face, rule));
+  const stretched = [ri.left, ri.right].some(s => s && s.kind !== 'column' && spaced(s) && Math.abs(s.space - natural * sx) > 0.02);
+  const laid = !left.length || PR.back(left, line.text, page.faceOf, rule, { natural: true })?.ok;
+  let free = null;
+  if (stretched || !laid) {
+    const range = { min: natural * PR.FREE_RANGE[0], max: natural * PR.FREE_RANGE[1] };
+    const own1 = side => {
+      if (side.length < 2) return 0;
+      const N = PR.spacesBefore(side), z = PR.tracks(side.map(g => ({ ...g, gapW: 0 })), line.text, page.faceOf, rule);
+      return !z || !PR.spaceFit(side.map(g => g.pen), z.P, N, range).ok ? -1 : N[N.length - 1];
+    };
+    const nl = own1(left), nr = own1(right);
+    if (nl < 0 || nr < 0 || nl + nr < PR.FREE_WORDS - 1) return null;
+    free = range;
+  }
+  const fit = PR.hole(left, right, { start: column });
+  const readings = (column ? [{ gap: 0 }] : hvReadings(ri.left, 'left')).flatMap(l => hvReadings(ri.right, 'right').map(r => ({ l, r })));
+  const test = text => {
+    let best = null;
+    for (const c of readings) {
+      const r = fit({ text: (c.l.pre || '') + text + (c.r.post || ''), run: set.name, gapL: c.l.gap, gapR: c.r.gap, glyph: { own: true }, ...(free ? { free } : {}) }, faceOf, rule);
+      if (!r) continue;
+      const miss = Math.abs(r.offset) - r.slack;
+      if (!best || miss < best.miss - 1e-9) best = { offset: r.offset, slack: r.slack, miss, space: r.space || null, reading: c === readings[0] ? null : c };
+      if (best.miss <= 0) break;                                   // the first reading that fits is the one
+    }
+    return best;
+  };
+  test.rule = rule; test.justified = !!free; test.readings = readings;
   return test;
 }
 
@@ -573,16 +634,17 @@ const hvMono = glyphs => glyphs.length > 1 && glyphs.every(g => g.adv === glyphs
 // back (OCRProducerRule.choose) — if its lines hold together at all: of the
 // stretches of three words and more, four in five must come back, and by
 // chance few do (every space would have to fall within a quarter pixel). A
-// justified page, or one whose words have starts of their own (LAWS §10),
-// has no rule, and its words are placed alone. Kept per page until its laws
-// or its boxes change. → { rule(mono) → name | null, faceOf }
+// justified line comes back with a space of its own (OCRProducerRule.back).
+// A page whose words have starts of their own (LAWS §10) has no rule, and its
+// words are placed alone. Kept per page until its laws or its boxes change.
+// → { rule(mono) → name | null, faceOf }
 const hvPageRules = new Map();
 function hvPageRule(pageNum) {
   const PR = OCRProducerRule, laws = window.ocrProducerList?.(pageNum) || [];
   const read = utbState.boxes.filter(b => b.type === 'ocr' && b.page === pageNum && b.ocr?.font && b.ocr.entries?.length);
   const kept = hvPageRules.get(pageNum);
   if (kept && kept.doc === state.docHash && kept.boxes === read.length && kept.laws.length === laws.length && kept.laws.every((m, k) => m === laws[k])) return kept.says;
-  const faceOf = hvFaces(pageNum), counts = {}, long = {};
+  const faceOf = hvFaces(pageNum), counts = {}, own = {}, long = {};
   let n = 0;
   const seen = new Set();
   for (const b of read) {
@@ -594,16 +656,19 @@ function hvPageRule(pageNum) {
       const [from, to] = line.stretch(k), st = line.glyphs.slice(from, to);
       k = to;
       if (st.length < 2 || st.some(g => !faceOf(g))) continue;
-      const many = PR.wordCount(st) >= 3, pens = st.map(g => g.pen);
+      const many = PR.wordCount(st) >= 3;
       n += many;
+      // with the face's space, or — a justified line — with a space of its own (those only part a tie: choose)
       for (const r of PR.RULES) {
-        const t = PR.tracks(st, line.text, faceOf, r);
-        if (t && PR.interval(pens, t.P).ok) { counts[r] = (counts[r] || 0) + 1; if (many) long[r] = (long[r] || 0) + 1; }
+        const b = PR.back(st, line.text, faceOf, r);
+        if (!b?.ok) continue;
+        if (b.space) own[r] = (own[r] || 0) + 1; else counts[r] = (counts[r] || 0) + 1;
+        if (many) long[r] = (long[r] || 0) + 1;
       }
     }
   }
-  const pick = mono => { const r = PR.choose(counts, mono); return n >= 2 && (long[r] || 0) >= 0.8 * n ? r : null; };
-  const says = { rule: pick, faceOf, counts, stretches: n, read };
+  const pick = mono => { const r = PR.choose(counts, mono, own); return n >= 2 && (long[r] || 0) >= 0.8 * n ? r : null; };
+  const says = { rule: pick, faceOf, counts, justified: own, stretches: n, read };
   hvPageRules.set(pageNum, { doc: state.docHash, boxes: read.length, laws, says });
   return says;
 }
@@ -714,12 +779,14 @@ function ocrWordPens(span, x0, x1, { alone = false } = {}) {
   if (!at) return null;
   const word = line.glyphs.slice(at[0], at[1] + 1), faceOf = alone ? hvFaces(span.page) : hvPageRule(span.page).faceOf;
   if (word.some(g => g.run !== word[0].run || !faceOf(g))) return null;
-  // the word by its own glyphs: one run, its pairs rounded
-  const own = PR.tracks(word, '', faceOf, 'words'), iv = PR.interval(word.map(g => g.pen), own.P);
+  const [from, to] = line.stretch(at[0]), st = line.glyphs.slice(from, to);
+  const paged = alone ? null : hvPageRule(span.page).rule(hvMono(st));
+  // the word by its own glyphs: one run, its pairs rounded — or not rounded
+  // at all, on a page whose pen is not
+  const own = PR.tracks(word, '', faceOf, paged === 'exact' || paged === 'kerned' ? paged : 'words'), iv = PR.interval(word.map(g => g.pen), own.P);
   if (!iv.ok) return null;
   let start = iv.mid, end = iv.mid + own.endP, slack = iv.half;
-  const [from, to] = line.stretch(at[0]), st = line.glyphs.slice(from, to);
-  const rule = alone || st.length === word.length || st.some(g => !faceOf(g)) ? null : hvPageRule(span.page).rule(hvMono(st));
+  const rule = st.length === word.length || st.some(g => !faceOf(g)) ? null : paged;
   if (rule) {
     // … and by every glyph of its stretch. A stretch after a bar goes on in a
     // run that began under the bar: its pen is ahead of its exact place by
@@ -732,7 +799,7 @@ function ocrWordPens(span, x0, x1, { alone = false } = {}) {
       const t = PR.tracks(st, line.text, faceOf, rule, { drift: (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step, since }), all = t && PR.interval(pens, t.P);
       if (!all?.ok) continue;
       const a = at[0] - from, b = at[1] - from;
-      start = all.mid + t.P[a]; end = all.mid + t.P[b] + PR.snap(f.adv(word[word.length - 1]), f.grid); slack = all.half;
+      start = all.mid + t.P[a]; end = all.mid + t.P[b] + PR.snap(f.adv(word[word.length - 1]), PR.gridOf(f, rule)); slack = all.half;
       break search;
     }
   }

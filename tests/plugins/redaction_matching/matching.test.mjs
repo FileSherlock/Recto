@@ -45,7 +45,7 @@ globalThis.fetch = async () => ({ ok: false, status: 404 });
 
 vm.runInThisContext(fs.readFileSync(path.join(root, 'api.js'), 'utf8'));
 for (const fn of ['getBoxMatchInfo', 'getBoxMatches', 'effectiveTolerance', 'scoreMatches', 'shownMatch', 'matchesLetterFilter',
-                  'linkFor', 'halfStrings', 'setBoxMatch', 'cycleBoxMatch', 'fitRange', 'seenPadding', 'parseNamePattern', 'nameFromPattern',
+                  'linkFor', 'halfStrings', 'setBoxMatch', 'cycleBoxMatch', 'fitRange', 'seenPadding', 'rmGrade', 'rmEdgeText', 'rmMeasureText', 'rmHowHtml', 'parseNamePattern', 'nameFromPattern',
                   'namesOfPattern', 'patternOfNameTree', 'makeNames', 'setNameList', 'calculateWidthsForRedaction']) {
   assert.equal(typeof globalThis[fn], 'function', `${fn} is a global`);
 }
@@ -268,6 +268,17 @@ test('widths come from the page\'s own face when a reader offers them, else from
   box = mk();
   await calculateWidthsForRedaction(box.id);
   assert.equal(box.widthRule, 'links');
+  assert.deepEqual(box.widthHow, { justified: false, readings: [], reads: {} });
+  // … and how: the line justified, what it tried beside each name, and by which reading a name fits
+  const spaced = { spaces: [1, 1], before: '', after: '', why: ['spaced-mark'] };
+  globalThis.ocrMeasureWidths = async (b, strings) => ({ widths: strings.map(s => HB[s]), face: 'calibri102', rule: 'exact', justified: true,
+    readings: [{ spaces: [1, 0], before: '', after: '', why: [] }, spaced], reads: strings.map(s => (s === 'Bob' ? spaced : null)) });
+  box = mk();
+  await calculateWidthsForRedaction(box.id);
+  assert.equal(box.widthHow.justified, true);
+  assert.deepEqual(box.widthHow.reads, { Bob: spaced });
+  assert.match(rmMeasureText(box), /justified/);
+  assert.match(rmMeasureText(box), /also tried with a space between the name and the mark/);
   // No reader row → null → HarfBuzz stands. A throwing provider too.
   globalThis.ocrMeasureWidths = async () => null;
   box = mk();
@@ -945,3 +956,52 @@ for (const t of tests) {
 }
 console.log(`\n${tests.length - failed}/${tests.length} passed`);
 process.exit(failed ? 1 : 0);
+
+test('how a bar\'s width is found: the grade, each edge in words, and where it cannot be', () => {
+  const mk = (ri, over = {}) => { const box = bar({ widthFace: 'times16', ...over }); box.refineInfo = ri && { source: 'ocr', x: box.x, w: box.w, margin: { left: false, right: false }, blocked: {}, ...ri }; return box; };
+  const word = { kind: 'word', token: 'and', space: 4 }, ink = { kind: 'ink', token: 'From', space: 4, gap: 61.7 };
+  // both edges from letters
+  const exact = mk({ exact: true, slack: 0.04, left: word, right: { kind: 'punct', reason: 'abuts', token: ',', space: 0 } });
+  assert.equal(rmGrade(exact), 'exact');
+  assert.deepEqual(rmEdgeText(exact, 'left'), ['pen', 'The word “and”, then one space: the word\'s letters place the edge.']);
+  assert.match(rmEdgeText(exact, 'right')[1], /The mark “,” touches the hidden text/);
+  // a second space the refiner could not be sure of: not exact by its anchors — but judged to the pens once each name was laid into the line
+  const unsure = { exact: false, slack: 0.04, left: word, right: { kind: 'word', token: 'said', space: 4, spaces: 2, unsure: true, reason: 'one-more-space' } };
+  assert.equal(rmGrade(mk(unsure)), 'guess');
+  assert.equal(rmGrade(mk(unsure, { widthRule: 'links' })), 'exact');
+  assert.ok(Math.abs(effectiveTolerance(mk(unsure, { widthRule: 'links' })) - 0.09) < 1e-9);
+  assert.equal(effectiveTolerance(mk(unsure)), 3);
+  assert.match(rmEdgeText(mk(unsure), 'right')[1], /two spaces — one more than usual/);
+  // … not with a verdict that has since lost a side (widths from before it are on their way out)
+  assert.equal(rmGrade(mk({ ...unsure, right: null }, { widthRule: 'links' })), 'side');
+  // … not once the bar was moved
+  const moved = mk(unsure, { widthRule: 'links' }); moved.x += 1;
+  assert.equal(rmGrade(moved), 'raster');
+  assert.match(rmEdgeText(moved, 'left')[1], /moved or resized by hand/);
+  // one edge the black's: a tab before the bar, nothing after it, another bar beside it
+  const side = mk({ exact: false, left: ink, right: word });
+  assert.equal(rmGrade(side), 'side');
+  assert.deepEqual(rmEdgeText(side, 'left')[0], 'black');
+  assert.match(rmEdgeText(side, 'left')[1], /“From”\) is 61\.7 px further off than a space/);
+  assert.equal(rmGrade(mk({ exact: false, left: word, right: null })), 'side');
+  assert.match(rmEdgeText(mk({ exact: false, left: word, right: null }), 'right')[1], /Nothing is read after the bar on its line/);
+  assert.match(rmEdgeText(mk({ exact: false, left: word, right: null, blocked: { right: true } }), 'right')[1], /Another bar stands on this side/);
+  // a bar that opens its line, and one whose line runs to the margin
+  assert.match(rmEdgeText(mk({ exact: true, slack: 0.02, left: { kind: 'column', lines: 7, slack: 0.004 }, right: word }), 'left')[1], /starts where 7 other lines of the page start, known to ±0.004 px/);
+  const margin = mk({ exact: false, left: word, right: null, margin: { left: false, right: true } });
+  assert.equal(rmGrade(margin), 'side');
+  assert.deepEqual(rmEdgeText(margin, 'right')[0], 'open');
+  // nothing beside it at all: an upper bound; no refiner: the raster; nothing measured: said
+  assert.equal(rmGrade(mk({ exact: false, left: null, right: null })), 'bound');
+  assert.equal(rmGrade(mk(null)), 'raster');
+  assert.equal(rmGrade(mk(null, { widthError: 'no shaper on the page', widths: {} })), 'none');
+  // part of a word: the guess is said, and that each name is tried without it where the names are laid
+  const part = { exact: false, slack: 0.05, left: { kind: 'fragment', token: 'cap', word: 'captain', hidden: 'tain', space: 4 }, right: word };
+  assert.match(rmEdgeText(mk(part), 'left')[1], /“cap” is not a word on its own: read as part of “captain”.*A guess: not exact\./);
+  assert.match(rmEdgeText(mk(part, { widthRule: 'pairs' }), 'left')[1], /Each name is also tried without them\./);
+  // the block itself: the grade, both edges and the measuring, nothing from the page unescaped
+  const html = rmHowHtml(mk({ exact: true, slack: 0.04, left: { kind: 'word', token: '<b>', space: 4 }, right: word }));
+  assert.match(html, /class="rm-grade is-exact"[^>]*>Exact</);
+  assert.ok(html.includes('Left edge') && html.includes('Right edge') && html.includes('Fits'));
+  assert.ok(!html.includes('<b>') && html.includes('&lt;b&gt;'));
+});

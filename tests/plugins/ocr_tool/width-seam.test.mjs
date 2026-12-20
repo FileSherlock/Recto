@@ -108,15 +108,22 @@ test('on a page laid in whole lines, the whole piece places a lone "<"', { skip 
   assert.ok(line.slack < 0.05, `the line leaves ${line.slack} open`); near(line.x1, truth, line.slack + 1e-9);
 });
 
-test('a justified line, or a page whose words have starts of their own, is not chained', { skip }, () => {
+test('a justified page is laid by a space of each line\'s own; a page whose words have starts of their own is not chained', { skip }, () => {
   const even = [laid('one more line of text', 100.31), laid('and another one here', 100.03), laid('a third line of it', 100.4), laid('the fourth line here', 99.9)];
   const wide = laid('Anna B Muster <', 100.17, 4.6), x0 = wide.ocr.entries[wide.ocr.entries.length - 1].pen;
   // the page is laid in lines, this one's spaces are stretched: the word alone
   near(page({ laws: { reg16: law(false) }, boxes: [...even, wide] }).ocrWordPens(wide, x0, x0 + 7.1).slack, 0.125);
-  // a page of such lines: nothing is chained, though one line would hold
+  // a page of such lines is laid all the same: every line by a space of its own, and a line set plain is chained
   const b = laid('Anna B Muster <', 100.17), bx = b.ocr.entries[b.ocr.entries.length - 1].pen;
-  const loose = ['one more line of text', 'and another one here', 'a third line of it'].map(t => laid(t, 100.2, 4.7));
-  near(page({ laws: { reg16: law(false) }, boxes: [b, ...loose] }).ocrWordPens(b, bx, bx + 7.1).slack, 0.125);
+  const texts = ['one more line of text', 'and another one here', 'a third line of it'];
+  const just = page({ laws: { reg16: law(false) }, boxes: [b, ...texts.map((t, k) => laid(t, 100.2, 4.7 + 0.9 * k))] });
+  assert.ok(just.hvPageRule(1).rule(false), 'the page has a rule');
+  assert.ok(just.ocrWordPens(b, bx, bx + 7.1).slack < 0.06);
+  // words with starts of their own — every word off by another amount — are no line: nothing is chained, though one line would hold
+  const own = texts.map(t => { const l = laid(t, 100.2); l.ocr.entries.forEach(e => { e.pen += [0, 0.75, 0.25, 1, 0.5][t.slice(0, e.i).split(' ').length - 1]; }); return l; });
+  const none = page({ laws: { reg16: law(false) }, boxes: [b, ...own] });
+  assert.equal(none.hvPageRule(1).rule(false), null);
+  near(none.ocrWordPens(b, bx, bx + 7.1).slack, 0.125);
 });
 
 test('the name is drawn in the bar\'s style: after a bold label, the value\'s set', { skip }, () => {
@@ -187,7 +194,7 @@ test('a law that is "not kerned" by a tie has said nothing: the readings it comp
 // ── a page laid in two layers (producer-rule.js) ──
 // Times-like widths in thousandths of an em at 16 px, pairs in px; the law as
 // ocr-tool.js learns it: 1/1000-em widths, kerned, and the face's own tables
-const W = { a: 443.85, e: 443.85, i: 277.83, t: 277.83, m: 777.83, s: 389.16, o: 500, n: 500, f: 333.01, r: 333.01, T: 610.84, A: 722.17, S: 556.15, M: 889.16, d: 500, h: 500, w: 722.17,
+const W = { '-': 333.01, ',': 250, c: 443.85, p: 500, u: 500, l: 277.83, a: 443.85, e: 443.85, i: 277.83, t: 277.83, m: 777.83, s: 389.16, o: 500, n: 500, f: 333.01, r: 333.01, T: 610.84, A: 722.17, S: 556.15, M: 889.16, d: 500, h: 500, w: 722.17,
   '@': 920.9, '.': 250, '<': 563.96, '>': 563.96, ':': 277.83 };
 const PX = 16 / 1000, PAIRS = { ff: -18.07 * PX, To: -69.82 * PX }, SPACED = { ' A': -55.18 * PX, ' T': -18.07 * PX };
 const layered = set => ({ quant: 1000, scale: 1, kerned: true, kernable: 4, kern: new Map(), adv: new Map(), setSizePx: 16, set, space: 4, family: 'Face', tableKnown: true,
@@ -197,12 +204,12 @@ const TYPED = { name: 'reg16', sizePx: 16, byPhy: new Map([[0, Object.entries(W)
 // boxes line-boxes.js would make of it. parts: [[text, font, afterBar?]] in
 // order, a part of null text is what a bar hides (its letters are laid, and
 // not kept)
-function layeredLine(ctx, id, start, parts, y = 0) {
+function layeredLine(ctx, id, start, parts, y = 0, gapW = null) {
   const PR = ctx.OCRProducerRule, glyphs = [], text = parts.map(p => p[0] ?? p[3]).join('');
   let off = 0;
   for (const [shown, font, , hidden] of parts) {
     const t = shown ?? hidden;
-    [...t].forEach((ch, k) => { if (ch !== ' ') glyphs.push({ ch, i: off + k, run: font, adv: W[ch] * PX, part: off, shown: shown != null }); });
+    [...t].forEach((ch, k) => { if (ch !== ' ') glyphs.push({ ch, i: off + k, run: font, adv: W[ch] * PX, part: off, shown: shown != null, ...(gapW == null ? {} : { gapW }) }); });
     off += t.length;
   }
   const pens = PR.snapped(start, PR.tracks(glyphs, text, ctx.hvFaces(1), 'links').P);
@@ -260,7 +267,7 @@ test('a bar between two pens is a hole in its line: the hidden address fits, one
   const nb = { left: wordAt(value, '<'), right: wordAt(after, '>') };
   for (const w of [nb.left, nb.right]) w.pens = ctx.ocrWordPens(w.span, w.x0, w.x1);
   const box = { page: 1, x: nb.left.pens.x1, w: nb.right.pens.x0 - nb.left.pens.x1 };
-  box.refineInfo = { exact: true, x: box.x, w: box.w, slack: nb.left.pens.slack + nb.right.pens.slack, left: { kind: 'punct', space: 0 }, right: { kind: 'punct', space: 0 } };
+  box.refineInfo = { source: 'ocr', exact: true, x: box.x, w: box.w, slack: nb.left.pens.slack + nb.right.pens.slack, left: { kind: 'punct', space: 0 }, right: { kind: 'punct', space: 0 } };
   const hole = await ctx.hvHole(box, nb, TYPED, { quant: 1000, scale: 1, kerned: true }, 1);
   assert.equal(hole.rule, 'links');
   const fits = t => { const r = hole(t); return Math.abs(r.offset) <= r.slack + 1e-9; };
@@ -323,7 +330,7 @@ test('a bar that opens its line is a hole with the margin for its left side', { 
   const nb = { left: null, right: wordAt(after, 'states') };
   nb.right.pens = ctx.ocrWordPens(after, nb.right.x0, nb.right.x1);
   const box = { page: 1, x: col.x, w: nb.right.pens.x0 - 4 - col.x };
-  box.refineInfo = { exact: true, x: box.x, w: box.w, slack: col.slack + nb.right.pens.slack, left: { kind: 'column', edge: col.x, slack: col.slack }, right: { kind: 'word', space: 4 } };
+  box.refineInfo = { source: 'ocr', exact: true, x: box.x, w: box.w, slack: col.slack + nb.right.pens.slack, left: { kind: 'column', edge: col.x, slack: col.slack }, right: { kind: 'word', space: 4 } };
   const hole = await ctx.hvHole(box, nb, TYPED, { quant: 1000, scale: 1, kerned: true }, 1);
   assert.ok(hole, 'the hole is made');
   const r = hole('Anna Morse');
@@ -332,4 +339,70 @@ test('a bar that opens its line is a hole with the margin for its left side', { 
   const wrong = hole('Anne Morse'), short = hole('Ann Morse');
   near(wrong.offset, r.offset, 0.02);                                // a and e are as wide: the width cannot tell them apart
   assert.ok(Math.abs(short.offset) > 5);
+});
+
+// ── the spaces beside the text, asked of each text ──
+// one line with a bar, on a page of lines laid alike; ri: the refiner's verdict on the two sides
+function barredPage(parts, gapW = null, others = null) {
+  const ctx = page({ laws: { reg16: layered('reg16'), bold16: layered('bold16') } });
+  const more = others || ['as soon as it is done', 'no moment on the mast', 'the other men said so', 'who is to draw on it'];
+  const line = layeredLine(ctx, 'l1', 100.07, parts, 0, gapW);
+  ctx.utbState.boxes = [...line, ...more.flatMap((t, k) => layeredLine(ctx, `m${k}`, 60.11 + k * 0.07, [[t, 'reg16']], 20 + 20 * k, gapW == null ? null : gapW + 0.6 * k))];
+  return { ctx, before: line[0], after: line[1] };
+}
+async function holeOf({ ctx, before, after }, wl, wr, left, right) {
+  const nb = { left: wordAt(before, wl), right: wordAt(after, wr) };
+  for (const w of [nb.left, nb.right]) w.pens = ctx.ocrWordPens(w.span, w.x0, w.x1);
+  const box = { page: 1, x: nb.left.pens.x1 + 4, w: nb.right.pens.x0 - nb.left.pens.x1 - 8 };
+  box.refineInfo = { source: 'ocr', exact: false, x: box.x, w: box.w, slack: nb.left.pens.slack + nb.right.pens.slack, left, right };
+  return ctx.hvHole(box, nb, TYPED, { quant: 1000, scale: 1, kerned: true }, 1);
+}
+const fitsBy = (hole, t) => { const r = hole(t); return r && Math.abs(r.offset) <= r.slack + 1e-9 ? (r.reading ? r.reading.l.why || r.reading.r.why : 'first') : null; };
+
+test('a dash that touches the bar may be set tight or spaced: each text is laid both ways', { skip }, async () => {
+  const word = { kind: 'word', space: 4 }, dash = { kind: 'punct', reason: 'abuts', token: '-', space: 0 };
+  // the page spaces its dash: the refiner read it as a hyphen, and the text fits by the other reading
+  const spaced = await holeOf(barredPage([['he and ', 'reg16'], [null, 'reg16', false, 'Anna Morse'], [' - no more of it is so', 'reg16', true]]), 'and', '-', word, dash);
+  assert.equal(spaced.readings.length, 2);
+  assert.equal(fitsBy(spaced, 'Anna Morse'), 'spaced-mark');
+  assert.equal(fitsBy(spaced, 'Anna Morsea'), null); assert.equal(fitsBy(spaced, 'Anna Mors'), null);
+  // … and set tight, by the first
+  const tight = await holeOf(barredPage([['he and ', 'reg16'], [null, 'reg16', false, 'Anna Morse'], ['-no more of it is so', 'reg16', true]]), 'and', '-', word, dash);
+  assert.equal(fitsBy(tight, 'Anna Morse'), 'first');
+  // a mark that only ever touches — a full stop after the text — is laid one way
+  const stop = await holeOf(barredPage([['he and ', 'reg16'], [null, 'reg16', false, 'Anna Morse'], ['. no more of it is so', 'reg16', true]]), 'and', '.', word, { kind: 'punct', reason: 'abuts', token: '.', space: 0 });
+  assert.equal(stop.readings.length, 1);
+  assert.equal(fitsBy(stop, 'Anna Morse'), 'first');
+});
+
+test('a word the bar may hide the rest of: with that rest, or as a whole word the list does not know', { skip }, async () => {
+  const word = { kind: 'word', space: 4 }, part = { kind: 'fragment', hidden: 'tain', space: 4 };
+  const under = await holeOf(barredPage([['the cap', 'reg16'], [null, 'reg16', false, 'tain Anna Morse'], [' sat on the mast', 'reg16', true]]), 'cap', 'sat', part, word);
+  assert.equal(fitsBy(under, 'Anna Morse'), 'first');
+  const whole = await holeOf(barredPage([['the cap ', 'reg16'], [null, 'reg16', false, 'Anna Morse'], [' sat on the mast', 'reg16', true]]), 'cap', 'sat', part, word);
+  assert.equal(fitsBy(whole, 'Anna Morse'), 'whole-word');
+  assert.equal(fitsBy(whole, 'Anne Morsed'), null);
+  // a second space the black asked for, or a comma it swallowed
+  const two = { kind: 'word', space: 4, spaces: 2, unsure: true, reason: 'one-more-space' };
+  const comma = await holeOf(barredPage([['the cap ', 'reg16'], [null, 'reg16', false, 'Anna Morse,'], [' sat on the mast', 'reg16', true]]), 'cap', 'sat', word, two);
+  assert.ok(['first', 'comma'].includes(fitsBy(comma, 'Anna Morse')), 'a comma is as wide as a space');
+  const spaces = await holeOf(barredPage([['the cap ', 'reg16'], [null, 'reg16', false, 'Anna Morse '], [' sat on the mast', 'reg16', true]]), 'cap', 'sat', word, two);
+  assert.equal(fitsBy(spaces, 'Anna Morse'), 'first');
+  assert.equal(fitsBy(spaces, 'Anna Mors'), null);
+});
+
+test('a bar in a justified line: the text is laid with the line\'s own space, and its spaces count', { skip }, async () => {
+  const wide = { kind: 'word', space: 6.3 };
+  const pg = barredPage([['he and the men who ', 'reg16'], [null, 'reg16', false, 'Anna Morse'], [' sat on the mast so soon', 'reg16', true]], 6.3);
+  assert.ok(pg.ctx.hvPageRule(1).rule(false), 'a page of justified lines has a rule');
+  const hole = await holeOf(pg, 'who', 'sat', wide, wide);
+  assert.equal(hole.justified, true);
+  assert.equal(fitsBy(hole, 'Anna Morse'), 'first');
+  assert.ok(Math.abs(hole('Anna Morse').space.mid - 6.3) < 0.05, 'the line says its space');
+  // as wide by its letters, one space fewer: 6.3 px short
+  assert.equal(fitsBy(hole, 'AnnatMorse'), null);
+  assert.equal(fitsBy(hole, 'Anna Morsea'), null); assert.equal(fitsBy(hole, 'Ann Morse'), null);
+  // a line with too few spaces in sight says nothing of its space
+  const few = await holeOf(barredPage([['who ', 'reg16'], [null, 'reg16', false, 'Anna Morse'], [' sat on', 'reg16', true]], 6.3), 'who', 'sat', wide, wide);
+  assert.equal(few, null);
 });
