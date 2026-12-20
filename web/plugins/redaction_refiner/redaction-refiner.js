@@ -890,6 +890,28 @@
     if (gone()) return false;
 
     const nb = neighboursFor(box);
+    // A bar alone on its line. If it opens the page's column — the start the
+    // page's lines share lies where its black begins — its left edge is that
+    // start, a pen; the right edge stays the black's. That is an upper bound
+    // for the hidden text, not a width: said as such (exact stays false).
+    if (!nb.left && !nb.right && !nb.blocked.left && box.ink && typeof window.ocrStartColumn === 'function' &&
+        !(box._refine && !opts.force && (box._refine.x !== box.x || box._refine.w !== box.w))) {
+      const col = window.ocrStartColumn(box, startReach());
+      if (col && box.x + box.w - col.x >= MIN_REFINED_WIDTH_PX) {
+        const x1 = box.x + box.w, changed = col.x !== box.x;
+        if (changed) { box.x = col.x; box.w = x1 - col.x; box.refined = true; }
+        const margin = inkBounds(box, null, null, nb.reach).margin;
+        box.refineInfo = {
+          source: 'ocr', right: null, remnants: nb.remnants, blocked: nb.blocked, margin: { left: false, right: margin.right },
+          left: { kind: 'column', reason: 'aligned', edge: col.x, wordEdge: col.x, inkEdge: col.x, space: 0, slack: col.slack, lines: col.lines, partial: false },
+          x: box.x, w: box.w, exact: false, lone: true,
+        };
+        box._refine = { sig: `lone|${col.x.toFixed(3)}`, source: 'ocr', x: box.x, w: box.w };
+        if (changed && typeof renderBox === 'function') renderBox(box);
+        window.PDFHooks?.emit('redaction:refined', { boxId: box.id, source: 'ocr', changed, remnants: [] });
+        return changed;
+      }
+    }
     if (!nb.left && !nb.right) {
       // Nothing to measure against. Still record what bounds the bar, so a
       // consumer can tell a lone bar from one whose only company on the row

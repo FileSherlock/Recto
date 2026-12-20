@@ -135,6 +135,14 @@ test('trusted: one letter at ±2 or better, three on a looser rung', { skip }, (
   const at = tol => X.pageBoxes(1, res, { tol }, opts()).boxes.map(s => s.ocr.trusted);
   assert.deepEqual(at(2), [true, true]);
   assert.deepEqual(at(10), [false, true]);
+  // a figure is a letterform; a line of marks alone — what a bar leaves of its line — is trusted where a line
+  // with letters proved its set on the page, at ±2 or better, and never for dots and quotes
+  const marks = (more = [], set) => ({ lines: [{ ...line('>', [{ ch: '>' }]), ...(set ? { set } : {}) }, line('.. `', [{ ch: '.' }, { ch: '.', pen: 110 }, { ch: '`', pen: 130 }]), line('12:30', [{ ch: '1' }, { ch: '2' }, { ch: ':' }, { ch: '3' }, { ch: '0' }]), ...more], objects: [] });
+  const of = (res, tol) => X.pageBoxes(1, res, { tol }, opts()).boxes.map(s => s.ocr.trusted);
+  assert.deepEqual(of(marks(), 0), [true, false, true]);                      // the figures prove the set, the `>` stands on it
+  assert.deepEqual(of(marks(), 10), [false, false, true]);
+  assert.deepEqual(of({ lines: marks().lines.slice(0, 2), objects: [] }, 0), [false, false], 'no line with letters: nothing backs the mark');
+  assert.deepEqual(of(marks([], 'other16'), 0)[0], false, 'a mark in a set no line with letters proved');
 });
 
 test('a weak read names no face', { skip }, () => {

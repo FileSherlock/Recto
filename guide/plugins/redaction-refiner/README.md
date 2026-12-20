@@ -109,6 +109,14 @@ six sides with a space have been seen (`startReach`), else 4 px — not more tha
 must be, for quotes are indented 5 px apart. On 444 such bars with a known text the
 right one fits 99.8 %, and another 2.2 % of the time where 19–28 % did.
 
+**A bar alone on its line** has no neighbour at all. Where it opens the page's
+column the same start is its left edge (`refineInfo.lone`, `left.kind: 'column'`,
+`right: null`); the right edge stays where the black ends. That is one point and
+an upper bound, not a width: `exact` stays false and there is no `slack`. A reader
+may still measure strings from that start, in the face of the nearest line of the
+column (`ocr_tool`'s `ocrMeasureWidths`, `lone: true`), and a matcher shows it as
+what it is — one edge a letter's, the other the black's.
+
 ### Punctuation the bar runs over
 
 Text lying mostly under the bar is the redacted text itself (a text layer can

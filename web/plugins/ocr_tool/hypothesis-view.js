@@ -401,9 +401,14 @@ async function ocrMeasureWidths(box, strings) {
   if (!box || box.type !== 'redaction' || !Array.isArray(strings)) return null;
   if (!ocrToolState.sets) { await pvEnsureSets(); if (!ocrToolState.sets) return null; }
   const nb = RedactionRefiner.neighboursFor(box);
-  if (nb.source !== 'ocr' || (!nb.left && !nb.right)) return null;
-  const span = (nb.left || nb.right).span;
-  if (!span.ocr) return null;
+  // A bar alone on its line has no neighbour to take a face from. Where it
+  // opens the page's column (the refiner's `column` edge), the nearest line
+  // of that column lends its face: the strings are measured from the lines'
+  // start, and the other edge is the black's — an upper bound, no more.
+  const ri0 = box.refineInfo, lone = !nb.left && !nb.right && ri0?.left?.kind === 'column' && ri0.x === box.x && ri0.w === box.w;
+  if (!lone && (nb.source !== 'ocr' || (!nb.left && !nb.right))) return null;
+  const span = lone ? hvNearLine(box) : (nb.left || nb.right).span;
+  if (!span?.ocr) return null;
   const setInfo = pvSetsForBox(span);
   if (!setInfo) return null;
   const leftChars = nb.left ? hvWordChars(nb.left) : [];
@@ -415,7 +420,7 @@ async function ocrMeasureWidths(box, strings) {
   const space = await hvRowSpace(box, span, set, sx, nb.spans);
   const law = await hvLaw(box, span, set);
   const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
-  const hole = await hvHole(box, nb, set, law, sx);
+  const hole = lone ? null : await hvHole(box, nb, set, law, sx);
   const slack = hole ? box.refineInfo.slack / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null, reads = hole ? [] : null;
   const widths = strings.map(s => {
     const text = typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s);
@@ -438,7 +443,7 @@ async function ocrMeasureWidths(box, strings) {
   // readings: what was tried beside each text (hvReadings), the refiner's own
   // first; reads: for each string the one it fits by, null where that is the
   // first. justified: the line's spaces are its own.
-  return { widths, face: set.name, ...(hole ? { rule: hole.rule, offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
+  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(hole ? { rule: hole.rule, offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
 const hvReadingOut = c => ({ spaces: [c.l.gap, c.r.gap], before: c.l.pre || '', after: c.r.post || '', why: [c.l.why, c.r.why].filter(Boolean) });
 window.ocrMeasureWidths = ocrMeasureWidths;
@@ -696,7 +701,7 @@ function hvStarts(pageNum) {
     if (!line.glyphs.length) continue;
     const [from, to] = line.stretch(0), st = line.glyphs.slice(from, to), first = st[0].span;
     const sx = first.ocr.entries[0].pen ? (first.x + first.baseCharPositions[0].x) / first.ocr.entries[0].pen : 1;
-    const at = { y: first.y + first.h / 2, ok: false, sx };
+    const at = { y: first.y + first.h / 2, ok: false, sx, span: first };
     out.push(at);
     // something stands before its first letter: hidden text, or a bar on its row
     if (st[0].i !== 0 || st.length < 2 || st.some(g => !page.faceOf(g))) continue;
@@ -743,6 +748,14 @@ function ocrStartColumn(box, reach) {
   return { x: (col.lo + col.hi) / 2 * sx, slack: (col.hi - col.lo) / 2 * sx, lines: col.n };
 }
 window.ocrStartColumn = ocrStartColumn;
+// the read line nearest a bar that has no text on its own line: its face is
+// the best guess at the bar's (a line that opens the page's column, laid by
+// the page's rule)
+function hvNearLine(box) {
+  if (typeof OCRProducerRule === 'undefined') return null;
+  const mid = box.y + box.h / 2;
+  return hvStarts(box.page).filter(s => s.ok && s.span?.ocr?.font).sort((a, b) => Math.abs(a.y - mid) - Math.abs(b.y - mid))[0]?.span || null;
+}
 
 // the glyphs of the word a refiner found at x0…x1 of a span (viewBox px):
 // [from, to] in its line's glyphs, or null

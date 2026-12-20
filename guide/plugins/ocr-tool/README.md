@@ -293,8 +293,11 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   bands become red `□` marker boxes. `box.ocr = {clean, tol, quant, union,
   font, baseline, fails}` rides on every box for downstream tooling —
   `trusted` marks a certified line whose letterforms are evidence of the
-  face — one letter at ±2 or better (`To: "`, byte-exact in times16), three
-  on a looser rung (a row of dots certifies in any face at ±10). A detected
+  face — one letter or figure at ±2 or better (`To: "`, byte-exact in times16),
+  three on a looser rung (a row of dots certifies in any face at ±10). A line of
+  marks alone — the `>` or `:` a redaction bar leaves of its line — is trusted
+  where the page backs it: certified at ±2 or better in a set that a line with
+  letters proved on the same page, and never for dots and quotes. A detected
   redaction box carries `box.ink = { x0, x1 }`, the black ink's own extent in
   viewBox px, kept apart from `x`/`w` which a refiner moves: the hidden text
   can start no earlier and end no later.
@@ -663,11 +666,10 @@ Two rules for measuring: no edit to the sources while a replay runs (the result 
 of neither version), and a rule found by looking at misses is confirmed on a sample
 nobody looked at.
 
-**Open** (`../recto-eval`, `IMPROVEMENTS.md` 20–26): a bar alone on its line is not
-measured; a label set flush right has no anchor though its end is shared as a
-start is, and a justified line's end is the column's; a row the reader did not
-certify gives no pens; a page whose advances are rounded to 1/600 in has no rule
-yet.
+**Open** (`../recto-eval`, `IMPROVEMENTS.md` 21, 25, 26): the second point from
+the alignment — a justified line ends at the column's edge, a line set flush right
+where its neighbours end, a centred line's middle is theirs — for a bar with text
+on one side only; a page whose advances are rounded to 1/600 in has no rule yet.
 
 ## Measuring it: the evaluation harness
 

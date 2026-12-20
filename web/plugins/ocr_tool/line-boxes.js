@@ -194,6 +194,9 @@
     const boxes = [];
 
     let n = 0;
+    // the sets this page's lines with letters were certified in
+    const lettersOf = L => ((L.text || '').match(/[\p{L}\p{N}]/gu) || []).length;
+    const proven = new Set(res.lines.filter(L => L.clean && L.set && lettersOf(L) >= ((pass.tol || 0) <= 2 ? 1 : 3)).map(L => L.set));
     for (const L of res.lines) {
       n++;
       if (!L.set || !L.entries?.length) {
@@ -219,8 +222,15 @@
       // looser rung three are needed. Consumers that take typography from a
       // line — the connect step, the refiner's width seam, the typography
       // claim — ask for `trusted`, not `clean`.
-      const letters = (L.text.match(/\p{L}/gu) || []).length;
-      const trusted = !!L.clean && letters >= ((pass.tol || 0) <= 2 ? 1 : 3);
+      // A figure is a letterform as much as a letter is. And a line of marks
+      // alone — the `>` or the `:` a redaction bar leaves of its line — is
+      // evidence where the page's own lines back it: certified at ±2 or
+      // better in a set that a line with letters proved on this page. (Of
+      // 5,993 bars painted over known text, 158 stood on such a row and were
+      // not measured: recto-eval bars.mjs, 2026-12-20.)
+      const letters = lettersOf(L);
+      const trusted = !!L.clean && (letters >= ((pass.tol || 0) <= 2 ? 1 : 3) ||
+        ((pass.tol || 0) <= 2 && /[^\s.,'`"‘’“”·•_-]/u.test(L.text) && proven.has(L.set)));
 
       // Which set drew each glyph: a union pool ('a+b') accepts glyphs from
       // several sets, and the engine records that on L.glyphs[].src. Carry it

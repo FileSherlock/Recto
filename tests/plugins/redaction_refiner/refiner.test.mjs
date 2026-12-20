@@ -1136,6 +1136,34 @@ test('a bar that opens its line starts where the page\'s lines start, when a rea
   } finally { delete globalThis.ocrStartColumn; delete globalThis.ocrWordPens; }
 });
 
+test('a bar alone on its line that opens the page\'s column: its left edge is the lines\' start, the right one stays the black\'s', async () => {
+  reset();
+  const mk = () => { const b = redaction(131, 218); b.ink = { x0: 131, x1: 218 }; b.sizePt = 12; return b; };
+  let box = mk();
+  utbState.boxes.push(box);
+  await R.refineRedaction(box);
+  assert.equal(box.refineInfo.left, null); assert.equal(box.x, 131);
+  globalThis.ocrStartColumn = () => ({ x: 133.4, slack: 0.004, lines: 7 });
+  try {
+    reset(); box = mk(); utbState.boxes.push(box);
+    assert.equal(await R.refineRedaction(box), true);
+    const i = box.refineInfo;
+    assert.equal(i.left.kind, 'column'); assert.equal(i.right, null); assert.equal(i.lone, true);
+    assert.equal(i.exact, false, 'one point is no width'); assert.equal(i.slack, undefined);
+    near(box.x, 133.4, 1e-9); near(box.x + box.w, 218, 1e-9, 'the right edge is where the black ends');
+    assert.equal(i.margin.left, false);
+    // again: nothing moves; a bar the user moved since is left alone
+    assert.equal(await R.refineRedaction(box), false);
+    box.x = 140; box.w = 70;
+    await R.refineRedaction(box);
+    assert.equal(box.x, 140);
+    // another bar before it on the row: it does not open the line
+    reset(); box = mk(); const before = redaction(60, 120); utbState.boxes.push(before, box);
+    await R.refineRedaction(box);
+    assert.equal(box.refineInfo.left, null);
+  } finally { delete globalThis.ocrStartColumn; }
+});
+
 for (const t of tests) {
   try {
     await t.fn();
