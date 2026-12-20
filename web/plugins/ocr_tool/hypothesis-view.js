@@ -443,7 +443,9 @@ async function ocrMeasureWidths(box, strings) {
   // readings: what was tried beside each text (hvReadings), the refiner's own
   // first; reads: for each string the one it fits by, null where that is the
   // first. justified: the line's spaces are its own.
-  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(hole ? { rule: hole.rule, offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
+  // a page without a rule whose letters stand a little off any one layout: exported more than once, by the look of it
+  const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && hvPageRule(box.page).loosePens().loose;
+  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(off ? { loosePens: true } : {}), ...(hole ? { rule: hole.rule, offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
 const hvReadingOut = c => ({ spaces: [c.l.gap, c.r.gap], before: c.l.pre || '', after: c.r.post || '', why: [c.l.why, c.r.why].filter(Boolean) });
 window.ocrMeasureWidths = ocrMeasureWidths;
@@ -674,8 +676,52 @@ function hvPageRule(pageNum) {
   }
   const pick = mono => { const r = PR.choose(counts, mono, own); return n >= 2 && (long[r] || 0) >= 0.8 * n ? r : null; };
   const says = { rule: pick, faceOf, counts, justified: own, stretches: n, read };
+  // (asked only of a page without a rule, and worked out once)
+  let loose;
+  says.loosePens = () => (loose ??= hvLoosePens(read, faceOf));
   hvPageRules.set(pageNum, { doc: state.docHash, boxes: read.length, laws, says });
   return says;
+}
+// A page no rule lays may still be an exact layout, shown less sharply than
+// the lattice allows: its words' letters stand within a quarter of a pixel of
+// the font's own advances, but not within the eighth a pen is good for. That
+// is what a page exported more than once looks like — every producer after
+// the first put the glyphs on a grid of its own (the affidavit EFTA00018586:
+// 81 to 91 % of a page's long words within ⅛ px of their own layout, 99 %
+// within 3/16, all within ¼; two more such pages among 1,341, where a page
+// laid once gives 99.6 %). No single rule lays such a page again — the Word
+// mechanism at other widths and resolutions, and one more grid over an exact
+// layout, were tried (2026-12-21) — so a text cannot be laid into its lines;
+// it can be said. Asked only of a page that has no rule.
+// → { words, by, tight, wide, loose }: long words (six letters, one set); how
+// many come back within ⅛ px and within ¼ px under the way of advancing that
+// brings most of them back to the lattice (a word alone: rounded or not,
+// kerned or not — a kerned page is not "loose" for being kerned); the verdict.
+const HV_LOOSE = { letters: 6, words: 20, tight: 0.95, wide: 0.95, rules: ['words', 'plain', 'kerned', 'exact'] };
+function hvLoosePens(read, faceOf) {
+  const PR = OCRProducerRule, seen = new Set(), tally = Object.fromEntries(HV_LOOSE.rules.map(r => [r, { tight: 0, wide: 0 }]));
+  const within = (w, P, tol) => { let lo = -Infinity, hi = Infinity; for (let k = 0; k < w.length; k++) { lo = Math.max(lo, w[k].pen - tol - P[k]); hi = Math.min(hi, w[k].pen + tol - P[k]); } return hi - lo > -1e-7; };
+  let words = 0;
+  for (const b of read) {
+    const id = b.lineId != null && b.ocr.at != null ? b.lineId : b;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const glyphs = hvLine(b, read).glyphs;
+    for (let k = 0; k < glyphs.length;) {
+      let e = k + 1;
+      while (e < glyphs.length && glyphs[e].span === glyphs[e - 1].span && glyphs[e].run === glyphs[k].run && glyphs[e].i === glyphs[e - 1].i + PR.txLen(glyphs[e - 1].ch) && glyphs[e].pen > glyphs[e - 1].pen) e++;
+      const w = glyphs.slice(k, e);
+      k = e;
+      if (w.length < HV_LOOSE.letters || !faceOf(w[0])) continue;
+      const laid = HV_LOOSE.rules.map(r => PR.tracks(w, '', faceOf, r));
+      if (laid.some(t => !t)) continue;
+      words++;
+      HV_LOOSE.rules.forEach((r, i) => { tally[r].tight += within(w, laid[i].P, PR.HALF); tally[r].wide += within(w, laid[i].P, 2 * PR.HALF); });
+    }
+  }
+  const by = HV_LOOSE.rules.reduce((best, r) => (tally[r].tight > tally[best].tight || (tally[r].tight === tally[best].tight && tally[r].wide > tally[best].wide) ? r : best), HV_LOOSE.rules[0]);
+  const { tight, wide } = tally[by];
+  return { words, by, tight, wide, loose: words >= HV_LOOSE.words && tight < HV_LOOSE.tight * words && wide >= HV_LOOSE.wide * words };
 }
 // ── Where the page's lines start ──
 // Lines set from one margin start at ONE place: a float the page shows

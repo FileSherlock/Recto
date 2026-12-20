@@ -675,6 +675,29 @@ Asked of the pages and **not held**, so nobody asks again:
   Another producer, or another Word; no setting of Word 365 gives the
   affidavit's `m` of 0.773 em either.
 
+- *The corpus's Word-like pages follow Word's mechanism with other widths.*
+  Tried 2026-12-21 with Windows' classic and natural widths, the rounded
+  advance, 300 to 2400 units to the inch, with and without the PDF writer's
+  lag. The eight pages of the linear sets are laid exactly (99.6 % of their
+  long words alone, to the lattice) and every device layout is worse. The
+  affidavit's lines come back under none of them (3 of 29 at best).
+- *The affidavit is one exact layout put on a second grid.* Each long word laid
+  exactly, every glyph on one of twelve grids before the lattice, no tolerance
+  added: 77 % at best where no grid gives 76 %.
+
+What the affidavit's pages are instead: an exact layout **shown less sharply
+than the lattice allows**. 81 to 91 % of a page's long words stand within ⅛ px
+of their own layout, 99 % within 3/16 px, all within ¼ px; the gaps of a line
+are alike. Its letters' own average advances lean towards the font's stored
+device widths for a smaller size (correlation 0.82 with the widths at 83 px to
+the em, none with those at 100). That is a page exported more than once: each
+producer after the first moved the glyphs a little. Such a page has no rule
+and gets none; `hvPageRule(page).loosePens()` says so (long words, the best way
+of advancing a word alone, how many within ⅛ and within ¼ px), and
+`ocrMeasureWidths` passes it on as `loosePens` for a matcher to say in words.
+Three such pages are known (two among the benchmark's 1,341); the startup
+document and every page with a rule are not flagged.
+
 Two rules for measuring: no edit to the sources while a replay runs (the result is
 of neither version), and a rule found by looking at misses is confirmed on a sample
 nobody looked at.

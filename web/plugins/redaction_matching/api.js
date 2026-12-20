@@ -1103,8 +1103,8 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms
 async function measureNames(box, strings) {
   const widths = {};
-  let face = null, rule = null, how = null, error = null, shaped = null, unshaped = 0;
-  if (!strings.length) return { widths, face, rule, how, error, shaped, unshaped };
+  let face = null, rule = null, how = null, loosePens = false, error = null, shaped = null, unshaped = 0;
+  if (!strings.length) return { widths, face, rule, how, loosePens, error, shaped, unshaped };
   // letter-spacing (rare on redactions) adds a fixed advance between every
   // pair of glyphs; the shaper does not model it, so it is folded in
   const lsPx = box.letterSpacing ? box.letterSpacing * GEO.docPtToPx(box.sizePt) : 0;
@@ -1147,6 +1147,8 @@ async function measureNames(box, strings) {
         strings.forEach((c, i) => { if (r.widths[i] != null) widths[c] = spaced(c, r.widths[i]); });
         face = r.face || null;
         rule = r.rule || null;
+        // a page whose letters stand a little off any one layout: the reader says so (exported more than once, by the look of it)
+        loosePens = !!r.loosePens;
         // how the reader laid them: the line justified, the readings it tried
         // beside each name, and by which a name fits where not by the first
         if (rule) {
@@ -1159,7 +1161,7 @@ async function measureNames(box, strings) {
     }
   }
   if (Object.keys(widths).length) error = null;   // what was measured counts; a failure is the case of none
-  return { widths, face, rule, how, error, shaped, unshaped };
+  return { widths, face, rule, how, loosePens, error, shaped, unshaped };
 }
 
 // The open document's generation: work still running for another document's
@@ -1198,12 +1200,13 @@ async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
     // every person measured, so the pair readings can be judged bar by bar.
     const link = linkFor(box);
     const strings = [...new Set([...list, ...(link ? halfStrings(box, link) : [])])];
-    const { widths, face, rule, how, error, shaped, unshaped } = await measureNames(box, strings);
+    const { widths, face, rule, how, loosePens, error, shaped, unshaped } = await measureNames(box, strings);
     if (stale()) return;
     box.widths = widths;
     box.widthFace = face;
     box.widthRule = rule;
     box.widthHow = how;
+    box.widthLoosePens = loosePens;
     box.widthError = error;
     box.shapedFace = shaped;
     box.unshaped = unshaped;
@@ -1954,6 +1957,7 @@ function rmMeasureText(box) {
       + (how?.justified ? ' The line is justified: its spaces are wider than the font\'s, all alike, and a name\'s own spaces count as such.' : '')
       + (tried.length ? ` What stands beside the name is not certain, so each name is also tried ${tried.map(w => RM_READ_WHY[w] || w).join(', and ')}.` : '');
   }
+  if (box.widthFace && box.widthLoosePens) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}) and compared with the bar's width. The names cannot be laid into the line itself: on this page the letters stand up to a quarter of a pixel off any single layout, as on a page that was exported more than once. Its lines cannot be made again exactly, so a fit here says less than on a page laid once.`;
   if (box.widthFace) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}), advanced as its producer advanced them, and compared with the bar's width. The names could not be laid into the line itself: the page's lines do not follow one rule, or an edge is not a letter's.`;
   const f = box.shapedFace;
   return `Each name's width is measured in ${escAttr(f?.family || box.fontFamily || 'the bar\'s face')} from the font file${f?.substitute ? ' — a substitute for the face asked for' : ''} and compared with the bar's width. The page's own letters could not be used: the text beside the bar is not a line a reader has read.`;

@@ -279,6 +279,12 @@ test('widths come from the page\'s own face when a reader offers them, else from
   assert.deepEqual(box.widthHow.reads, { Bob: spaced });
   assert.match(rmMeasureText(box), /justified/);
   assert.match(rmMeasureText(box), /also tried with a space between the name and the mark/);
+  // … and that the page's letters stand off any single layout: said where the names are explained
+  globalThis.ocrMeasureWidths = async (b, strings) => ({ widths: strings.map(s => HB[s]), face: 'times16', loosePens: true });
+  box = mk();
+  await calculateWidthsForRedaction(box.id);
+  assert.equal(box.widthLoosePens, true); assert.equal(box.widthRule, null);
+  assert.match(rmMeasureText(box), /exported more than once/);
   // No reader row → null → HarfBuzz stands. A throwing provider too.
   globalThis.ocrMeasureWidths = async () => null;
   box = mk();

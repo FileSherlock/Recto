@@ -439,7 +439,9 @@ The *Name matching* panel, top to bottom:
   - **Names** (`rmMeasureText`): laid into the line by the page's rule (named),
     with what was tried beside each name and whether the line is justified — or
     widths added up from the page's own letters and why the line could not be
-    used — or widths from the font file and why the page's letters could not;
+    used (among the reasons, said in so many words: the page's letters stand up
+    to a quarter pixel off any single layout, as on a page exported more than
+    once — `box.widthLoosePens`, the reader's `loosePens`) — or widths from the font file and why the page's letters could not;
   - **Fits** (`rmRangeText`): how much wider and how much narrower a name may be.
 - **With no bar selected**, the document's bars by grade (`rmOverviewHtml`):
   how many of each and a button per bar (`p3 · 142 px`) that goes to its page and

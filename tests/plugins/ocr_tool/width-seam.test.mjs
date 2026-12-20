@@ -406,3 +406,20 @@ test('a bar in a justified line: the text is laid with the line\'s own space, an
   const few = await holeOf(barredPage([['who ', 'reg16'], [null, 'reg16', false, 'Anna Morse'], [' sat on', 'reg16', true]], 6.3), 'who', 'sat', wide, wide);
   assert.equal(few, null);
 });
+
+test('a page no rule lays, whose words stand within a quarter pixel of exact advances and not within an eighth: said, as on a page exported more than once', { skip }, () => {
+  const texts = ['another statement reached', 'several persons wanted answers', 'neither letter arrived monday', 'certain numbers changed places', 'mothers fathers sisters brothers',
+    'hundred thousand million dollars', 'printed written spoken signed', 'western eastern northern southern'];
+  // every other letter a sixth of a pixel further on: no word is one layout's to the lattice, each is to twice that
+  const off = texts.map(t => { const l = laid(t, 100.2); l.ocr.entries.forEach((e, k) => { if (k % 2) e.pen = R.snapX(e.pen + 0.17); }); return l; });
+  const says = page({ laws: { reg16: law(false) }, boxes: off }).hvPageRule(1);
+  assert.equal(says.rule(false), null);
+  const v = says.loosePens();
+  assert.ok(v.words >= 20, `${v.words} long words`);
+  assert.equal(v.loose, true, JSON.stringify(v)); assert.ok(v.tight < 0.95 * v.words && v.wide >= 0.95 * v.words);
+  // a page laid exactly is not such a page; nor is one whose letters stand anywhere
+  const plain = page({ laws: { reg16: law(false) }, boxes: texts.map(t => laid(t, 100.2)) }).hvPageRule(1).loosePens();
+  assert.equal(plain.loose, false); assert.equal(plain.tight, plain.words);
+  const wild = texts.map(t => { const l = laid(t, 100.2); l.ocr.entries.forEach((e, k) => { e.pen += (k % 3) * 0.5; }); return l; });
+  assert.equal(page({ laws: { reg16: law(false) }, boxes: wild }).hvPageRule(1).loosePens().loose, false);
+});
