@@ -652,6 +652,214 @@
       "file": "verdanab.ttf",
       "sizePx": 16,
       "plain": true
+    },
+    "arial768": {
+      "family": "Arial",
+      "bold": false,
+      "italic": false,
+      "file": "arial.ttf",
+      "sizePx": 12,
+      "plain": true
+    },
+    "arialbd768": {
+      "family": "Arial",
+      "bold": true,
+      "italic": false,
+      "file": "arialbd.ttf",
+      "sizePx": 12,
+      "plain": true
+    },
+    "arial832": {
+      "family": "Arial",
+      "bold": false,
+      "italic": false,
+      "file": "arial.ttf",
+      "sizePx": 13,
+      "plain": true
+    },
+    "arialbd832": {
+      "family": "Arial",
+      "bold": true,
+      "italic": false,
+      "file": "arialbd.ttf",
+      "sizePx": 13,
+      "plain": true
+    },
+    "ariali832": {
+      "family": "Arial",
+      "bold": false,
+      "italic": true,
+      "file": "ariali.ttf",
+      "sizePx": 13,
+      "plain": true
+    },
+    "arial853": {
+      "family": "Arial",
+      "bold": false,
+      "italic": false,
+      "file": "arial.ttf",
+      "sizePx": 13.328125,
+      "plain": true
+    },
+    "arialbd853": {
+      "family": "Arial",
+      "bold": true,
+      "italic": false,
+      "file": "arialbd.ttf",
+      "sizePx": 13.328125,
+      "plain": true
+    },
+    "ariali853": {
+      "family": "Arial",
+      "bold": false,
+      "italic": true,
+      "file": "ariali.ttf",
+      "sizePx": 13.328125,
+      "plain": true
+    },
+    "arial896": {
+      "family": "Arial",
+      "bold": false,
+      "italic": false,
+      "file": "arial.ttf",
+      "sizePx": 14,
+      "plain": true
+    },
+    "arialbd896": {
+      "family": "Arial",
+      "bold": true,
+      "italic": false,
+      "file": "arialbd.ttf",
+      "sizePx": 14,
+      "plain": true
+    },
+    "ariali896": {
+      "family": "Arial",
+      "bold": false,
+      "italic": true,
+      "file": "ariali.ttf",
+      "sizePx": 14,
+      "plain": true
+    },
+    "calibri938": {
+      "family": "Calibri",
+      "bold": false,
+      "italic": false,
+      "file": "calibri.ttf",
+      "sizePx": 14.65625,
+      "plain": true
+    },
+    "calibrib938": {
+      "family": "Calibri",
+      "bold": true,
+      "italic": false,
+      "file": "calibrib.ttf",
+      "sizePx": 14.65625,
+      "plain": true
+    },
+    "calibrii938": {
+      "family": "Calibri",
+      "bold": false,
+      "italic": true,
+      "file": "calibrii.ttf",
+      "sizePx": 14.65625,
+      "plain": true
+    },
+    "verdana853": {
+      "family": "Verdana",
+      "bold": false,
+      "italic": false,
+      "file": "verdana.ttf",
+      "sizePx": 13.328125,
+      "plain": true
+    },
+    "verdanab853": {
+      "family": "Verdana",
+      "bold": true,
+      "italic": false,
+      "file": "verdanab.ttf",
+      "sizePx": 13.328125,
+      "plain": true
+    },
+    "arial640": {
+      "family": "Arial",
+      "bold": false,
+      "italic": false,
+      "file": "arial.ttf",
+      "sizePx": 10,
+      "plain": true
+    },
+    "arial938": {
+      "family": "Arial",
+      "bold": false,
+      "italic": false,
+      "file": "arial.ttf",
+      "sizePx": 14.65625,
+      "plain": true
+    },
+    "calibri853": {
+      "family": "Calibri",
+      "bold": false,
+      "italic": false,
+      "file": "calibri.ttf",
+      "sizePx": 13.328125,
+      "plain": true
+    },
+    "calibri896": {
+      "family": "Calibri",
+      "bold": false,
+      "italic": false,
+      "file": "calibri.ttf",
+      "sizePx": 14,
+      "plain": true
+    },
+    "times1152": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": false,
+      "file": "times.ttf",
+      "sizePx": 18,
+      "plain": true
+    },
+    "times1536": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": false,
+      "file": "times.ttf",
+      "sizePx": 24,
+      "plain": true
+    },
+    "timesi1194": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": true,
+      "file": "timesi.ttf",
+      "sizePx": 18.65625,
+      "plain": true
+    },
+    "verdana768": {
+      "family": "Verdana",
+      "bold": false,
+      "italic": false,
+      "file": "verdana.ttf",
+      "sizePx": 12,
+      "plain": true
+    },
+    "verdana832": {
+      "family": "Verdana",
+      "bold": false,
+      "italic": false,
+      "file": "verdana.ttf",
+      "sizePx": 13,
+      "plain": true
+    },
+    "cambriailin1024": {
+      "family": "Cambria",
+      "bold": false,
+      "italic": true,
+      "file": "cambriai.ttf",
+      "sizePx": 16,
+      "plain": false
     }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = OCR_SET_FONTS;
