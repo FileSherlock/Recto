@@ -554,7 +554,7 @@ async function hvHole(box, nb, set, law, sx) {
   return test;
 }
 
-// ── The producer's rule on a page (producer-rule.js) ──────────────────
+// ── The producer's rule on a page (engine/producer-rule.js) ──────────────────
 // A set's face as the rule wants it: the advances and pairs exact, at the size
 // the producer laid at, and the step of its pen. Read glyphs carry their own
 // advance; a typed one takes its set's.

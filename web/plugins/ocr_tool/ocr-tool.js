@@ -326,7 +326,7 @@ async function ocrLearnProducer(pageNum, res) {
     m.space = space ? OCRRender.lawAdv(space, sizePx, m) : null;
     m.spacePairs = table && typeof hvSpacePairs === 'function' ? await hvSpacePairs({ name, sizePx }) : null;
     // … and the face as the font has it, unrounded: the layout a producer's
-    // pen goes back to (producer-rule.js)
+    // pen goes back to (engine/producer-rule.js)
     m.spaceExact = space || null;
     m.kernExact = table ? (table instanceof Map ? table : new Map(Object.entries(table))) : null;
     if (hash !== state.docHash) return;

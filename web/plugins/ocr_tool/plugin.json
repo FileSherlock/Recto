@@ -19,11 +19,11 @@
     "engine/set-fonts.js",
     "engine/hypothesis.js",
     "engine/ftraster.js",
+    "engine/producer-rule.js",
     "ocr-result.js",
     "box-rules.js",
     "line-boxes.js",
     "page-kind.js",
-    "producer-rule.js",
     "ocr-tool.js",
     "pixel-view.js",
     "hypothesis-view.js"

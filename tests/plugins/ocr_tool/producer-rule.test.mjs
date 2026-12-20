@@ -1,5 +1,5 @@
-// How a page's producer arrived at its pens (web/plugins/ocr_tool/
-// producer-rule.js): the rules, the stretches of a line, a justified line's
+// How a page's producer arrived at its pens (web/plugins/ocr_tool/engine/
+// producer-rule.js, synced from tol0, where this suite is kept too): the rules, the stretches of a line, a justified line's
 // own space, the page's vote, and a text tested as a hole in its line. Faces with numbers made up
 // for the cases; the rule's measured record on real pages is ../recto-eval's
 // (recreate.mjs). Skipped when the plugin is not installed.
@@ -11,7 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'web', 'plugins', 'ocr_tool', 'producer-rule.js');
+const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'web', 'plugins', 'ocr_tool', 'engine', 'producer-rule.js');
 const skip = !fs.existsSync(FILE) && 'plugin not installed';
 if (!skip) await import(pathToFileURL(FILE).href);
 const PR = skip ? null : globalThis.OCRProducerRule;

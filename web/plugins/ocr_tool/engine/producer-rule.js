@@ -38,8 +38,10 @@
 // changes. So such a line comes back with one start AND one space
 // (spaceFit): 122 of those 128 stretches.
 //
-// DOM-free: the page loads it (plugin.json), node loads the very file for the
-// tests (tests/plugins/ocr_tool/producer-rule.test.mjs) and for ../recto-eval.
+// DOM-free. Developed here like the rest of the engine and synced into Recto
+// (tools/sync-recto.mjs), whose page loads it; its tests are
+// test/producer-rule.test.mjs, and ../recto-eval (recreate.mjs, bars.mjs)
+// measures it on real pages through Recto's copy. See docs/LAWS.md §10.
 (function (root) {
   'use strict';
 

@@ -28,7 +28,7 @@ const law = (kerned, kernable = 1, more = {}) => ({ quant: null, scale: 1, kerne
   spacePairs: new Map(kerned ? Object.entries(SPACE_KERN) : []),
   // the face as the font has it (ocr-tool.js ocrLearnProducer)
   family: 'Face', tableKnown: true, spaceExact: 4, kernExact: new Map(Object.entries(KERN)), ...more });
-const RULE = path.join(PLUGIN, 'producer-rule.js');
+const RULE = path.join(PLUGIN, 'engine', 'producer-rule.js');
 
 function page({ laws = {}, boxes = [] } = {}) {
   const ctx = { console, state: { docHash: 'd', pageWidth: 816 }, utbState: { boxes }, GEO: { docPxPerPt: () => 4 / 3, docScale: () => 400 / 3 },

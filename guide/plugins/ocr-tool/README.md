@@ -443,8 +443,9 @@ offered. The hypothesis seam draws its name by the same set, law and kerning.
 ### The producer's rule, and a bar as a hole in its line
 
 That is how a text is measured where nothing more is known. On a page laid in whole
-lines far more is: `producer-rule.js` (`OCRProducerRule`, no DOM; the page loads it,
-the tests and `../recto-eval` load the same file) holds how the producer of the
+lines far more is: `engine/producer-rule.js` (`OCRProducerRule`, no DOM; part of the
+engine, developed in tol0 and synced since 2026-12-20; the page loads it, the tests
+and `../recto-eval` load the same file) holds how the producer of the
 corpus's e-mail pages arrived at its pens, found by laying 1,341 pages tol0 reads
 perfectly again from their text (`../recto-eval`, `recreate.mjs`, 2026-12-19):
 
