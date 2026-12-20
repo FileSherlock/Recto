@@ -548,6 +548,52 @@ advances and kern values agree for this text, the newer builds' GPOS kerning
 repeats the old `kern` table, and their fi / fl / ff ligatures are discretionary
 — none of 2,358 such places on the pages is drawn as one.
 
+### What laying the page again teaches
+
+The method behind all of the above: a page that is read letter for letter is laid
+again from its text, and every place where a letter does not come back on its pen
+is a fact about the producer that the picture still holds — or a fault of ours.
+A raster keeps a pen to ¼ px; a line of sixty letters laid from one start keeps
+that start to a few hundredths, and a page of fifty lines keeps the margin to a
+few thousandths. What one glyph lost, the page as a whole still has. Three things
+came of it that no look at a single bar would have shown:
+
+- **A page laid unkerned by a tie.** Where the only kerned pairs of a page stood
+  under its bars the law had nothing to go by, said "not kerned", and every string
+  was 1.4 px off — the bars with the most to hide measured worst. It showed as
+  pages that came back whole under `plain` whose family was kerned elsewhere.
+- **The pen goes back to the exact place, unrounded**, and a run starts on 1/64 px.
+  Rounding the place the pen goes back to looks right in Times and loses one Arial
+  stretch in twenty (94.5 → 99.7 % back).
+- **A line's start is shared.** Lines that would not come back alone came back
+  once their start was the one their neighbours agree on.
+
+Asked of the pages and **not held**, so nobody asks again:
+
+- *The pen goes back after a link that a space follows.* Fewer stretches come back
+  (51 of 61 against 58).
+- *Float32 noise in the reader's snap* explains the last misses. No cluster at the
+  snap's edges.
+- *The 1/64-px grid is rounded up, not to the nearest.* The same pages at 16 px;
+  the pages cannot tell.
+- *Addresses stand 1/64 px off.* One address repeated on some 600 header lines: a
+  mean of interval midpoints weighs what repeats. Count stretches that come back,
+  each text once.
+- *An exact half step may round either way.* It must round one way whatever order
+  the sums were made in (`TIE`), or two paths through the same rule differ in one
+  case in a thousand.
+- *A smaller allowance (0.03 px) sorts better.* See above.
+
+Two rules for measuring: no edit to the sources while a replay runs (the result is
+of neither version), and a rule found by looking at misses is confirmed on a sample
+nobody looked at.
+
+**Open** (`../recto-eval`, `IMPROVEMENTS.md` 17–23): a bar alone on its line is not
+measured; a label set flush right has no anchor though its end is shared as a
+start is; the number of spaces is counted once for the bar, not for each string;
+a row the reader did not certify gives no pens; pages made in Word follow another
+rule (tol0 LAWS §10).
+
 ## Measuring it: the evaluation harness
 
 `../recto-eval`, a repository of its own beside Recto and tol0 (kept out
