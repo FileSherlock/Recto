@@ -124,16 +124,17 @@ async function hvFace(set) {
 // gives a bar after a bold "From:" the face of the value, not the label's
 // (embedded_text_viewer/etv-fetch.js valueFaceFor), and the Text panel lets a
 // person say otherwise. Then the set is the other neighbour's, if that has
-// the style, else the page's own for it (pvSetsForBox).
+// the style, else the page's own for it (pvSetsForBox). A list bullet's set
+// holds the bullet and nothing else: no name is drawn in it.
 function hvNameSet(box, leftChars, rightChars, setInfo) {
   const setAt = c => (c?.cp.src && setInfo.byName.get(c.cp.src)) || setInfo.primary;
   const beside = [leftChars[leftChars.length - 1], rightChars[0]].filter(Boolean).map(setAt);
   const first = beside[0] || setInfo.primary;
-  const styled = set => { const st = pvStyleOf(set); return !st || (!!st.bold === !!box.bold && !!st.italic === !!box.italic); };
+  const styled = set => { const st = pvStyleOf(set); if (!st) return !pvLacking(set, 'e').length; return !!st.bold === !!box.bold && !!st.italic === !!box.italic; };
   const hit = [first, ...beside].find(styled);
   if (hit) return hit;
   const own = pvSetsForBox({ page: box.page, x: box.x, y: box.y, w: box.w, h: box.h, text: '',
-    fontFamily: pvStyleOf(first).family, sizePt: first.sizePx / GEO.docPxPerPt(), bold: !!box.bold, italic: !!box.italic });
+    fontFamily: (beside.map(pvStyleOf).find(Boolean) || pvStyleOf(setInfo.primary))?.family || box.fontFamily, sizePt: first.sizePx / GEO.docPxPerPt(), bold: !!box.bold, italic: !!box.italic });
   return own?.primary || first;
 }
 // Did the producer kern a family? Asked where the law of the bar's set has no
@@ -144,6 +145,7 @@ function hvNameSet(box, leftChars, rightChars, setInfo) {
 // kerned, 0 where not. A bold "To:" on the row above is enough. undefined
 // with no pair to look at.
 async function hvFamilyKerned(pageNum, family) {
+  if (!family) return undefined;                            // a set of no named face
   const tables = new Map();
   const slope = async boxes => {
     let xy = 0, xx = 0;

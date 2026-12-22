@@ -137,6 +137,26 @@ test('the name is drawn in the bar\'s style: after a bold label, the value\'s se
   assert.equal(name({ bold: false }, c('reg16'), c('bold16')), 'reg16');
 });
 
+test('a bar beside a list bullet is measured in the page\'s letters, not the bullet\'s set', { skip }, async () => {
+  const bullet = { name: 'bullet16', sizePx: 16 }, seal = { name: 'seal_page', sizePx: 16 }, ctx = page({ laws: {}, boxes: [line('a To')] });
+  ctx.pvLacking = (set, text) => (set === bullet ? [...text] : []);
+  let asked = null;
+  const own = ctx.pvSetsForBox;
+  ctx.pvSetsForBox = box => { asked = box.fontFamily; return own(box); };
+  const info = { primary: bullet, byName: new Map([...Object.entries(SETS), ['bullet16', bullet], ['seal_page', seal]]) }, c = src => [{ cp: { src } }];
+  const name = (box, l, r) => ctx.hvNameSet(box, l, r, info).name, bar = { bold: false, fontFamily: 'Bar' };
+  assert.equal(name(bar, c('bullet16'), c('reg16')), 'reg16');
+  assert.equal(name(bar, c('bullet16'), []), 'reg16');                            // from the page's sets, in the bar's face
+  assert.equal(asked, 'Bar');
+  assert.equal(name(bar, c('bullet16'), c('bold16')), 'reg16');
+  assert.equal(asked, 'Face');                                                    // the text's face goes before it
+  assert.equal(name(bar, c('seal_page'), c('reg16')), 'seal_page');               // no named face, but letters
+  // and no family is no evidence, where a line has a bullet glyph pair
+  const pair = line('ab', { font: 'bullet16' });
+  ctx.utbState.boxes.push(pair);
+  assert.equal(await ctx.hvFamilyKerned(1, undefined), undefined);
+});
+
 test('kerning at the spaces: inside the name and to its neighbours, not across a change of face', { skip }, async () => {
   const kerned = line('28 Aug P x to be or not', { kern: SPACE_KERN });
   const ctx = page({ laws: { reg16: law(true) }, boxes: [kerned] });
