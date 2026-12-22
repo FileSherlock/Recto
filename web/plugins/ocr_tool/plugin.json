@@ -26,6 +26,7 @@
     "page-kind.js",
     "ocr-tool.js",
     "pixel-view.js",
-    "hypothesis-view.js"
+    "hypothesis-view.js",
+    "document-type.js"
   ]
 }

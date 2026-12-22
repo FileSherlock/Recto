@@ -6,6 +6,7 @@
 //   recoverPage(rows, { writer, margins })   paragraphs, and every letter where
 //                                  the writer puts it
 //   recoverDocument(pages)         all of it: [{ w, h, rows }] in, pages out
+//   lineEnds(paragraphs, p, n, left)  what a line's paragraph says of its ends
 //   tryBar(row, at, texts, found)  which texts may stand under a line's bar
 //
 // rows as in word-rows.mjs, top to bottom, points. Nothing here reads a
@@ -18,7 +19,7 @@
 // Word's, the page is said to be Word's with an unknown writer, and its
 // letters stay where they were read.
 import { WRITERS, countRuns, designWidth, layParagraph, letter, sameRun } from './word-line.mjs';
-import { EIGHTH, LABEL as LIST, blankAfter, blankBefore, explainRow, likelyTwips, pensOf, recount, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
+import { EIGHTH, LABEL as LIST, blankAfter, blankBefore, explainRow, likelyTwips, pensOf, plainPens, recount, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
 
 const sum = (list, f = v => v) => list.reduce((s, v) => s + f(v), 0);
 const most = (list, key = v => v) => {
@@ -270,7 +271,8 @@ function columnOf(pages, pageWidth) {
     const a = ms[k - 1], b = ms[k], gap = b.y - a.y;
     if (asked.has(a) && asked.has(b) && gap > 0 && gap <= pitch + 2.5 && !b.label && Math.abs(b.size - a.size) < .3 && !a.barEnd && Number.isFinite(b.word)) pairs.push([a.end, a.end + a.blank + b.word]);
   }
-  const starts = most(all.filter(m => !m.bar), m => round(m.left)), lefts = [...new Set(all.map(m => round(m.left)))].filter(x => all.filter(m => Math.abs(m.left - x) < .15).length >= Math.max(2, all.length * .03));
+  // (where a bar opens a line its black starts, a little before the text)
+  const open = all.filter(m => !m.bar), starts = most(open, m => round(m.left)), lefts = [...new Set(open.map(m => round(m.left)))].filter(x => open.filter(m => Math.abs(m.left - x) < .15).length >= Math.max(2, all.length * .03));
   let left = Math.min(...(lefts.length ? lefts : [starts[0] ?? 72]));
   const ends = all.filter(m => !m.barEnd).map(m => m.end);
   // justified lines end at the edge, to about half a point
@@ -536,6 +538,19 @@ function check(p, page, writer, slack) {
     for (const s of alone.stretches) pensOf(s, WRITERS[writer]).forEach((x, i) => pens.set(s.from + i, x));
     Object.assign(r, { found: alone, exact: true, placed: r.letters, pens });
   }
+  // The same without a grid, where a line is laid from the paragraph's start,
+  // and a filled one to its edge: nothing is left to choose.
+  if (writer && !WRITERS[writer].dpi && (p.align === 'left' || p.align === 'justify')) for (const [n, r] of p.rows.entries()) {
+    const s = r.found.stretches[0];
+    if (r.exact || r.found.stretches.length > 1 || r.row.bars?.length || !s.glyphs) continue;
+    const start = page.left + p.left + (n ? 0 : p.first), end = page.edge - p.right;
+    for (const to of p.align === 'justify' ? [end, null] : [null]) {
+      const at = plainPens(s.glyphs, start, to), pens = new Map(at.map((x, i) => [s.from + i, x]));
+      if (r.row.glyphs.some(g => Math.abs(pens.get(g.i) - g.x) > slack + .006)) continue;
+      Object.assign(r, { exact: true, placed: r.letters, pens, found: { ...r.found, justified: to != null } });
+      break;
+    }
+  }
   p.breaks = laid.status === 'predicted' && laid.lines.length === p.rows.length && laid.lines.every((l, k) => l.from === p.rows[k].offset);
 }
 // A row against the line laid for it.
@@ -548,15 +563,44 @@ function hold(r, line, writer, slack = EIGHTH) {
   r.exact = r.placed === off.length;
   r.pens = r.exact ? pens : null;
 }
+// What a paragraph says about the ends of its n-th line, for a bar that covers
+// one of them: start, where the line starts (points, null where nothing says),
+// and edge, whether it is filled up to the paragraph's edge. Other lines of the
+// document have to bear it out, two at the least, that came back letter for
+// letter: lines of the same start, filled lines to the same edge. (On one
+// document of 34 with justified text the edge was found an eighth of a point
+// off, not one line came back, and no hidden word was said to fit.) The last
+// line of a paragraph is not filled. A line starts where the others of its
+// paragraph do, if the black over its start begins there too: under a bar it is
+// easily taken for the next line of a paragraph it only stands below. Otherwise,
+// and for a first line, it is the one start the document's lines share that the
+// black reaches, if there is only one.
+//   paragraphs: the document's, as recoverPage has them; left: its margin
+const REACH = [-.6, 4.8];                                 // a redactor's box begins up to this far before the text, points
+export function lineEnds(paragraphs, p, n, left) {
+  const own = p.rows[n], sided = q => q.align === 'left' || q.align === 'justify', starts = new Map();
+  for (const q of paragraphs) if (sided(q)) q.rows.forEach((r, k) => { if (r !== own && r.exact && r.barStart == null) { const x = round(q.left + (k ? 0 : q.first)); starts.set(x, (starts.get(x) || 0) + 1); } });
+  const shared = [...starts].filter(([, times]) => times >= 2).map(([x]) => left + x);
+  const near = own.barStart == null ? shared : shared.filter(x => x - own.barStart > REACH[0] && x - own.barStart < REACH[1]);
+  let start = n && sided(p) ? near.find(x => Math.abs(x - left - p.left) < .03) ?? null : null;
+  if (start == null && own.barStart != null && near.length === 1) [start] = near;
+  const filled = paragraphs.filter(q => q.align === 'justify' && Math.abs(q.right - p.right) < .01).flatMap(q => q.rows.slice(0, -1)).filter(r => r !== own && r.exact).length;
+  return { start, edge: p.align === 'justify' && n < p.rows.length - 1 && filled >= 2 };
+}
+
 // Which of these texts may stand under the only bar of a line (tryTexts), on
 // a document recoverDocument found the writer of. found: { writer, margins }.
 // run: the face of the hidden text; right: the paragraph's right indent;
-// blanks: how many the line was broken at. All in points, as the page is seen.
+// start: where the line starts, for a bar with no letters before it; blanks:
+// how many the line was broken at. A bar with no letters behind it (at:
+// row.glyphs.length) can be asked in a filled line only. Whether this is one,
+// and where a line starts, lineEnds knows. In points, start and right as the
+// writer had them, the rest as the page is seen.
 //   -> { slack, offs, filled } or null
-export function tryBar(row, at, texts, { writer, margins }, { run, right = 0, blanks = 1 } = {}) {
+export function tryBar(row, at, texts, { writer, margins }, { run, right = 0, start = null, blanks = 1 } = {}) {
   const place = margins?.place ?? null, scale = place?.scale ?? 1;
-  if (!WRITERS[writer]?.dpi) return null;
-  const got = tryTexts(recount(settle([row], place)[0]), at, texts, writer, { run, edge: margins.edge - right, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks });
+  if (!WRITERS[writer]) return null;
+  const got = tryTexts(recount(settle([row], place)[0]), at, texts, writer, { run, start, edge: margins.edge - right, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks });
   return got && { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) };
 }
 

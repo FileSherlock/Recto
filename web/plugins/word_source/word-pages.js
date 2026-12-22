@@ -141,14 +141,15 @@
   // ── a bar in its line ──
 
   // The row a bar stands in, for the engine to lay again: the one that holds
-  // both boxes beside it, whole, with no other bar in it (what hides under a
-  // second one would move the letters of the first as well).
+  // the boxes beside it, whole, with no other bar in it (what hides under a
+  // second one would move the letters of the first as well). left or right may
+  // be null: a bar that opens or closes its line, with nothing read beyond it.
   //   → { row, at, index } (at: the first glyph behind the bar) or null
   function rowAround({ rows, refs }, bar, left, right) {
-    const index = refs.findIndex(parts => parts.some(p => p.box === left) && parts.some(p => p.box === right)), row = rows[index];
+    const has = box => parts => !box || parts.some(p => p.box === box), index = left || right ? refs.findIndex(parts => has(left)(parts) && has(right)(parts)) : -1, row = rows[index];
     if (!row || row.whole === false || row.bars.length !== 1) return null;
-    const middle = (bar.x + bar.w / 2) * PT, at = row.glyphs.findIndex(g => g.x > middle);
-    return at > 0 && row.bars[0][0] < middle && row.bars[0][1] > middle ? { row, at, index } : null;
+    const middle = (bar.x + bar.w / 2) * PT, behind = row.glyphs.findIndex(g => g.x > middle), at = behind < 0 ? row.glyphs.length : behind;
+    return (at > 0) === !!left && (at < row.glyphs.length) === !!right && row.bars[0][0] < middle && row.bars[0][1] > middle ? { row, at, index } : null;
   }
 
   // ── the page as Frame text ──

@@ -398,6 +398,13 @@ window.OCRHypothesisView = hypothesisView;
 // open with it): it fits where |offset| ≤ slack. Where the page leaves the
 // number of spaces beside the text open, each string is laid every way
 // (`readings`), and `reads` says by which it fits.
+// A bar with letters on one side only has no second pen. Where a word processor
+// laid the page and the bar's paragraph says where the line starts or ends, that
+// is the second point (`far`: the side it stands in for, 'left' or 'right');
+// else `open` says why there is none: 'page' (nobody known laid this page in
+// paragraphs with an edge), 'ragged', 'last', 'unproven', 'layout'
+// (word_source/desk.mjs), 'black' (another bar, or letters showing past the ink).
+// `pitch`: a face whose letters all advance alike — a width counts them.
 async function ocrMeasureWidths(box, strings) {
   if (typeof OCRRender === 'undefined' || typeof RedactionRefiner === 'undefined') return null;
   if (!box || box.type !== 'redaction' || !Array.isArray(strings)) return null;
@@ -423,7 +430,8 @@ async function ocrMeasureWidths(box, strings) {
   const law = await hvLaw(box, span, set);
   const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
   const cased = strings.map(s => (typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s)));
-  const hole = lone ? null : await hvHole(box, nb, set, law, sx) || await hvPrinterHole(box, nb, set, cased);
+  const laid = lone ? null : await hvHole(box, nb, set, law, sx) || await hvPrinterHole(box, nb, set, cased), hole = typeof laid === 'function' ? laid : null;
+  const open = !hole && !lone && !(nb.left && nb.right) ? laid?.why || 'page' : null, pitch = hvPitch(set) * sx;
   const slack = hole ? (box.refineInfo.slack || 0) / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null, reads = hole ? [] : null;
   const widths = cased.map(text => {
     if (hole) {
@@ -448,8 +456,10 @@ async function ocrMeasureWidths(box, strings) {
   // a page without a rule whose letters stand a little off the font's own advances: moved by a printer's grid, by the look of it
   // — or by the word of the plugin that knows whose page it is
   const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && (hvPrinterKnown() || hvPageRule(box.page).loosePens().loose);
-  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(off ? { loosePens: true } : {}), ...(hole ? { rule: hole.rule, offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
+  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}), ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
+// the advance every letter of a typewriter face has, page px; 0 for any other face
+const hvPitch = set => { if (!set.byPhy) return 0; const [i, w, n] = ['i', 'w', 'n'].map(c => OCRRender.advanceOf(set, c)); return i > 0 && i === w && i === n ? i : 0; };
 const hvReadingOut = c => ({ spaces: [c.l.gap, c.r.gap], before: c.l.pre || '', after: c.r.post || '', why: [c.l.why, c.r.why].filter(Boolean) });
 window.ocrMeasureWidths = ocrMeasureWidths;
 
@@ -534,7 +544,12 @@ async function hvHole(box, nb, set, law, sx) {
   // by some space: fewer agree with anything.
   const natural = PR.snap(face.space, PR.gridOf(face, rule));
   const stretched = [ri.left, ri.right].some(s => s && s.kind !== 'column' && spaced(s) && Math.abs(s.space - natural * sx) > 0.02);
-  const laid = !left.length || PR.back(left, line.text, page.faceOf, rule, { natural: true })?.ok;
+  // (a bar that opens its line has only the right side to ask. Behind a bar a
+  // pen that rounds is ahead by an amount nobody knows, so there only a rule
+  // that rounds nothing can say no: with the face's own space every text was
+  // up to 37 px off in a justified line whose bar stood at a comma.)
+  const laid = left.length ? PR.back(left, line.text, page.faceOf, rule, { natural: true })?.ok
+    : !(rule === 'exact' || rule === 'kerned') || right.length < 2 || PR.back(right, line.text, page.faceOf, rule, { natural: true })?.ok;
   let free = null;
   if (stretched || !laid) {
     const range = { min: natural * PR.FREE_RANGE[0], max: natural * PR.FREE_RANGE[1] };
@@ -576,15 +591,27 @@ const hvPrinterKnown = () => { const w = window.WordSource?.state?.found?.writer
 // for this line, and then a width has to do. (On such a page the refiner has no
 // slack to give for its edges, and none is needed: the letters beside the bar
 // are held to their pens themselves.)
+//
+// Letters on one side only: the paragraph may stand in for the others. A bar
+// that opens its line starts where the paragraph's lines start; one that closes
+// a filled line ends at the paragraph's edge, and how far the visible blanks
+// are stretched says how wide the hidden text is. That takes a paragraph of
+// several justified lines (asked of 436 such lines with their last words hidden,
+// 376 can be laid: the hidden words fit 99.7 % of them, 1.06 % of names do).
+// Where the paragraph does not say, { why }.
 async function hvPrinterHole(box, nb, set, texts) {
-  const ri = box.refineInfo, st = pvStyleOf(set);
-  if (typeof window.WordSource?.fitBar !== 'function' || !st || !nb.left || !nb.right || !ri || ri.source !== 'ocr' || ri.x !== box.x || ri.w !== box.w) return null;
-  if (!hvPenSide(ri.left) || !hvPenSide(ri.right)) return null;
-  const readings = hvReadings(ri.left, 'left').flatMap(l => hvReadings(ri.right, 'right').map(r => ({ l, r }))), all = [...new Set(texts.filter(Boolean))];
+  const ri = box.refineInfo, st = pvStyleOf(set), bare = !nb.left ? 'left' : !nb.right ? 'right' : null;
+  if (typeof window.WordSource?.fitBar !== 'function' || !st || !(nb.left || nb.right) || !ri || ri.source !== 'ocr' || ri.x !== box.x || ri.w !== box.w) return null;
+  if ((nb.left && !hvPenSide(ri.left)) || (nb.right && !hvPenSide(ri.right))) return null;
+  // (a sibling bar beyond, or letters of the hidden text past the ink: the line does not end with this bar)
+  if (bare && (ri.blocked?.[bare] || (ri.remnants || []).some(r => r.side === bare))) return { why: 'black' };
+  const at = side => (side === bare ? [{ gap: 0 }] : hvReadings(ri[side], side));
+  const readings = at('left').flatMap(l => at('right').map(r => ({ l, r }))), all = [...new Set(texts.filter(Boolean))];
   const stands = (t, { l, r }) => ' '.repeat(l.gap) + (l.pre || '') + t + (r.post || '') + ' '.repeat(r.gap);
   const got = await window.WordSource.fitBar(box, all.flatMap(t => readings.map(c => stands(t, c))),
-    { left: nb.left.span, right: nb.right.span, run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
+    { left: nb.left?.span ?? null, right: nb.right?.span ?? null, run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
   if (!got) return null;
+  if (!got.offs) return { why: got.why };
   const best = new Map(all.map((t, i) => {
     let own = null;
     readings.forEach((c, k) => {
@@ -594,7 +621,7 @@ async function hvPrinterHole(box, nb, set, texts) {
     return [t, own];
   }));
   const test = text => best.get(text) || null;
-  test.rule = got.writer; test.justified = got.filled === true; test.readings = readings;
+  test.rule = got.writer; test.justified = got.filled === true; test.readings = readings; test.far = bare;
   return test;
 }
 

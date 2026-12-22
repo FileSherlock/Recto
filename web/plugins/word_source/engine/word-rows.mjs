@@ -330,52 +330,62 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 // unit and a half, Distiller spaces a stretch by what is in it, a filled line
 // shares its room over the hidden blanks too.
 //
+// A bar with letters on one side only has a second point all the same where
+// the paragraph has one: a bar that opens its line starts where the paragraph's
+// lines start, and in a filled line a bar that closes it ends at the
+// paragraph's edge. What the text leaves of the line is shared by all blanks,
+// so the visible ones say how wide the hidden text is. In a line that is not
+// filled nothing says where the text ended, and there is nothing to ask.
+//
 // Whether the writer's rule holds for this line at all, and whether the line
 // is a filled one, is asked first, of made-up letters as wide as the gap: if
 // none of some hundred such rows leaves the letters beside the bar where they
 // are, no text can be blamed for that, and the line is not one to ask.
 //
 //   row     a line with one bar, everything else of it read
-//   at      the first glyph behind the bar, an index into row.glyphs; no
-//           letters before the bar: start says where the line starts (points)
+//   at      the first glyph behind the bar, an index into row.glyphs. 0, no
+//           letters before the bar: start says where the line starts (points).
+//           row.glyphs.length, none behind it: the line is filled up to edge.
 //   texts   what may stand between those letters, blanks and all
 //   run     the face the hidden text is set in
 //   edge    the right edge of the paragraph
 //   -> { slack, offs, filled }, points: per text the letter standing furthest
-//      off, behind its place (+: the text is too wide) or before it; null for a
+//      off, + where the text is too wide, - where it is too narrow; null for a
 //      text with a letter the face lacks. It fits up to the slack. filled: the
 //      line's blanks are stretched, null where either would do. null: not a
 //      line this can be asked of.
 //
-// Tried on 893 open lines of 13 documents with two known words hidden, against
-// names from public statistics (recto-eval, probes/word/PRINTED.md): 631 lines
-// pass the check, the hidden words fit on 616 of them with .05 px of room, and
-// so does one name in 156 (without that room 580, and one in 330). Added up as
-// widths, to half a pixel: 620, and one name in 94.
+// Tried on open lines of 57 documents with one or two known words hidden,
+// against names from public statistics (recto-eval, probes/word/PRINTED.md),
+// with .05 px of room. Inside a line 1,121 of 1,616 pass the check, the hidden
+// words fit on 98.2 % of them, and .94 % of names do; at the end of a filled
+// line 378 of 439, 99.7 % and 1.04 %; at a line's start 483 of 601, 99.2 % and
+// .92 %. Lines that are not filled, asked all the same: 75 of 355 pass, and the
+// hidden words fit on 45 % of those. So the paragraph has to say it first.
 const SURE = .02 * .75;                                   // room beyond a clean letter's for the made-up letters, points
-// Rows of everyday letters as wide as the gap, a blank at either end and some
-// between: a face's letters are so many steps of one width apart, and only
-// blanks fall between the steps. How wide the gap is the page says to a quarter
-// of a pixel, so every twentieth of a point in there gets a dozen rows. The
-// same gap always gets the same ones.
+// Rows of everyday letters as wide as the gap, a blank at either end that has
+// a letter beyond it and some between: a face's letters are so many steps of
+// one width apart, and only blanks fall between the steps. How wide the gap is
+// the page says to a quarter of a pixel, so every twentieth of a point in there
+// gets a dozen rows. The same gap always gets the same ones.
 const EVERYDAY = 'eeeeetttaaaooiiinnnssshhrrddlluucmfwypgb';
-function fillers(room, unit, of, size, lead) {
+function fillers(room, unit, of, size, lead, trail) {
   const some = [...EVERYDAY].map(of).filter(Boolean), blank = of(' '), reach = .2 + unit / 2, bins = new Map();
   let seed = 20261222;
   const roll = n => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16) % n;
   for (let tries = 0; tries < 6000 && some.length; tries++) {
     const row = lead ? [blank] : [];
-    let x = lead * size(blank) + size(blank);
+    let x = (lead + trail) * size(blank);
     while (x < room - reach) { const g = row.length > 1 && row.at(-1) !== blank && !roll(6) ? blank : some[roll(some.length)]; row.push(g); x += size(g); }
     if (x > room + reach) continue;
     const bin = Math.round((x - room) * 20), list = bins.get(bin) ?? bins.set(bin, []).get(bin);
-    if (list.length < 12) list.push([...row, blank]);
+    if (list.length < 12) list.push(trail ? [...row, blank] : row);
   }
   return [...bins].sort((p, q) => Math.abs(p[0]) - Math.abs(q[0])).flatMap(([, rows]) => rows);
 }
 export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, mode = null, slack = EIGHTH, broken = 1 }) {
-  const profile = WRITERS[writer], { dpi } = profile, left = row.glyphs.slice(0, at), right = row.glyphs.slice(at), unit = 72 / dpi;
-  if (!dpi || !right.length || (!left.length && start == null) || row.whole === false) return null;
+  const profile = WRITERS[writer], { dpi } = profile, left = row.glyphs.slice(0, at), right = row.glyphs.slice(at), unit = dpi ? 72 / dpi : 0;
+  if (!(left.length || right.length) || (!left.length && start == null) || (!right.length && edge == null) || row.whole === false) return null;
   const side = list => {
     if (!list.length) return { glyphs: [], seen: [] };
     const from = list[0].i, glyphs = lettersOf(row, from, list.at(-1).i + 1, writer), seen = [];
@@ -384,22 +394,19 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   };
   const a = side(left), b = side(right), blank = letter(' ', run, writer), known = new Map();
   if (!a || !b || !blank) return null;
-  const of = c => { if (!known.has(c)) { const g = letter(c, run, writer); known.set(c, g?.b > 0 ? { ...g, at: null, count: 1 } : null); } return known.get(c); };
-  const size = g => g.em * g.run.sizePt, project = projectOf(profile), grid = { ...gridOf(dpi), mode: mode ?? profile.mode };
-  const last = a.glyphs.at(-1), final = b.glyphs.at(-1), room = b.seen[0] - (last ? a.seen.at(-1) + size(last) : start), from = left.length ? a.seen[0] : start;
-  const units = !left.length ? [toUnits(start, dpi)] : [0, -1, 1, -2, 2, -3, 3].map(d => Math.round(from / unit) + d).filter(u => Math.abs(project(u) - from) <= slack);
-  if (!units.length || !(room > 0)) return null;
-  const worst = (glyphs, seen, s, u, state) => {
-    const pens = profile.pdf === 'word' ? stretchPens(glyphs, s, u, dpi, project) : printedPens(glyphs, s, u, profile, state);
-    let off = 0;
-    for (let i = 0; i < pens.length; i++) if (seen[i] !== undefined && Math.abs(pens[i] - seen[i]) > Math.abs(off)) off = pens[i] - seen[i];
-    return off;
-  };
+  const of = c => { if (!known.has(c)) { const g = letter(c, run, writer); known.set(c, g && !(g.b <= 0) ? { ...g, at: null, count: 1 } : null); } return known.get(c); };
+  const size = g => g.em * g.run.sizePt, project = dpi && projectOf(profile), grid = dpi && { ...gridOf(dpi), mode: mode ?? profile.mode };
+  const last = a.glyphs.at(-1), final = b.glyphs.at(-1), begins = last ? a.seen.at(-1) + size(last) : start, room = (final ? b.seen[0] : edge) - begins, from = left.length ? a.seen[0] : start;
+  const units = !dpi ? [] : !left.length ? [toUnits(start, dpi)] : [0, -1, 1, -2, 2, -3, 3].map(d => Math.round(from / unit) + d).filter(u => Math.abs(project(u) - from) <= slack);
+  if ((dpi && !units.length) || !(room > 0)) return null;
+  const furthest = (pens, seen) => { let off = 0; for (let i = 0; i < pens.length; i++) if (seen[i] !== undefined && Math.abs(pens[i] - seen[i]) > Math.abs(off)) off = pens[i] - seen[i]; return off; };
+  const worst = (glyphs, seen, s, u, state) => furthest(profile.pdf === 'word' ? stretchPens(glyphs, s, u, dpi, project) : printedPens(glyphs, s, u, profile, state), seen);
   // the line with these glyphs in the gap, from the start that suits it best;
   // null where it cannot be laid
   const lay = (own, filled) => {
     const glyphs = [...a.glyphs, ...own, ...b.glyphs], seen = [...a.seen];
     b.seen.forEach((x, i) => { seen[a.glyphs.length + own.length + i] = x; });
+    if (!dpi) return layPlain(glyphs, seen, filled);
     let best = null;
     for (const u of units) {
       let s;
@@ -413,10 +420,26 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
     }
     return best;
   };
+  // without a grid the line may start anywhere the page shows its first letter
+  const layPlain = (glyphs, seen, filled) => {
+    const off = x => furthest(plainPens(glyphs, x, filled ? edge : null), seen);
+    if (!left.length) return off(start);
+    let lo = from - slack, hi = from + slack;
+    for (let k = 0; k < 24; k++) { const p = lo + (hi - lo) / 3, q = hi - (hi - lo) / 3; if (Math.abs(off(p)) < Math.abs(off(q))) hi = q; else lo = p; }
+    return off((lo + hi) / 2);
+  };
   const more = [a, b].flatMap(({ glyphs, seen }) => glyphs.flatMap((g, i) => (g.c === ' ' && seen[i - 1] != null && seen[i + 1] != null ? [seen[i + 1] - seen[i - 1] - size(glyphs[i - 1]) - size(g)] : []))).sort((p, q) => p - q);
-  const share = filled => (filled ? more[more.length >> 1] ?? 0 : 0), stretched = filled => g => size(g) + (g.c === ' ' ? share(filled) : 0);
-  const holds = filled => fillers(room, unit, of, stretched(filled), left.length ? 1 : 0).some(own => { const off = lay(own, filled); return off != null && Math.abs(off) <= slack + SURE; });
-  const ways = [...(edge != null && Math.abs(final && right.at(-1).x + size(final) - edge) < 1.2 && [...a.glyphs, ...b.glyphs].some(g => g.c === ' ') ? [true] : []), false].filter(holds);
+  // what every blank of a filled line is wider. Beside a bar that closes the
+  // line that decides how wide the gap is: all of the line's blanks together
+  // say it best
+  const inner = a.glyphs.filter(g => g.c === ' ').length, wider = !final && inner ? (a.seen.at(-1) - a.seen[0] - sumOf(a.glyphs.slice(0, -1).map(size))) / inner : more[more.length >> 1] ?? 0;
+  const share = filled => (filled ? wider : 0), stretched = filled => g => size(g) + (g.c === ' ' ? share(filled) : 0);
+  const holds = filled => fillers(room, unit, of, stretched(filled), left.length ? 1 : 0, final ? 1 : 0).some(own => { const off = lay(own, filled); return off != null && Math.abs(off) <= slack + SURE; });
+  const reaches = final && edge != null && Math.abs(right.at(-1).x + size(final) - edge) < 1.2;
+  // a line whose blanks are as the font has them is not filled, whatever its
+  // paragraph says: the grid alone moves a line's end by less than half a point
+  const filling = inner && Math.abs(wider * inner) > (dpi ? .5 : .25);
+  const ways = (!final ? (filling ? [true] : []) : [...(reaches && [...a.glyphs, ...b.glyphs].some(g => g.c === ' ') ? [true] : []), false]).filter(holds);
   if (!ways.length) return null;
   const off = text => {
     const own = [...text].map(of);
@@ -426,7 +449,9 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
     for (const filled of ways) {
       const wide = sumOf(own.map(stretched(filled))) - room;
       // further off than any grid moves a letter: nothing to lay
-      const far = Math.abs(wide) > 3 * unit + .3 + (filled ? .15 * blanks + .3 : 0), laid = far ? null : lay(own, filled), one = laid ?? (Math.sign(wide) || 1) * Math.max(Math.abs(wide), 2 * slack);
+      const far = Math.abs(wide) > 3 * unit + .3 + (filled ? .15 * blanks + .3 : 0), laid = far ? null : lay(own, filled);
+      // (a text too wide for the end of a line pushes the letters before it back)
+      const one = laid != null ? (final ? laid : -laid) : (Math.sign(wide) || 1) * Math.max(Math.abs(wide), 2 * slack);
       if (best == null || Math.abs(one) < Math.abs(best)) best = one;
     }
     return best;
@@ -440,6 +465,14 @@ function drift(at, profile) {
   let off = 0, n = 0;
   seen.forEach((x, i) => { if (x !== undefined) { off += pens[i] - x; n++; } });
   return Math.abs(off / n);
+}
+
+// No grid: where the letters of a line stand that starts at x, and, where end
+// is given, is filled up to it.
+export function plainPens(glyphs, x, end = null) {
+  const own = glyphs.map(g => g.w * g.run.sizePt / 1000), blanks = glyphs.filter(g => g.c === ' ').length;
+  const share = end != null && blanks ? (end - x - sumOf(own)) / blanks : 0;
+  return own.map((w, i) => { const at = x; x += w + (glyphs[i].c === ' ' ? share : 0); return at; });
 }
 
 // No grid: stated widths from a start that may lie anywhere, and on a

@@ -519,6 +519,12 @@ function nameTreeAdd(tree, key, at = null) {
 // A bar's settings (box.nameSettings) — its formats, whether every spelling
 // counts, and its filter — start as a copy of the template
 // (state.nameSettings), which the panel edits while no bar is selected.
+//
+// What stands beside a bar says what it hides: between < and > stands an
+// address, in quotes a display name, after "Mr." a last name. So a bar whose
+// place is known starts with the formats of that place (settings.field, see
+// barField) instead of the template's — until somebody sets a format, on that
+// bar or on the template: from then on formats are as set (settings.own).
 
 function defaultNameSettings() {
   return {
@@ -530,6 +536,7 @@ function defaultNameSettings() {
     aliases: { first: true, last: true },
     startsWith: '', endsWith: '',
     gender: { f: true, m: true, x: true },
+    field: null, own: false,
   };
 }
 
@@ -546,7 +553,7 @@ function completeNameSettings(s) {
 }
 
 // A copy of the formats and spellings — not the filter, which is the bar's own.
-const nameFormatCopy = s => ({ formats: s.formats.map(f => ({ ...f })), aliases: { ...s.aliases } });
+const nameFormatCopy = s => ({ formats: s.formats.map(f => ({ ...f })), aliases: { ...s.aliases }, field: s.field || null, own: !!s.own });
 
 /** A bar's settings, a copy of the template's on first use. */
 function ensureBoxNameSettings(box) {
@@ -559,6 +566,95 @@ function ensureBoxNameSettings(box) {
     };
   }
   return completeNameSettings(box.nameSettings);
+}
+
+// ── The place a bar stands in ───────────────────────────────
+// The formats of a place, the usual one first; the last ones are listed and
+// off. Counted on the open text of 15,000 documents of the archive (2026-12-22):
+//   between < and >       89 % an address, 8 % a user name alone
+//   in quotes, after To:  First Last 21 %, an address 9 %, Last, First 7 %
+//   To: … up to < or [    First Last 73 %, Last, First under 2 %
+//   To: … to the end, ;   First Last 46 %, Last, First 12 %
+//   after Mr., Ms., Dr.   93 % one word, 6 % First Last
+//   after Dear, Hi        69 % one word, 4 % First Last
+const NAME_FIELDS = {
+  address: { label: 'an e-mail address', why: 'it stands where an address does', on: ['{Email}'], off: ['{User}'] },
+  quoted: { label: 'a display name', why: 'it stands in quotes in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}', '{First} {M}. {Last}'] },
+  twin: { label: 'an e-mail address', why: 'it is as wide as the address behind it, as where an address has no name of its own, so only what fits both bars fits', on: ['{Email}'], off: ['{First} {Last}', '{Last}, {First}[ {M}.]'] },
+  correspondent: { label: 'a correspondent', why: 'it stands before an address in an e-mail\'s header', on: ['{First} {Last}'], off: ['{Last}, {First}', '{Email}'] },
+  correspondents: { label: 'correspondents', why: 'it stands in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}'] },
+  titled: { label: 'a last name', why: 'it stands after a title', on: ['{Last}', '{First} {Last}'], off: [] },
+  greeted: { label: 'a first name', why: 'it stands in a greeting', on: ['{First}', '{First} {Last}'], off: ['{Title} {Last}'] },
+};
+const FIELD_LABEL = /^\W{0,3}(from|to|cc|bcc|sent by|reply-to)\s*:/i;
+const OPEN_QUOTE = /["\u201c]$/, CLOSE_QUOTE = /^["\u201d]/, BAR_MARK = '\u25a0';
+
+/** What the bar's line shows before and after it, another bar as ■. Read from
+ *  the text boxes on its row, a reader's before the PDF's own; a letter under a
+ *  bar is hidden text and is never looked at. */
+function barLine(box) {
+  const near = utbState.boxes.filter(b => b.page === box.page && b !== box && sameRow(b, box)), bars = near.filter(b => b.type === 'redaction');
+  // (a box over several lines stands in none of them)
+  if (box.h > 2.2 * emPx(box)) return { before: '', after: '' };
+  const type = ['ocr', 'embedded'].find(t => near.some(b => b.type === t && b.baseCharPositions?.length)), middle = box.x + box.w / 2;
+  const marks = bars.map(b => ({ x: b.x + b.w / 2, end: b.x + b.w, c: BAR_MARK }));
+  for (const b of near) if (b.type === type) for (const p of b.baseCharPositions || []) {
+    const x = b.x + p.x, at = x + (p.w || 0) / 2;
+    if (p.c?.trim() && ![box, ...bars].some(r => at > r.x && at < r.x + r.w)) marks.push({ x, end: x + (p.w || 0), c: p.c });
+  }
+  marks.sort((a, b) => a.x - b.x);
+  const text = list => list.map((m, k) => (k && m.x - list[k - 1].end > 0.12 * emPx(box) ? ' ' : '') + m.c).join('');
+  return { before: text(marks.filter(m => m.x < middle)), after: text(marks.filter(m => m.x >= middle)) };
+}
+
+/** The place a line gives a bar in it: a key of NAME_FIELDS, or null for
+ *  running text and where nothing says. */
+function barField({ before, after }) {
+  if (/(<|\bmailto:)$/i.test(before) || /^>/.test(after) || /^@/.test(after)) return 'address';
+  if (FIELD_LABEL.test(before)) {
+    if (OPEN_QUOTE.test(before) && CLOSE_QUOTE.test(after)) return 'quoted';
+    return /^\W{0,2}[<[]/.test(after) ? 'correspondent' : 'correspondents';
+  }
+  if (/\b(Mr|Mrs|Ms|Miss|Dr|Prof)\.?$/.test(before)) return 'titled';
+  if (/^\W{0,3}(Dear|Hi|Hello|Hey)$/i.test(before)) return 'greeted';
+  return null;
+}
+
+/** Is a bar in quotes the same text as the address in the bar behind it, to a
+ *  pen's width? "a@b.org" <a@b.org> is how a mailer writes an address without a
+ *  name; two different texts are as wide as each other once in some hundreds. */
+const TWIN_PX = 0.3;
+const barBehind = box => getRedactionBoxes().filter(b => b.page === box.page && b !== box && b.x > box.x && sameRow(b, box)).sort((a, b) => a.x - b.x)[0] || null;
+function sameAsAddress(box) {
+  const next = barBehind(box);
+  return !!next && exactAnchors(box) && exactAnchors(next) && Math.abs(next.w - box.w) <= TWIN_PX && barField(barLine(next)) === 'address';
+}
+/** The other bar that hides this bar's text once more, or null. Only a text
+ *  that fits both fits either (fitsTwin). */
+function twinBar(box) {
+  const field = b => b.nameSettings?.field;
+  if (field(box) === 'twin') return barBehind(box);
+  return field(box) !== 'address' ? null : getRedactionBoxes().find(b => b.page === box.page && field(b) === 'twin' && sameRow(b, box) && barBehind(b) === box) || null;
+}
+
+/** Give a bar the formats of its place, unless somebody set some. Asked before
+ *  every measurement: a line may be read long after its bar was found. */
+function settleField(box) {
+  const s = ensureBoxNameSettings(box);
+  if (s.own || typeof utbState === 'undefined') return false;
+  let field = barField(barLine(box));
+  if (field === 'quoted' && sameAsAddress(box)) field = 'twin';
+  if (field === s.field) return false;
+  const from = NAME_FIELDS[field], template = nameFormatCopy(completeNameSettings(state.nameSettings));
+  s.formats = from ? [...from.on.map(pattern => ({ pattern, on: true })), ...from.off.map(pattern => ({ pattern, on: false }))].map((f, k) => ({ id: `f${k + 1}`, ...f })) : template.formats;
+  s.field = field;
+  return true;
+}
+
+/** Somebody set a format: the active settings' formats are theirs from now on. */
+function ownFormats(s = getActiveNameSettings()) {
+  s.own = true;
+  s.field = null;
 }
 
 /** The settings the panel edits: the selected bar's, else the template. */
@@ -954,6 +1050,7 @@ function nameSettingsChangedSoon() {
 /** The active formats and spellings go to every bar, and to new ones. */
 function applyNameFormatToAll() {
   const src = getActiveNameSettings();
+  ownFormats(src);
   Object.assign(completeNameSettings(state.nameSettings), nameFormatCopy(src));
   for (const box of getRedactionBoxes()) Object.assign(ensureBoxNameSettings(box), nameFormatCopy(src));
   rebuildTemplateUnion();
@@ -1103,8 +1200,8 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms
 async function measureNames(box, strings) {
   const widths = {};
-  let face = null, rule = null, how = null, loosePens = false, error = null, shaped = null, unshaped = 0;
-  if (!strings.length) return { widths, face, rule, how, loosePens, error, shaped, unshaped };
+  let face = null, rule = null, how = null, loosePens = false, open = null, pitch = 0, error = null, shaped = null, unshaped = 0;
+  if (!strings.length) return { widths, face, rule, how, loosePens, open, pitch, error, shaped, unshaped };
   // letter-spacing (rare on redactions) adds a fixed advance between every
   // pair of glyphs; the shaper does not model it, so it is folded in
   const lsPx = box.letterSpacing ? box.letterSpacing * GEO.docPtToPx(box.sizePt) : 0;
@@ -1149,10 +1246,14 @@ async function measureNames(box, strings) {
         rule = r.rule || null;
         // a page whose letters stand a little off the font's own widths: the reader says so (a printer's grid moved them, by the look of it)
         loosePens = !!r.loosePens;
+        // a bar with text on one side only: why its line's other end is not known; a typewriter face's one advance
+        open = r.open || null;
+        pitch = r.pitch || 0;
         // how the reader laid them: the line justified, the readings it tried
-        // beside each name, and by which a name fits where not by the first
+        // beside each name, and by which a name fits where not by the first;
+        // far: the side with no letters, whose end the paragraph gave
         if (rule) {
-          how = { justified: !!r.justified, readings: r.readings || [], reads: {} };
+          how = { justified: !!r.justified, readings: r.readings || [], reads: {}, ...(r.far ? { far: r.far } : {}) };
           strings.forEach((c, i) => { if (r.reads?.[i]) how.reads[c] = r.reads[i]; });
         }
       }
@@ -1161,7 +1262,7 @@ async function measureNames(box, strings) {
     }
   }
   if (Object.keys(widths).length) error = null;   // what was measured counts; a failure is the case of none
-  return { widths, face, rule, how, loosePens, error, shaped, unshaped };
+  return { widths, face, rule, how, loosePens, open, pitch, error, shaped, unshaped };
 }
 
 // The open document's generation: work still running for another document's
@@ -1195,18 +1296,21 @@ async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
     try { await settleSpaceWidth(box, stale); }
     catch (e) { console.warn('[redaction_matching] space width failed', e); }
     if (stale()) return;
+    if (settleField(box) && utbState.selectedId === box.id) rmRenderFormat();
     const { key, list } = barNames(box);
     // A bar that forms a name with another (linkFor) also needs its half of
     // every person measured, so the pair readings can be judged bar by bar.
     const link = linkFor(box);
     const strings = [...new Set([...list, ...(link ? halfStrings(box, link) : [])])];
-    const { widths, face, rule, how, loosePens, error, shaped, unshaped } = await measureNames(box, strings);
+    const { widths, face, rule, how, loosePens, open, pitch, error, shaped, unshaped } = await measureNames(box, strings);
     if (stale()) return;
     box.widths = widths;
     box.widthFace = face;
     box.widthRule = rule;
     box.widthHow = how;
     box.widthLoosePens = loosePens;
+    box.widthOpen = open;
+    box.widthPitch = pitch;
     box.widthError = error;
     box.shapedFace = shaped;
     box.unshaped = unshaped;
@@ -1215,9 +1319,12 @@ async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
     if (stale()) return;
     // the partner's pair readings depend on these widths: judge them now
     if (link && link.other.widths && Object.keys(link.other.widths).length) await scoreMatches(link.other);
+    // … and what the bar that hides the same text shows
+    const twin = twinBar(box);
     if (label) {
       labelBar(box);
       if (link) labelBar(link.other);
+      if (twin && twin.widths && Object.keys(twin.widths).length) labelBar(twin);
     }
   } finally {
     if (!stale()) rmUi.measuring.delete(box.id);
@@ -1228,6 +1335,7 @@ async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
 }
 // With no bar selected the panel lists the document's bars by how each is
 // measured (rmOverviewHtml): drawn again, a moment later, when one changed.
+window.PDFHooks?.on('document:source', () => rmOverviewSoon());
 let _overviewSoon = 0;
 function rmOverviewSoon() {
   if (_overviewSoon || getSelectedRedaction()) return;
@@ -1285,11 +1393,14 @@ function exactAnchors(box) {
  *  reader laid each name into the bar's line (box.widthRule): then what the
  *  refiner had to guess, a second space or the rest of a word, was asked of
  *  every name by laying it both ways, and the letters on both sides say
- *  whether it fits. */
+ *  whether it fits. A bar with letters on one side only is, too, where its
+ *  paragraph gave the line's other end (box.widthHow.far): the hidden text
+ *  starts where the paragraph's lines start, or fills a justified line up to
+ *  its edge, and the letters that are there say with which text it does. */
 function penExact(box) {
   const i = box.refineInfo;
-  const pen = side => !!side && side.kind !== 'ink' && !side.partial;
-  return exactAnchors(box) || !!(i && box.widthRule && pen(i.left) && pen(i.right) && i.x === box.x && i.w === box.w);
+  const pen = side => box.widthHow?.far === side || (!!i[side] && i[side].kind !== 'ink' && !i[side].partial);
+  return exactAnchors(box) || !!(i && box.widthRule && pen('left') && pen('right') && i.x === box.x && i.w === box.w);
 }
 
 /** What a pen-exact bar leaves a name: its anchors' slack when both were
@@ -1352,6 +1463,7 @@ function seenPadding() {
 function fitRange(box) {
   const tol = effectiveTolerance(box);
   const i = box.refineInfo;
+  if (box.widthRule && box.widthHow?.far && penExact(box)) return { over: tol, under: tol };
   if (i?.margin?.left || i?.margin?.right) return { over: tol, under: Infinity };
   const isPen = s => !!s && s.kind !== 'ink';
   if (i && isPen(i.left) && isPen(i.right)) return { over: tol, under: tol };
@@ -1558,25 +1670,32 @@ function getBoxMatchInfo(box) {
   const entry = (c, near) => ({ key: c, kind: 'single', name: c, full: c, diff: Math.abs(d(c)), near });
   const measured = getBoxCandidates(box).filter(c => widths[c] !== undefined);
   const range = fitRange(box);
-  const link = linkFor(box);
-  const fits = [...measured.filter(c => fitsRange(range, d(c))).map(c => entry(c, false)), ...pairReadings(box, link)];
+  const link = linkFor(box), twin = twinBar(box), there = twin && fitRange(twin);
+  // (a name the twin was not measured with, or not yet, is judged here alone)
+  const fitsTwin = c => twin?.widths?.[c] == null || fitsRange(there, twin.widths[c] - twin.w);
+  const fitsHere = c => fitsRange(range, d(c)) && fitsTwin(c);
+  const fits = [...measured.filter(fitsHere).map(c => entry(c, false)), ...pairReadings(box, link)];
   // Names the pen lattice excludes but the pixel tolerance admits. With a
   // hypothesis tester they are scored too, and one the page could not
   // contradict joins the list — width ranks, the page decides (a bar's pens
   // can slip a lattice step, or a width be off by a shaping choice: while
   // HarfBuzz still formed the tt ligature, RICHARD BARNETT measured 0.51 px
   // short of its bar and only this kept it in view). Without a tester they
-  // are the loose fallback when nothing fits.
+  // are the loose fallback when nothing fits. Not where each name was laid
+  // into the bar's line: there is no such slip left to make up for (of 1,643
+  // hidden texts on such bars two missed, neither vouched for by the page), and
+  // names 1.3 px off got in.
   const field = { over: box.tolerance ?? 3, under: Math.max(box.tolerance ?? 3, range.under) };
   const near = range.over < field.over
-    ? measured.filter(c => !fitsRange(range, d(c)) && fitsRange(field, d(c))).map(c => entry(c, true))
+    ? measured.filter(c => !fitsHere(c) && fitsRange(field, d(c))).map(c => entry(c, true))
     : [];
   const rank = e => VERDICT_RANK[entryVerdict(box, e)] ?? 1;
   const best = (x, y) => (rank(x) - rank(y))
     || ((x.kind === 'pair' ? 0 : 1) - (y.kind === 'pair' ? 0 : 1))
     || ((x.near ? 1 : 0) - (y.near ? 1 : 0))
     || (x.diff - y.diff);
-  let entries = [...fits, ...near.filter(e => entryVerdict(box, e) === 'consistent')].sort(best);
+  const laid = !!box.widthRule && penExact(box);
+  let entries = [...fits, ...near.filter(e => !laid && entryVerdict(box, e) === 'consistent')].sort(best);
   let tol = range.over;
   let loose = false;
   if (!entries.length && near.length) {
@@ -1886,6 +2005,7 @@ function rmTolChip(box) {
   const tol = range.over;
   if (penExact(box)) {
     const why = box.refineInfo?.left?.kind === 'column' ? "The bar opens its line: the name starts where the page's other lines start, and is laid from there as the page's producer laid them. This is what those lines and the letters after the bar leave open."
+      : box.widthHow?.far ? `Letters stand on one side only, and the paragraph gives the other end: ${box.widthHow.far === 'right' ? 'its lines are justified, so this one is filled up to its edge' : 'its lines all start at one place'}. Each name is laid into the line, and fits when every letter stays where it is.`
       : box.widthRule && penTolerance(box) < PEN_TOL_PX ? "Each name is laid into the line as the page's producer laid it: it fits when every letter on both sides of the bar stays where it is. This is what those letters leave open."
       : penTolerance(box) < PEN_TOL_PX ? "Both edges are worked out from all letters of the words beside the bar: this is what they leave open."
       : "Both edges come from the reader's ¼-px pens: the width is exact to the lattice.";
@@ -1929,15 +2049,34 @@ function rmGrade(box) {
 }
 const rmQuote = t => `“${escAttr(t)}”`;
 const rmSpaces = n => (n === 1 ? 'one space' : n === 2 ? 'two spaces' : `${n} spaces`);
+// Why a bar with text on one side only has no second point (ocrMeasureWidths,
+// open), said at the side without text.
+const RM_OPEN_WHY = {
+  right: {
+    page: ' Only a justified paragraph laid by Word would say where the line ends, and this page is not known to have one.',
+    ragged: ' Word laid this page, but the paragraph is not justified: where its lines end says nothing.',
+    last: ' The paragraph is justified, but this is its last line, which is not filled.',
+    unproven: ' Word laid this page, but too few other filled lines end at the same edge to rely on it.',
+    layout: ' Word laid this page, but the letters of this line do not stand the way Word would put them.',
+  },
+  left: {
+    unproven: ' Too few other lines show where this one starts.',
+    layout: ' Word laid this page, but the letters of this line do not stand the way Word would put them.',
+  },
+};
 /** One edge of the bar in words: [kind for the picture, sentence]. */
 function rmEdgeText(box, side) {
   const i = box.refineInfo, s = i?.[side], other = side === 'left' ? 'before' : 'after';
   if (!i) return ['open', 'Not worked out: no reader has looked at the text beside the bar. The edge is where the black ends.'];
   if (i.x !== box.x || i.w !== box.w) return ['open', 'The bar was moved or resized by hand: its edge is where you put it.'];
   if (!s) {
-    if (i.margin?.[side]) return ['open', 'Nothing is read on this side, and the black reaches the edge of the text column: the hidden text may end anywhere before it.'];
+    if (box.widthRule && box.widthHow?.far === side) return ['line', side === 'right'
+      ? 'Nothing is read on this side, but the paragraph is justified and goes on: this line is filled up to its edge, and the hidden text ends there. How far the visible spaces are stretched says how wide it is.'
+      : 'Nothing is read on this side, but other lines of the document start at the same place: the hidden text starts there.'];
+    const open = RM_OPEN_WHY[side][box.widthOpen] || '';
+    if (i.margin?.[side]) return ['open', 'Nothing is read on this side, and the black reaches the edge of the text column: the hidden text may end anywhere before it.' + open];
     if (i.blocked?.[side]) return ['black', 'Another bar stands on this side: the edge is the black\'s. The two bars may hide one name.'];
-    return ['black', `Nothing is read ${other} the bar on its line: the edge is where the black ends, and the black is wider than the text by the redactor's padding.`];
+    return ['black', `Nothing is read ${other} the bar on its line: the edge is where the black ends, and the black is wider than the text by the redactor's padding.${open}`];
   }
   const sliver = s.partial ? ' The bar covers part of that word, so it is read from a sliver: not exact.' : '';
   const n = s.spaces ?? (s.space > 0 ? 1 : 0);
@@ -1958,14 +2097,17 @@ const RM_READ_WHY = {
   'one-space': 'with one space after the full stop instead of two',
   comma: 'with a comma after the name in place of the second space',
 };
+// A typewriter's letters are all as wide as each other.
+const rmPitchText = box => (box.widthPitch > 0 ? ` Every letter of this face is ${+box.widthPitch.toFixed(2)} px wide: the bar says how many letters the name has (about ${Math.round(box.w / box.widthPitch)}), and nothing else about it.` : '');
 /** How the names are measured against this bar, in words. */
 function rmMeasureText(box) {
   if (box.widthError && !Object.keys(box.widths || {}).length) return `No name could be measured (${escAttr(box.widthError)}).`;
   if (_measuredKey.get(box) == null) return 'Not measured yet.';
   if (box.widthRule) {
     const how = box.widthHow, tried = (how?.readings || []).slice(1).flatMap(r => r.why).filter((w, k, all) => all.indexOf(w) === k);
-    return `Each name is laid into the line the way this page's producer laid its lines (${escAttr(RM_RULE_NAMES[box.widthRule] || box.widthRule)}). It fits when one position puts every letter on both sides of the bar where the page has it.`
+    return `Each name is laid into the line the way this page's producer laid its lines (${escAttr(RM_RULE_NAMES[box.widthRule] || box.widthRule)}). It fits when one position puts every letter ${how?.far ? 'of the line' : 'on both sides of the bar'} where the page has it.`
       + (how?.justified ? ' The line is justified: its spaces are wider than the font\'s, all alike, and a name\'s own spaces count as such.' : '')
+      + rmPitchText(box)
       + (tried.length ? ` What stands beside the name is not certain, so each name is also tried ${tried.map(w => RM_READ_WHY[w] || w).join(', and ')}.` : '');
   }
   if (box.widthFace && box.widthLoosePens) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}) and compared with the bar's width. The names could not be laid into the line itself: on this page every letter stands up to a quarter of a pixel off the font's own widths, as where a printer's grid has moved it, and this line does not come back by any printer's rule known here. So a fit says less than on a line that can be laid again.`;
@@ -1981,14 +2123,16 @@ const RM_RULE_NAMES = {
 /** What may fit, in words. */
 function rmRangeText(box) {
   const r = fitRange(box), n = v => +v.toFixed(2);
-  if (penExact(box)) return `A name fits within ±${n(r.over)} px: what the letters beside the bar leave open${box.widthRule ? '' : ', and a little for rounding'}.`;
+  if (penExact(box)) return `A name fits within ±${n(r.over)} px: what the letters ${box.widthHow?.far ? 'of the line' : 'beside the bar'} leave open${box.widthRule ? '' : ', and a little for rounding'}.`;
   if (!Number.isFinite(r.under)) return `A name may be ${n(r.over)} px wider than the bar, and as much narrower as it likes: the bar runs to the edge of the text.`;
   return r.under > r.over
     ? `A name may be ${n(r.over)} px wider than the bar and up to ${n(r.under)} px narrower: an edge is the black's, drawn with room to spare.`
     : `A name fits within ±${n(r.over)} px (Tolerance in Settings).`;
 }
+const rmGradeWhat = (box, grade) => (grade === 'exact' && box.widthHow?.far
+  ? 'One edge is worked out from letters beside the bar, the other from the paragraph the line belongs to.' : RM_GRADES[grade][1]);
 function rmHowHtml(box) {
-  const grade = rmGrade(box), [label, what] = RM_GRADES[grade];
+  const grade = rmGrade(box), [label] = RM_GRADES[grade], what = rmGradeWhat(box, grade);
   const [lk, lt] = rmEdgeText(box, 'left'), [rk, rt] = rmEdgeText(box, 'right'), i = box.refineInfo;
   const chip = (s, side) => { const t = s && s.kind !== 'column' && s.kind !== 'ink' ? s.token : ''; return t ? `<span class="rm-how-word">${side === 'left' ? '…' : ''}${escAttr(t)}${side === 'right' ? '…' : ''}</span>` : ''; };
   const fixed = i && i.x === box.x && i.w === box.w;
@@ -2005,6 +2149,17 @@ function rmHowHtml(box) {
       </dl>
     </details>`;
 }
+// What kind of document is open, and what that means for its bars: a reader's
+// word (window.ocrDocumentType), where there is one.
+function rmDocumentText() {
+  const d = typeof window.ocrDocumentType === 'function' ? window.ocrDocumentType() : null;
+  if (!d) return '';
+  const laid = d.by ? `Its lines are laid by ${d.by}.` : d.browser ? 'Its lines are laid the way a web browser prints a page.' : '';
+  const ends = d.by ? 'In a justified paragraph of several lines, a bar at the end of a line is measured too.'
+    : d.kind === 'typed' ? '' : 'Nothing says where its lines would have ended, so a bar at the end of one gives an upper bound only.';
+  const what = { mail: ['An e-mail', 'Its header says what a bar hides, and sets the bar\'s format.'], word: ['A Word document', ''], typed: ['Typewriter letters', 'All are as wide as each other: a bar\'s width says how many letters a name has, no more.'], page: ['A page of text', ''] }[d.kind];
+  return what || laid ? `<p class="rm-over-doc"><strong>${escAttr(what ? what[0] : 'A document')}</strong> ${escAttr([laid, what?.[1], ends].filter(Boolean).join(' '))}</p>` : '';
+}
 /** The document's bars by how well each can be measured, for the panel while
  *  no bar is selected: a click selects the bar. */
 function rmOverviewHtml() {
@@ -2017,7 +2172,7 @@ function rmOverviewHtml() {
       <span class="rm-over-n">${by[g].length}</span>
       <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(b => `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${b.w.toFixed(1)} px wide">p${b.page} · ${Math.round(b.w)} px</button>`).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
     </li>`).join('');
-  return `<div class="rm-over"><p class="rm-over-title">${bars.length} ${bars.length === 1 ? 'bar' : 'bars'} in this document, by how its width is found</p><ul class="rm-over-list">${rows}</ul></div>`;
+  return `<div class="rm-over">${rmDocumentText()}<p class="rm-over-title">${bars.length} ${bars.length === 1 ? 'bar' : 'bars'} in this document, by how its width is found</p><ul class="rm-over-list">${rows}</ul></div>`;
 }
 const RM_OVERVIEW_SHOWN = 12;
 
@@ -2505,6 +2660,7 @@ function rmRenderFormat() {
       <span>${rmScopeText()}</span>
       <button type="button" class="rm-link-btn" data-act="apply-all" title="Give every bar — and every new one — these formats and spellings">Apply to all bars</button>
     </div>
+    ${s.field && NAME_FIELDS[s.field] ? `<p class="rm-hint rm-field">This bar hides ${NAME_FIELDS[s.field].label}: ${NAME_FIELDS[s.field].why}. Its formats follow from that until you change one.</p>` : ''}
     <ul class="rm-formats">${s.formats.map(f => rmFormatRow(f, s)).join('')}</ul>
     <div class="rm-format-foot">
       <select class="rm-select" data-act="fmt-add" aria-label="Add a format">
@@ -2567,6 +2723,7 @@ function rmEditTree(el, edit) {
   const copy = structuredClone(tree);
   const sel = edit(copy);
   f.pattern = patternOfNameTree(copy);
+  ownFormats();
   if (sel !== undefined) rmUi.pill = sel ? sel.join('.') : null;
   rmRenderFormat();
   nameSettingsChanged();
@@ -2609,6 +2766,7 @@ function rmTypePattern(input) {
   if (err) err.textContent = parsed.error || '';
   if (parsed.error) return;
   f.pattern = input.value;
+  ownFormats();
   rmUi.pill = null;   // the pills are other nodes now
   const pilled = li.querySelector('.rm-pilled');
   if (pilled) pilled.innerHTML = rmPillEditor(f);
@@ -2628,6 +2786,7 @@ function rmTypeText(input) {
   if (x?.t !== 'text') return;
   x.s = input.value;
   f.pattern = patternOfNameTree(copy);
+  ownFormats();
   rmRefreshFormat(li, f);
   nameSettingsChangedSoon();
 }
@@ -2903,6 +3062,7 @@ function rmOnClick(e) {
       const f = rmFormatOf(t);
       if (!f) break;
       s.formats = s.formats.filter(x => x !== f);
+      ownFormats(s);
       rmRenderFormat();
       nameSettingsChanged();
       break;
@@ -2963,7 +3123,7 @@ function rmOnChange(e) {
   switch (act) {
     case 'fmt-on': {
       const f = rmFormatOf(t);
-      if (f) f.on = t.checked;
+      if (f) { f.on = t.checked; ownFormats(s); }
       t.closest('.rm-format')?.classList.toggle('is-off', !t.checked);
       nameSettingsChanged();
       break;
@@ -2972,6 +3132,7 @@ function rmOnChange(e) {
       if (!t.value) break;
       const f = { id: rmNextFormatId(s), pattern: t.value, on: true };
       s.formats.push(f);
+      ownFormats(s);
       rmUi.openFormat = f.id;
       rmUi.pill = null;
       rmRenderFormat();

@@ -1,36 +1,59 @@
 // desk.mjs — what the page asks of the engine, one message at a time. The
 // worker answers through it (worker.mjs), and so does the page itself where
-// there is no Worker; it keeps nothing of the page but what `look` found.
+// there is no Worker. It keeps what `look` found, and of each page how its
+// paragraphs are set: that is what tells where a line starts and ends.
 //
 //   { type: 'look', pages: [{ w, h, rows }], lines? }   whose pages are these?
 //        → { source, why, detail, writer, margins, share }
-//   { type: 'page', rows }                              one page, recovered
+//   { type: 'page', rows, page? }                       one page, recovered
 //        → { page, paragraphs, lines, exact } — a row keeps its place among the
 //          rows sent (index) and, when it came back letter for letter, pens:
 //          [[index in the row's text, x in points]]
-//   { type: 'try', row, at, texts, run, right?, blanks? } what may stand under
-//        a line's only bar? row as sent for 'page', at: its first glyph behind
-//        the bar, run: the hidden text's face → { slack, offs, filled } or
-//        null, points (engine/word-source.mjs, tryBar)
+//   { type: 'try', row, at, texts, run, page?, index? } what may stand under
+//        a line's only bar? row as sent for 'page', index: its place among the
+//        rows sent then, at: its first glyph behind the bar, run: the hidden
+//        text's face → { slack, offs, filled, far }, points (engine/word-source.mjs,
+//        tryBar). A bar with letters on one side only (at: 0, or all of them)
+//        has its paragraph for the other: far, 'start' or 'end', says so. Where
+//        the paragraph cannot tell: { why } — 'ragged' its lines are not filled,
+//        'last' this one is its last, 'unproven' too few lines bear it out,
+//        'layout' the writer's rule does not hold for this line. null: no writer
 //   { type: 'docx', document }                          → { bytes }
-export function openDesk({ recoverDocument, recoverPage, tryBar, docx }) {
+export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, docx }) {
   let found = null;
+  const set = new Map();                                   // page number → its paragraphs, as lineEnds takes them
   return function answer(m) {
     if (m.type === 'look') {
       const d = recoverDocument(m.pages, { lines: m.lines ?? null });
       found = d.source ? { writer: d.writer, margins: d.margins } : null;
+      set.clear();
       return { source: d.source, why: d.why, detail: d.detail, writer: d.writer ?? null, margins: d.margins ?? null, share: d.share ?? 0 };
     }
     if (m.type === 'page') {
       if (!found) throw new Error('nothing to recover a page by');
-      const index = new Map(m.rows.map((r, k) => [r.y + '|' + r.glyphs[0]?.x, k])), r = recoverPage(m.rows, found);
+      // (by number: a page that was moved since has its letters where the writer had them by now)
+      const r = recoverPage(m.rows.map((row, index) => ({ ...row, index })), found), indexOf = q => q.row.index;
+      if (m.page != null) set.set(m.page, r.paragraphs.map(({ align, left, right, first, rows }) => ({ align, left, right, first, rows: rows.map(q => ({ exact: q.exact, barStart: q.barStart, blanks: q.blanks, index: indexOf(q) })) })));
       return { page: r.page, lines: r.lines, exact: r.exact, paragraphs: r.paragraphs.map(p => ({
         align: p.align, left: p.left, right: p.right, first: p.first, label: p.label, tabs: p.tabs, y: p.y, lead: p.lead, gap: p.gap, breaks: p.breaks,
         runs: p.runs.map(({ text, family, bold, italic, sizePt, underline, color, edit, gap }) => ({ text, family, bold, italic, sizePt, underline, color, edit, gap })),
-        rows: p.rows.map(q => ({ index: index.get(q.row.y + '|' + q.row.glyphs[0].x), letters: q.letters, placed: q.placed,
+        rows: p.rows.map(q => ({ index: indexOf(q), letters: q.letters, placed: q.placed,
           pens: q.pens ? q.row.glyphs.map(g => [g.was ?? g.i, q.pens.get(g.i)]) : null })) })) };
     }
-    if (m.type === 'try') return found?.writer ? tryBar(m.row, m.at, m.texts, found, { run: m.run, right: m.right, blanks: m.blanks }) : null;
+    if (m.type === 'try') {
+      if (!found?.writer) return null;
+      const paragraph = set.get(m.page)?.find(p => p.rows.some(r => r.index === m.index)), n = paragraph?.rows.findIndex(r => r.index === m.index);
+      const { right = 0 } = paragraph ?? {}, far = !m.at ? 'start' : m.at === m.row.glyphs.length ? 'end' : null;
+      let start = null;
+      if (far) {
+        const ends = paragraph && lineEnds([...set.values()].flat(), paragraph, n, found.margins.left);
+        if (far === 'end' && !ends?.edge) return { why: paragraph?.align !== 'justify' ? 'ragged' : n === paragraph.rows.length - 1 ? 'last' : 'unproven' };
+        if (far === 'start' && ends?.start == null) return { why: 'unproven' };
+        ({ start } = ends);
+      }
+      const got = tryBar(m.row, m.at, m.texts, found, { run: m.run, right, start, blanks: paragraph?.rows[n].blanks ?? 1 });
+      return got ? { ...got, far } : far ? { why: 'layout' } : null;
+    }
     if (m.type === 'docx') return { bytes: docx(m.document) };
     throw new Error(`unknown request: ${m.type}`);
   };

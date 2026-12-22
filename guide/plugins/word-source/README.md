@@ -52,12 +52,31 @@ On a page without a scan the PDF's own text is asked, on a scan the reader's lin
 under a redaction bar on such a page: the bar's line is laid again with each,
 and a text fits if every letter beside the bar stays where it is. `left` and
 `right` are the read boxes beside the bar, `run` the hidden text's face; a text
-comes with the blanks around it. → `{ writer, filled, slack, offs }`, page pixels:
-per text by how much the letter furthest off is off (+ too wide), which is a fit
-up to the slack. Or null: no writer found, a second bar or an unread letter in
-the line, or a line the writer's rule does not hold for (asked first, with
-made-up letters as wide as the gap). The OCR tool asks it where a page has no
-browser's rule (`ocrMeasureWidths`).
+comes with the blanks around it. → `{ writer, filled, far, slack, offs }`, page
+pixels: per text by how much the letter furthest off is off (+ too wide), which
+is a fit up to the slack. Or null: no writer found, a second bar or an unread
+letter in the line, or a line the writer's rule does not hold for (asked first,
+with made-up letters as wide as the gap). The OCR tool asks it where a page has
+no browser's rule (`ocrMeasureWidths`).
+
+**Letters on one side only.** With `left` or `right` null the paragraph stands in
+for the missing letters, and `far` says at which end (`'start'`, `'end'`):
+
+- A bar that **closes** its line: in a justified paragraph every line but the
+  last is filled up to the paragraph's edge. The hidden text ends there, and how
+  far the visible blanks are stretched says how wide it is.
+- A bar that **opens** its line starts where the paragraph's lines start, if the
+  black begins there too.
+
+Two other lines of the document must have come back letter for letter at that
+same start or edge. Otherwise the answer is `{ writer, why }`: `ragged` (not a
+justified paragraph), `last` (its last line, which is not filled), `unproven`
+(too few other lines at that start or edge) or `layout` (the writer's rule does
+not hold for the line).
+
+**What was found** goes out on the bus as `document:source`, `{ source, writer,
+why }`: `source` is `'word'` or null, `writer` the layout in words, `why` the
+reason a document was left alone.
 
 ## The files
 

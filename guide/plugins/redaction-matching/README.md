@@ -162,6 +162,35 @@ copy of the defaults, which the panel edits while no bar is selected; *Apply
 to all bars* gives every bar — and every new one — the selected bar's formats
 and spellings.
 
+### Formats from the bar's place
+
+What stands beside a bar says what it hides, so a bar whose place is known starts
+with the formats of that place instead of the defaults (`barField`, `NAME_FIELDS`):
+
+| The bar stands | Formats on | Listed, off |
+| --- | --- | --- |
+| between `<` and `>`, after `mailto:`, before an `@` | `{Email}` | `{User}` |
+| in quotes in a header line (`From: "■"`) | `{First} {Last}`, `{Last}, {First}[ {M}.]` | `{Email}`, `{First} {M}. {Last}` |
+| … and is as wide as the address in the bar behind it | `{Email}` | the two above |
+| in a header line before `<` or `[` | `{First} {Last}` | `{Last}, {First}`, `{Email}` |
+| elsewhere in a header line | `{First} {Last}`, `{Last}, {First}[ {M}.]` | `{Email}` |
+| after Mr., Mrs., Ms., Miss, Dr., Prof. | `{Last}`, `{First} {Last}` | |
+| after Dear, Hi, Hello, Hey | `{First}`, `{First} {Last}` | `{Title} {Last}` |
+| in running text | the defaults | |
+
+Which formats a place gets was counted on the open text of 15,000 documents: 89 %
+of what stands between `<` and `>` is an address, 93 % of what follows a title is
+one word. The third row is how a mailer writes an address that has no name
+(`"a@b.org" <a@b.org>`): two exact bars whose widths agree to 0.3 px. The two hide
+one text, so only an address that fits both is a fit on either (`twinBar`).
+
+The line is read from the text boxes on the bar's row, a reader's before the PDF's
+own; a letter **under** a bar is hidden text and is never looked at (`barLine`).
+The place is asked again before each measurement (`settleField`), as a line may be
+read after its bar was found. The Format section says where the formats come from.
+A format somebody sets — on the bar, on the defaults, or with *Apply to all bars* —
+always wins, and the place is not asked again (`nameSettings.own`).
+
 ### The pill editor
 
 A format opens as **pills on a track**, one per part of its tree, coloured by
@@ -308,6 +337,11 @@ A name fits when its measured width lies within the bar's **fit range**:
   bar is measured from that pen to the black's edge, and the black covers the
   name (on 490 such bars with a known text the right one was at most 0.53 px
   wider).
+  **Letters on one side only** can be as good as two: where the reader's
+  `ocrMeasureWidths` returns `far`, the bar's paragraph gave the line's other end
+  (a justified line is filled up to its edge, a line starts where its paragraph's
+  lines do), each name was laid into that line, and the bar is judged to the pens
+  on both sides (`box.widthHow.far`).
 - **Under** (narrower than the bar): the same, unless an edge is the
   **detector's** — no reader pen on that side (a line end, a bar bounded by a
   sibling bar, an edge the ink held against a word a tab stop away —
@@ -343,7 +377,9 @@ are not thrown away. With a hypothesis tester present they are scored too, and
 one the page **could not contradict** joins the list (its offset underlined
 with dots; its ℹ card says so) — width ranks, the page decides. That is what
 kept *Richard Barnett* in view while HarfBuzz still formed the `tt` ligature
-that put it 0.51 px short of its pen-exact bar. The others wait folded under
+that put it 0.51 px short of its pen-exact bar. Where each name was laid into
+  the bar's line (`box.widthRule`) none is taken in: of 1,643 hidden texts on such
+  bars the page vouched for none that missed. The others wait folded under
 *n near misses*. Without a tester they are the fallback when nothing fits at
 all, shown under a red *No name fits the pen-exact width* note as near
 misses, never as fits — and nothing is written on the bar from such a list
@@ -435,7 +471,10 @@ The *Name matching* panel, top to bottom:
   - a **picture**: the neighbouring words as read, the bar between them, and
     each edge coloured by where it comes from — green a letter's, amber the
     black's, red open (the text column's edge, or not worked out);
-  - **Left edge / Right edge** in words (`rmEdgeText`): the word or mark and how
+  - **Left edge / Right edge** in words (`rmEdgeText`): at a side without letters
+    what the paragraph says about it (blue in the picture), or why it says nothing
+    (`box.widthOpen`: not known to be Word's, not justified, the last line, too few
+    lines to rely on, a line that does not come back); the word or mark and how
     many spaces, the lines whose start a bar that opens its line shares, the tab
     that makes an edge the black's, the other bar beside it, the part of a word
     the refiner took the neighbour for;
@@ -447,7 +486,11 @@ The *Name matching* panel, top to bottom:
     moved them, and the line does not come back by a printer's rule either —
     `box.widthLoosePens`, the reader's `loosePens`) — or widths from the font file and why the page's letters could not;
   - **Fits** (`rmRangeText`): how much wider and how much narrower a name may be.
-- **With no bar selected**, the document's bars by grade (`rmOverviewHtml`):
+- **With no bar selected**, what kind of document is open and what that means for
+  its bars (`rmDocumentText`, from the reader's `ocrDocumentType`): an e-mail's
+  header sets the formats, a justified paragraph of a Word document gives a bar at a
+  line's end its second point, a typewriter's bar only counts letters. Then the
+  document's bars by grade (`rmOverviewHtml`):
   how many of each and a button per bar (`p3 · 142 px`) that goes to its page and
   selects it — where widths cannot be found is seen before any name is tried.
 - **The name field** — measures what is typed against the selected bar as you
@@ -507,16 +550,19 @@ kept.
 - Reads `utbState.boxes` (text_tool) and writes `box.text` / `box.labelText`,
   `box.labelColor`, `box.labelAlign`, `box.widths`, `box.widthFace`, `box.widthRule`,
   `box.widthError`, `box.shapedFace`, `box.unshaped`, `box.verdicts`,
+  `box.widthHow`, `box.widthOpen`, `box.widthPitch`,
   `box.matchPick`, `box.nameSettings`, `box.candidates`.
 - Listens to **`redaction:refined`** (remnant letters → letter filter) and
   **`document:opening`**: a measurement or scoring still running for the old
   document's bars stops, and nothing of it is written or drawn (its labelled
   bar used to land on the next document's page 1). A bar no longer in
   `utbState` is never labelled.
+- Listens to **`document:source`** (what laid the document's lines): the overview
+  is drawn again.
 - Reads **`box.refineInfo`** (`exact`, `left` / `right`, `blocked`) when a
   refiner wrote it; without one every bar is a raster bar with detector edges.
-- Calls **`window.ocrTestHypothesis`** and **`window.ocrMeasureWidths`** when
-  defined; **`Shaping.widths`**, **`getNaturalSpaceWidth`**,
+- Calls **`window.ocrTestHypothesis`**, **`window.ocrMeasureWidths`** and
+  **`window.ocrDocumentType`** when defined; **`Shaping.widths`**, **`getNaturalSpaceWidth`**,
   **`renderBox`**, **`GEO`**, **`selectBoxInSVG`** / **`syncToolbarToBox`**
   through guards.
 - Globals Recto calls by name: `createNewRedaction` (text_tool's Add Box tool),

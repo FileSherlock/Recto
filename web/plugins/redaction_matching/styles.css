@@ -164,6 +164,7 @@ textarea.rm-input { display: block; min-height: 32px; resize: none; overflow-y: 
 .rm-how-bar { flex: 1 1 40px; height: 12px; background: #000; border-top: 1px solid #5f6368; border-bottom: 1px solid #5f6368; }
 .rm-how-edge { flex: 0 0 3px; height: 18px; border-radius: 1px; }
 .rm-how-edge.is-pen, .rm-how-dot.is-pen { background: #81c995; }
+.rm-how-edge.is-line, .rm-how-dot.is-line { background: #8ab4f8; }
 .rm-how-edge.is-black, .rm-how-dot.is-black { background: #fdd663; }
 .rm-how-edge.is-open, .rm-how-dot.is-open { background: #f28b82; }
 .rm-how-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
@@ -172,6 +173,9 @@ textarea.rm-input { display: block; min-height: 32px; resize: none; overflow-y: 
 .rm-how-list dt { margin-top: 6px; color: #e8eaed; font-weight: 600; }
 .rm-how-list dd { margin: 1px 0 0; color: #bdc1c6; }
 .rm-over { margin: 8px 0 4px; }
+.rm-over-doc { margin: 0 0 10px; color: #bdc1c6; font-size: 12px; line-height: 1.45; }
+.rm-over-doc strong { color: #e8eaed; font-weight: 600; }
+.rm-hint.rm-field { margin: 0 0 8px; }
 .rm-over-title { margin: 0 0 6px; color: #bdc1c6; font-size: 12px; }
 .rm-over-list { margin: 0; padding: 0; list-style: none; }
 .rm-over-row { display: flex; align-items: baseline; gap: 8px; margin: 5px 0; }

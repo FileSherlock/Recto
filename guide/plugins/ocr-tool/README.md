@@ -710,10 +710,48 @@ Two rules for measuring: no edit to the sources while a replay runs (the result 
 of neither version), and a rule found by looking at misses is confirmed on a sample
 nobody looked at.
 
-**Open** (`../recto-eval`, `IMPROVEMENTS.md` 21, 25, 26): the second point from
-the alignment — a justified line ends at the column's edge, a line set flush right
-where its neighbours end, a centred line's middle is theirs — for a bar with text
-on one side only; the bars at the edge of a printed line, which need both sides now.
+**A bar with letters on one side only** has one point, and a width needs two. On a
+page whose writer is known the paragraph can give the other (2026-12-22): a line
+of a justified paragraph is filled up to its edge, so for a bar at its end the
+stretch of the visible blanks says how wide the hidden text is; a bar that opens a
+line starts where the paragraph's lines do. That takes a paragraph of several
+lines and other lines that bear it out. `ocrMeasureWidths` then returns
+`far: 'left' | 'right'`, the side the paragraph stands in for, and otherwise
+`open`, why nothing does: `page` (no known writer), `ragged`, `last`, `unproven`,
+`layout` (all from `WordSource.fitBar`) or `black` (another bar beyond, or letters
+of the hidden text past the ink: the line does not end with this bar).
+
+Painted over open text on 46 pages with justified paragraphs, 200 bars at line
+ends: 76 are measured this way, the hidden text fits 73 of them, and so do 1.2 %
+of other texts. The three misses are two words whose slant was guessed wrong (italic for
+upright, upright for italic) and a line with two spaces typed in the middle of a
+sentence. The 103 bars left open fit
+their text always, and 9 to 71 % of all others: they say little, and are shown so.
+
+The same test found a bar at a comma that opens a justified line laid with the
+face's own space instead of the line's: every text up to 37 px off. Under a rule
+that rounds nothing the letters behind the bar now say whether the line is
+stretched (16 of 16 such bars fit; two did not before).
+
+**Open** (`../recto-eval`, `IMPROVEMENTS.md` 21, 25, 26): a line set flush right
+ends where its neighbours end, a centred line's middle is theirs.
+
+### What kind of document is open (`document-type.js`)
+
+How far a bar can be measured depends on what laid the page, and what it hides on
+what the document is. `window.ocrDocumentType()` → `{ kind, by, browser }`, or null
+while nothing is read:
+
+- `kind`: `'mail'` (its first lines are a header: two labels of `From:`, `To:`,
+  `Sent:`, `Subject:` … at the top), `'typed'` (a typewriter's face, every letter as
+  wide as the next), `'word'` (a word processor's lines, by `document:source`),
+  `'page'` (none of these), or null.
+- `by`: the word processor in words, or null; `browser`: the lines are laid the way
+  a browser prints a page.
+
+It comes from the letters' places, not from what the file says about itself. For
+faces of one width `ocrMeasureWidths` returns `pitch`, that width: such a bar says
+how many letters a name has and nothing else.
 
 ## Measuring it: the evaluation harness
 

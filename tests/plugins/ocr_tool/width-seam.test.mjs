@@ -224,7 +224,7 @@ const TYPED = { name: 'reg16', sizePx: 16, byPhy: new Map([[0, Object.entries(W)
 // boxes line-boxes.js would make of it. parts: [[text, font, afterBar?]] in
 // order, a part of null text is what a bar hides (its letters are laid, and
 // not kept)
-function layeredLine(ctx, id, start, parts, y = 0, gapW = null) {
+function layeredLine(ctx, id, start, parts, y = 0, gapW = null, rule = 'links') {
   const PR = ctx.OCRProducerRule, glyphs = [], text = parts.map(p => p[0] ?? p[3]).join('');
   let off = 0;
   for (const [shown, font, , hidden] of parts) {
@@ -232,7 +232,7 @@ function layeredLine(ctx, id, start, parts, y = 0, gapW = null) {
     [...t].forEach((ch, k) => { if (ch !== ' ') glyphs.push({ ch, i: off + k, run: font, adv: W[ch] * PX, part: off, shown: shown != null, ...(gapW == null ? {} : { gapW }) }); });
     off += t.length;
   }
-  const pens = PR.snapped(start, PR.tracks(glyphs, text, ctx.hvFaces(1), 'links').P);
+  const pens = PR.snapped(start, PR.tracks(glyphs, text, ctx.hvFaces(1), rule).P);
   glyphs.forEach((g, k) => { g.pen = pens[k]; });
   const boxes = [];
   off = 0;
@@ -361,6 +361,26 @@ test('a bar that opens its line is a hole with the margin for its left side', { 
   assert.ok(Math.abs(short.offset) > 5);
 });
 
+test('a bar that opens a justified line, a mark behind it: the line\'s own space, or every text is off', { skip }, async () => {
+  // laid by a rule that rounds nothing; the barred line's spaces are half as wide again
+  // (on a grid of whole pixels, so that no rule that rounds lays them too)
+  const coarse = set => ({ ...layered(set), quant: 16 }), ctx = page({ laws: { reg16: coarse('reg16'), bold16: coarse('bold16') } }), rule = 'kerned';
+  const texts = ['as soon as it is done to me', 'no moment on the mast is so', 'the other men said so to me', 'who is to draw on it as it is', 'to see is to draw it on the mast'];
+  const boxes = texts.flatMap((t, k) => layeredLine(ctx, `m${k}`, 72.3, [[t, 'reg16']], [100, 120, 140, 180, 200][k], null, rule));
+  const barred = layeredLine(ctx, 'b', 72.3, [[null, 'reg16', false, 'Anna Morse'], [', as it is so to the men on it', 'reg16', true]], 160, 6.1, rule);
+  ctx.utbState.boxes = [...boxes, ...barred];
+  assert.ok(['kerned', 'exact'].includes(ctx.hvPageRule(1).rule(false)), `the page's rule: ${ctx.hvPageRule(1).rule(false)}`);
+  const col = ctx.ocrStartColumn({ page: 1, y: 160, h: 16, ink: { x0: 71.2, x1: 150 } }, 4), nb = { left: null, right: wordAt(barred[0], ',') };
+  nb.right.pens = ctx.ocrWordPens(barred[0], nb.right.x0, nb.right.x1);
+  const box = { page: 1, x: col.x, w: nb.right.pens.x0 - col.x };
+  box.refineInfo = { source: 'ocr', exact: true, x: box.x, w: box.w, slack: col.slack + nb.right.pens.slack, left: { kind: 'column', edge: col.x, slack: col.slack }, right: { kind: 'punct', reason: 'abuts', token: ',', space: 0 } };
+  const hole = await ctx.hvHole(box, nb, TYPED, { quant: 16, scale: 1, kerned: true }, 1);
+  assert.ok(hole.justified, 'the comma has no space to measure; the rest of the line says it is stretched');
+  const right = hole('Anna Morse'), wrong = hole('Ann Morse');
+  assert.ok(Math.abs(right.offset) <= right.slack + 1e-9, `${right.offset} within ${right.slack}`);
+  assert.ok(Math.abs(wrong.offset) > 5);
+});
+
 // ── the spaces beside the text, asked of each text ──
 // one line with a bar, on a page of lines laid alike; ri: the refiner's verdict on the two sides
 function barredPage(parts, gapW = null, others = null) {
@@ -475,4 +495,40 @@ test('on a page no browser rule lays, the texts are laid into the bar\'s line by
   assert.equal(asked.length, n);
   assert.equal((await ask({}, () => null, [])).rule, undefined);
   assert.equal(asked.length, n + 1);
+});
+
+test('a bar with letters on one side only: its paragraph is the second point, or the answer says why there is none', { skip }, async () => {
+  const L = line('seen by ', { start: 100 }), asked = [];
+  Object.assign(L, { id: 'l', y: 90, h: 16, w: 60, bold: false, italic: false });
+  L.ocr.baseline = 103;
+  const bar = { id: 'b', type: 'redaction', page: 1, x: 160, w: 96, y: 89, h: 17, bold: false, italic: false };
+  const by = { kind: 'word', reason: 'word', token: 'by', space: 4, spaces: 1, partial: false };
+  const ask = async (side, answer, refine = {}, strings = ['One Name', 'Other']) => {
+    const ctx = page({ laws: {}, boxes: [L, bar] }), other = side === 'left' ? 'right' : 'left', word = { span: L, text: 'by', x0: 148, x1: 164 };
+    Object.assign(ctx, { ocrToolState: { sets: Object.values(SETS) }, pvPageInfo: () => null, pvSetsForBox: () => ({ primary: SETS.reg16, byName: new Map(Object.entries(SETS)) }), pvLacking: () => [], pvEnsureSets: async () => {} });
+    ctx.RedactionRefiner.neighboursFor = () => ({ source: 'ocr', spans: [L], left: null, right: null, [side]: word });
+    ctx.WordSource = answer && { fitBar: async (box, texts, o) => { asked.push({ texts, o }); return answer(texts); } };
+    bar.refineInfo = { exact: false, source: 'ocr', x: bar.x, w: bar.w, left: null, right: null, [side]: by, blocked: {}, remnants: [], margin: { left: false, right: true }, ...refine };
+    return { got: await ctx.ocrMeasureWidths(bar, strings), other };
+  };
+  const answer = texts => ({ writer: 'Word, printed at 600 dpi', filled: true, far: 'end', slack: 0.14, offs: texts.map(t => (/One Name/.test(t) ? 0.1 : -0.94)) });
+  // the bar closes its line: a blank before the text, none after it
+  const closes = await ask('left', answer);
+  assert.deepEqual([...asked.at(-1).texts], [' One Name', ' Other']);
+  assert.deepEqual([asked.at(-1).o.left, asked.at(-1).o.right], [L, null]);
+  assert.equal(closes.got.far, 'right'); assert.equal(closes.got.rule, 'Word, printed at 600 dpi'); assert.equal(closes.got.open, undefined);
+  near(closes.got.widths[0], bar.w); near(closes.got.widths[1], bar.w - 0.8);
+  // it opens its line: the other way round
+  const opens = await ask('right', answer);
+  assert.deepEqual([...asked.at(-1).texts], ['One Name ', 'Other ']);
+  assert.equal(opens.got.far, 'left');
+  // the paragraph does not say, or nobody knows who laid the page: a width as before, and why
+  const ragged = await ask('left', () => ({ writer: 'w', why: 'ragged' }), {}, []);   // (the stub sets have no glyphs to add widths up from)
+  assert.equal(ragged.got.open, 'ragged'); assert.equal(ragged.got.rule, undefined); assert.equal(ragged.got.far, undefined);
+  assert.equal((await ask('left', null, {}, [])).got.open, 'page');
+  // another bar beyond, or letters of the text past the ink: the line does not end with this bar, and it is not asked
+  const n = asked.length;
+  assert.equal((await ask('left', answer, { blocked: { right: true } }, [])).got.open, 'black');
+  assert.equal((await ask('left', answer, { remnants: [{ side: 'right', text: 'n' }] }, [])).got.open, 'black');
+  assert.equal(asked.length, n);
 });

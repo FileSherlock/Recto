@@ -192,6 +192,11 @@ test('a near miss the page vouches for joins a pen-exact list', async () => {
   globalThis.ocrTestHypothesis = async () => ({ verdict: 'consistent' });
   await scoreMatches(box);
   assert.deepEqual(getBoxMatches(box), ['Justin Nelson', 'Sarah Kellen', 'Nicki Haskell']);
+  // … not where the names were laid into the bar's line: what misses there misses.
+  Object.assign(box.refineInfo, { left: { kind: 'word' }, right: { kind: 'word' } });
+  box.widthRule = 'links';
+  assert.deepEqual(getBoxMatches(box), ['Justin Nelson', 'Sarah Kellen']);
+  assert.deepEqual(getBoxMatchInfo(box).near.map(e => e.name), ['Nicki Haskell'], 'still told as a near miss');
   delete globalThis.ocrTestHypothesis;
 });
 
@@ -974,6 +979,126 @@ for (const t of tests) {
 }
 console.log(`\n${tests.length - failed}/${tests.length} passed`);
 process.exit(failed ? 1 : 0);
+
+// A line of text as a reader's box: 6 px a letter, a space 4; ■ is a bar (its box is returned too).
+function lineWithBars(text, { y = 100, type = 'ocr', page = 1 } = {}) {
+  const chars = [], bars = [];
+  let x = 60;
+  for (const c of text) {
+    if (c === '■') { bars.push(bar({ x, y: y - 2, w: 90, h: 20, page, sizePt: 12 })); chars.push({ c: 'H', x: x + 10, w: 6 }); x += 90; continue; }   // (an H under the bar: the hidden text a layer may still carry)
+    const w = c === ' ' ? 4 : 6;
+    chars.push({ c, x, w });
+    x += w;
+  }
+  return [{ id: `line${++n}`, type, page, x: 0, y, w: x, h: 16, sizePt: 12, text, baseCharPositions: chars }, ...bars];
+}
+
+test('what stands beside a bar says what it hides, and sets its formats until somebody does', () => {
+  const field = text => { const [line, ...bars] = lineWithBars(text); utbState.boxes = [line, ...bars]; return bars.map(b => barField(barLine(b))); };
+  assert.deepEqual(field('From: "■"'), ['quoted']);
+  assert.deepEqual(field('To: "■" <■>'), ['quoted', 'address']);
+  assert.deepEqual(field('To: ■ <■>, ■ <a@b.org>'), ['correspondent', 'address', 'correspondent']);
+  assert.deepEqual(field('Cc: ■; ■'), ['correspondents', 'correspondents']);
+  assert.deepEqual(field('From: ■ [mailto:■]'), ['correspondent', 'address']);
+  assert.deepEqual(field('Dear ■,'), ['greeted']);
+  assert.deepEqual(field('We met Mr. ■ and ■ there.'), ['titled', null]);
+  assert.deepEqual(field('■ said "■" twice'), [null, null], 'quotes in running text are no header\'s');
+  assert.deepEqual(field('Subject: ■'), [null]);
+  // the letters under a bar are not looked at; without a reader the PDF's own text does; a box over several lines stands in none
+  const [line, b] = lineWithBars('To: <■>', { type: 'embedded' });
+  utbState.boxes = [line, b];
+  assert.deepEqual(barLine(b), { before: 'To: <', after: '>' });
+  assert.equal(barField(barLine({ ...b, h: 60 })), null);
+
+  useNames([person('Ada', 'Lind', { middle: ['Q'], email: ['ada.lind@example.org'] }), person('Bo', 'Marsh')]);
+  const [to, name, address] = lineWithBars('To: "■" <■>');
+  utbState.boxes.push(to, name, address);
+  assert.ok(settleField(name) && settleField(address));
+  assert.deepEqual(getBoxCandidates(name), ['Ada Lind', 'Lind, Ada', 'Lind, Ada Q.', 'Bo Marsh', 'Marsh, Bo']);
+  assert.deepEqual(getBoxCandidates(address), ['ada.lind@example.org'], 'no person\'s name where an address stands');
+  assert.equal(settleField(name), false, 'once is enough');
+  // as wide as the address behind it, to a pen: the address itself, written twice — but only where both widths are the pens'
+  name.refineInfo = exactInfo(name); address.refineInfo = exactInfo(address);
+  assert.ok(settleField(name)); assert.equal(name.nameSettings.field, 'twin');
+  assert.deepEqual(getBoxCandidates(name), ['ada.lind@example.org']);
+  // … so a text has to fit both, whichever bar is asked
+  name.widths = { 'ada.lind@example.org': name.w }; address.widths = { 'ada.lind@example.org': address.w + 0.05 };
+  for (const b of [name, address]) assert.deepEqual([getBoxMatchInfo(b).loose, getBoxMatches(b)], [false, ['ada.lind@example.org']]);
+  address.widths = { 'ada.lind@example.org': address.w + 0.9 };
+  for (const b of [name, address]) assert.equal(getBoxMatchInfo(b).loose, true, 'a near miss on both');
+  address.widths = {};
+  assert.equal(getBoxMatchInfo(name).loose, false, 'the other bar not measured yet: this one alone');
+  address.w += 1; address.refineInfo = exactInfo(address);
+  assert.ok(settleField(name)); assert.equal(name.nameSettings.field, 'quoted');
+  // the line read otherwise later: the bar follows; a format set by hand stays
+  to.baseCharPositions.find(c => c.c === '<').c = '(';
+  to.baseCharPositions.find(c => c.c === '>').c = ')';
+  assert.ok(settleField(address));
+  assert.equal(address.nameSettings.field, 'correspondents');
+  utbState.selectedId = name.id;
+  ensureBoxNameSettings(name).formats = [{ id: 'f1', pattern: '{F}. {Last}', on: true }];
+  ownFormats();
+  utbState.selectedId = null;
+  to.baseCharPositions.filter(c => c.c === '"').forEach(c => { c.c = "'"; });
+  assert.equal(settleField(name), false);
+  assert.deepEqual(getBoxCandidates(name), ['A. Lind', 'B. Marsh']);
+  // formats set for new bars, or given to all, go before the place's
+  state.nameSettings.formats[0].pattern = '{LAST}';
+  ownFormats(completeNameSettings(state.nameSettings));
+  const [, , late] = lineWithBars('To: "■" <■>', { y: 200 });
+  utbState.boxes.push(late);
+  assert.equal(settleField(late), false);
+  assert.deepEqual(getBoxCandidates(late), ['LIND', 'MARSH']);
+  state.nameSettings = defaultNameSettings();
+  utbState.boxes = [];
+});
+
+test('text on one side only: the paragraph is the second point where it can be, and the panel says why where not', async () => {
+  const word = { kind: 'word', token: 'seen', space: 4 }, mk = over => { const box = bar({ widthFace: 'times16', ...over }); box.refineInfo = { source: 'ocr', exact: false, x: box.x, w: box.w, left: word, right: null, margin: { left: false, right: true }, blocked: {} }; return box; };
+  // nothing known of the line's end: any narrower name may stand there
+  const open = mk({ widthOpen: 'ragged' });
+  assert.equal(rmGrade(open), 'side'); assert.equal(fitRange(open).under, Infinity);
+  assert.match(rmEdgeText(open, 'right')[1], /may end anywhere before it\. Word laid this page, but the paragraph is not justified/);
+  for (const [why, says] of [['page', /this page is not known to have one/], ['last', /last line, which is not filled/], ['unproven', /too few other filled lines/], ['layout', /do not stand the way Word would put them/]]) assert.match(rmEdgeText(mk({ widthOpen: why }), 'right')[1], says);
+  assert.doesNotMatch(rmEdgeText(mk({ widthOpen: 'black' }), 'right')[1], /undefined/);
+  // a filled line: judged to the pens, and nothing narrower gets in
+  const filled = mk({ widthRule: 'Word, printed through Adobe Distiller', widthHow: { justified: true, readings: [], reads: {}, far: 'right' } });
+  assert.equal(rmGrade(filled), 'exact');
+  assert.deepEqual(fitRange(filled), { over: 0.05, under: 0.05 });
+  assert.equal(rmEdgeText(filled, 'right')[0], 'line');
+  assert.match(rmEdgeText(filled, 'right')[1], /paragraph is justified and goes on/);
+  assert.match(rmHowHtml(filled), /the other from the paragraph the line belongs to/);
+  // … on that side only, and not once the bar was moved
+  const wrong = mk({ widthRule: 'w', widthHow: { readings: [], reads: {}, far: 'left' } });
+  assert.equal(penExact(wrong), false);
+  filled.w += 1;
+  assert.equal(penExact(filled), false);
+  // the reader's word arrives with the widths; a typewriter's width is a number of letters
+  useNames([person('Ada', 'Lind')]);
+  const box = bar({ widths: {}, sizePt: 12 });
+  utbState.boxes.push(box);
+  HB['Ada Lind'] = 52;
+  globalThis.ocrMeasureWidths = async (b, strings) => ({ widths: strings.map(() => b.w), face: 'cour13', rule: 'Word', far: 'right', justified: true, readings: [], reads: [], pitch: 8 });
+  await calculateWidthsForRedaction(box.id);
+  assert.equal(box.widthHow.far, 'right'); assert.equal(box.widthPitch, 8); assert.equal(box.widthOpen, null);
+  assert.match(rmMeasureText(box), /says how many letters the name has \(about 15\)/);
+  globalThis.ocrMeasureWidths = async (b, strings) => ({ widths: strings.map(() => 52), face: 'times16', open: 'last' });
+  await calculateWidthsForRedaction(box.id);
+  assert.equal(box.widthHow, null); assert.equal(box.widthOpen, 'last'); assert.equal(box.widthPitch, 0);
+  delete globalThis.ocrMeasureWidths; delete HB['Ada Lind'];
+  utbState.boxes = [];
+});
+
+test('the kind of document is said where a reader knows it, with what it means for the bars', () => {
+  assert.equal(rmDocumentText(), '');
+  const says = d => { globalThis.ocrDocumentType = () => d; return rmDocumentText(); };
+  assert.match(says({ kind: 'mail', by: null, browser: true }), /An e-mail<\/strong> Its lines are laid the way a web browser prints a page\. Its header says what a bar hides.*upper bound only/);
+  assert.match(says({ kind: 'word', by: 'Word, printed at 600 dpi', browser: false }), /A Word document<\/strong> Its lines are laid by Word, printed at 600 dpi\. In a justified paragraph/);
+  assert.match(says({ kind: 'typed', by: null, browser: false }), /how many letters/);
+  assert.equal(says({ kind: null, by: null, browser: false }), '');
+  assert.equal(says(null), '');
+  delete globalThis.ocrDocumentType;
+});
 
 test('how a bar\'s width is found: the grade, each edge in words, and where it cannot be', () => {
   const mk = (ri, over = {}) => { const box = bar({ widthFace: 'times16', ...over }); box.refineInfo = ri && { source: 'ocr', x: box.x, w: box.w, margin: { left: false, right: false }, blocked: {}, ...ri }; return box; };

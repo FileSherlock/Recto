@@ -71,8 +71,8 @@
       if (!live(seq)) return;
       ws.found = found;
       sync();
-      if (found.source !== 'word') return;
-      for (const n of numbers) { await recover(n, seq, read.get(n)); if (!live(seq)) return; }
+      if (found.source === 'word') for (const n of numbers) { await recover(n, seq, read.get(n)); if (!live(seq)) return; }
+      window.PDFHooks?.emit('document:source', { source: found.source, writer: WP.WRITER[found.writer] || null, why: found.why || null });
     } catch (e) {
       console.warn('Word source:', e);
       if (live(seq)) ws.note = `Word source: ${e.message}`;
@@ -82,7 +82,7 @@
   async function recover(n, seq, read = null) {
     read ??= await rowsFor(n);
     if (!live(seq) || !read?.rows.length || read.w !== 816 || read.h !== 1056) return;
-    const page = await ask({ type: 'page', rows: read.rows });
+    const page = await ask({ type: 'page', page: n, rows: read.rows });
     if (!live(seq)) return;
     ws.pages.set(n, { ...page, rows: read.rows.map(({ y }) => ({ y })), refs: read.refs });
     for (const { box, laidCharX } of WP.placesOf(page, read.refs)) {
@@ -97,19 +97,24 @@
 
   // Which of these texts may stand in a bar's place, blanks and all? Asked by
   // laying the bar's line again with each. left, right: the read boxes beside
-  // it; run: { family, bold, italic, sizePt } of the hidden text.
-  //   → { writer, filled, slack, offs } — per text by how much the letter
+  // it, null where the bar opens or closes its line; run: { family, bold,
+  // italic, sizePt } of the hidden text.
+  //   → { writer, filled, far, slack, offs } — per text by how much the letter
   //     furthest off is off, page px, + where the text is too wide; it fits up
-  //     to the slack; null for a text the face has no letters for — or null
-  //     where that is no line to ask (no writer known, another bar in it, a
+  //     to the slack; null for a text the face has no letters for. far: 'start'
+  //     or 'end' where the paragraph stood in for the letters missing on that side.
+  //   → { writer, why } for a bar with letters on one side only whose paragraph
+  //     does not say where the line starts or ends (desk.mjs)
+  //   → null where that is no line to ask (no writer known, another bar in it, a
   //     letter not read, a line the writer's rule does not hold for)
   async function fitBar(bar, texts, { left, right, run }) {
     await ws.looking;
     const seq = ws.seq, read = ws.found?.writer ? await rowsFor(bar.page) : null, at = read && WP.rowAround(read, bar, left, right);
     if (!at || !live(seq)) return null;
-    const para = ws.pages.get(bar.page)?.paragraphs.find(p => p.rows.some(r => r.index === at.index));
-    const got = await ask({ type: 'try', row: at.row, at: at.at, texts, run: { ...run, family: WP.familyOf(run.family) }, right: para?.right ?? 0 });
-    return got && live(seq) ? { writer: WP.WRITER[ws.found.writer] || ws.found.writer, filled: got.filled, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) } : null;
+    const got = await ask({ type: 'try', page: bar.page, index: at.index, row: at.row, at: at.at, texts, run: { ...run, family: WP.familyOf(run.family) } });
+    if (!got || !live(seq)) return null;
+    const writer = WP.WRITER[ws.found.writer] || ws.found.writer;
+    return got.why ? { writer, why: got.why } : { writer, filled: got.filled, far: got.far, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };
   }
 
   // ── the page as Word text ──

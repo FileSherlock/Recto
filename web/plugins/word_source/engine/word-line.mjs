@@ -338,8 +338,10 @@ export function layParagraph({ runs = [], align = 'left', left = 0, right = 0, f
       if (!dpi) {
         // no grid: stated widths from an exact start, blanks sharing the rest.
         // The start is laid by the exact widths (a centred title: .002 pt)
+        // and a filled one ends at the edge by the stated ones (3,559 lines of
+        // 16 documents: every one that was read right ends there)
         const own = g.map(q => (q.gap ? q.size : q.w * q.run.sizePt / 1000)), full = sum(g.slice(0, shown), q => q.size);
-        const share = fill ? (end - stretch.x - full) / g.slice(0, shown).filter(q => q.c === ' ').length : 0;
+        const share = fill ? (end - stretch.x - sum(own.slice(0, shown), v => v)) / g.slice(0, shown).filter(q => q.c === ' ').length : 0;
         let x = stretch.x;
         if (side !== 'left' && s) x -= beforeStop(g.slice(0, shown), side, q => q.size);
         else if (side !== 'left') x += (end - x - full) / (side === 'right' ? 1 : 2);

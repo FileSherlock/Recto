@@ -209,7 +209,7 @@ test('which texts fit a bar is asked of its line: the hidden words do, longer on
     const left = beside.findLast(b => b.x < bar.x), right = beside.find(b => b.x > bar.x), there = WP.rowAround(read, bar, left, right);
     assert.ok(there && there.index === k && read.rows[k].glyphs[there.at].x > bar.x * PT, `row ${k}`);
     assert.equal(WP.rowAround(read, bar, left, boxes.find(b => b.lineId && b.lineId !== left.lineId)), null);
-    const run = { family: WP.familyOf(family), bold: false, italic: false, sizePt: +size }, got = answer({ type: 'try', row: there.row, at: there.at, texts: [at[0], `${at[0]}ly`, `x${at[0]}`].map(t => ` ${t} `), run });
+    const run = { family: WP.familyOf(family), bold: false, italic: false, sizePt: +size }, got = answer({ type: 'try', index: there.index, row: there.row, at: there.at, texts: [at[0], `${at[0]}ly`, `x${at[0]}`].map(t => ` ${t} `), run });
     if (!got) return;
     asked++;
     fitted += Math.abs(got.offs[0]) <= got.slack + .04;
@@ -219,6 +219,41 @@ test('which texts fit a bar is asked of its line: the hidden words do, longer on
   // a second bar in the row, or a letter nobody read: not asked
   const boxes = readPage(doc.pages[0]), read = WP.rowsOf(boxes), k = read.rows.findIndex(r => r.bars.length === 0), box = read.refs[k][0].box;
   assert.equal(WP.rowAround(read, { x: 0, w: 1 }, box, box), null);
+});
+
+test('a bar at one end of its line: the paragraph says where the line starts and ends, or why it does not', { skip }, () => {
+  const doc = documents.find(d => d.paragraphs.some(p => p.align === 'justify')), why = {}, n = { start: 0, end: 0 }, right = { start: 0, end: 0 };
+  // several bars a page, each over the first or the last word of a line of one style
+  for (const side of ['end', 'start']) for (const part of [0, 1, 2]) {
+    const page = structuredClone(doc.pages[0]), hidden = new Map();
+    page.forEach((row, k) => {
+      const words = [...row.text.matchAll(/\S+/g)];
+      if (k % 6 !== part * 2 + 1 || words.length < 6 || row.bars?.length || /\.{5}|\t/.test(row.text) || new Set(row.runs.map(r => r[1])).size > 1) return;
+      const word = side === 'end' ? words.at(-1) : words[0], from = row.at.findIndex(i => i >= word.index), to = side === 'end' ? row.at.length : row.at.findIndex(i => i >= word.index + word[0].length);
+      if (!/^[A-Za-z]{2,}$/.test(word[0])) return;
+      row.bars = [[row.x[from] - 1, row.x[to - 1] + 7]];
+      hidden.set(k, { text: word[0], run: row.runs[0][1].split('|') });
+      row.at.splice(from, to - from); row.x.splice(from, to - from);
+    });
+    const boxes = readPage(page), read = WP.rowsOf(boxes), answer = desk(), found = answer({ type: 'look', pages: [{ w: read.w, h: read.h, rows: read.rows }] });
+    assert.equal(found.writer, 'word');
+    const rows = answer({ type: 'page', page: 1, rows: read.rows }).paragraphs.flatMap(p => p.rows);
+    assert.deepEqual(rows.map(r => r.index).toSorted((a, b) => a - b), read.rows.map((_, k) => k), 'every row keeps its number');
+    for (const [k, { text, run: [family, size] }] of hidden) {
+      const line = boxes.filter(b => b.lineId === `p1l${k}`), bar = boxes.find(b => b.type === 'redaction' && Math.abs(b.ink.x0 - page[k].bars[0][0] / PT) < .01 && Math.abs(b.y + 13 - page[k].y / PT) < 1);
+      const there = side === 'end' ? WP.rowAround(read, bar, line.at(-1), null) : WP.rowAround(read, bar, null, line[0]);
+      assert.ok(there && there.index === k && there.at === (side === 'end' ? page[k].at.length : 0), `row ${k}`);
+      const got = answer({ type: 'try', page: 1, index: k, row: there.row, at: there.at, texts: [text, `${text}mm`].map(t => (side === 'end' ? ` ${t}` : `${t} `)), run: { family: WP.familyOf(family), bold: false, italic: false, sizePt: +size } });
+      if (got.why) { why[got.why] = (why[got.why] || 0) + 1; continue; }
+      assert.equal(got.far, side);
+      n[side]++;
+      right[side] += Math.abs(got.offs[0]) <= got.slack + .04;
+      assert.ok(got.offs[1] > got.slack, 'two letters more are too wide');
+    }
+  }
+  assert.ok(n.end >= 3 && n.start >= 3, JSON.stringify({ n, why }));
+  assert.ok(right.end === n.end && right.start === n.start, JSON.stringify({ right, n }));
+  assert.ok(why.ragged || why.last, `lines that are not filled say so: ${JSON.stringify(why)}`);
 });
 
 test('the finding in words', { skip }, () => {

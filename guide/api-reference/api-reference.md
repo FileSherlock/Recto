@@ -276,6 +276,7 @@ core.
 | `zoom:changed` | `{ zoom }` | By `updateCSSZoom()` whenever the zoom factor is applied |
 | `typography:detected` | `{ fontFamily, sizePt, source }` | By a **plugin** that measured the page's face from its pixels. `text_tool` makes that face and size the default for new boxes |
 | `text:read` | `{ source, pages }` | By a **plugin** that read the text of these pages from their pixels, once its lines are on them as boxes of type `source`. After every read, a stored one's replay included |
+| `document:source` | `{ source, writer, why }` | By a **plugin** that asked what program laid the document's lines, once it knows: `source` a short name or `null`, `writer` the layout in words, `why` the reason nothing was found |
 | `redactions:connected` | — | By `embedded_text_viewer`, after `type: 'redaction'` boxes were linked to their text lines |
 
 The core emits `viewer:clear`, `page:rendered`, `pages:refresh` and `zoom:changed` without
