@@ -83,7 +83,7 @@ usual browser layout. Existing documents use that default.
 - **Old Word + Distiller** uses a 1200 dpi grid and the letter widths
   classic Windows gives a printer there. It takes Times New Roman, Arial and
   Courier New in their four styles at 8, 9, 10, 10.5, 11, 12, 13 and 14 pt.
-  Regular 12 pt Times New Roman starting 72 or 108 pt from the left has the
+  Regular 12 pt Times New Roman starting at most 122 pt from the left has the
   best evidence. For everything else the note under the menu says the spacing
   is approximate. Old Word's own line endings can still differ by a printer
   unit.

@@ -182,7 +182,9 @@ export function wordParagraph({
       const result = distill(glyphs, units, x, ppem, previous);
       pens = result.pens;
       previous = result.previous;
-      uncalibrated ||= !!result.exhausted || (x !== 72 && x !== 108) || !measured || bold || italic;
+      // From 2048 units (122.88 pt) on, Distiller's last digit differs now
+      // and then from the measured table.
+      uncalibrated ||= !!result.exhausted || !measured || bold || italic || Math.round(x / .06) >= 2048;
     } else {
       pens = savedPens(glyphs, wrapped ? [...units, 0] : units, cuts, ppem, x);
     }

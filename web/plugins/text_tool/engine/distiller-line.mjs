@@ -2,7 +2,7 @@
 // regular Times New Roman at 200 units/em.
 // See DISTILLER.md. No PDF reader, font file or native program required.
 // Internal distances are integer tenths of a thousandth of the em.
-import { margin, indent } from './word-tables.mjs';
+import { rounding } from './word-tables.mjs';
 
 // Accumulate the two signs separately at group ends. Do not charge
 // the last group, whose final advance places no subsequent glyph.
@@ -36,13 +36,14 @@ export function groupEnds(blank, residual) {
   return ends;
 }
 
-// A width close to half a tenth sometimes rounds the other way. Use
-// only measured positions, widths, advances and the measured line origin.
+// A width close to half a tenth sometimes rounds the other way, by the
+// letter's place on the page. Measured at 200 units/em, for the widths,
+// advances and positions of the table; the same from every line start.
 function residuals(a, units, origin, ppem) {
-  const profile = ppem === 200 && [margin, indent].find(p => p.origin === origin), unit = 10000 / ppem;
+  const unit = 10000 / ppem;
   let x = origin;
   const delta = units.map((u, i) => {
-    const width = a[i] * unit, entry = profile?.corrections?.[u];
+    const width = a[i] * unit, entry = ppem === 200 ? rounding.corrections[u] : null;
     const adjust = entry?.width === width &&
       entry.runs.some(([lo, hi]) => x >= lo && x <= hi && (x - lo) % 25 === 0);
     x += u;
@@ -122,6 +123,11 @@ function carry(previous, value) {
   return Math.abs(f(previous / 1000) - f(value / 1000)) < f(.0001) ? previous : value;
 }
 
+// Distiller takes a show 127 glyphs at a time, each part like a line of
+// its own. Long lines of small type get there. A last part of one glyph
+// goes back to no spacing.
+const longest = 127;
+
 // a includes the wrapping blank's design width. units contains only
 // the advances that position another glyph. Pass the last returned piece
 // as previous for the next line on the same page. Reset at each page.
@@ -131,8 +137,20 @@ export function predictLine({ text, a, units, x = 1200, ppem = 200 }, previous =
       [...text].length !== a.length || units.length !== a.length - 1 || !units.length ||
       !a.every(v => Number.isFinite(v) && v > 0) || !units.every(v => Number.isSafeInteger(v) && v > 0) ||
       (previous != null && ![previous.tc, previous.tw].every(Number.isFinite))) throw Error('Invalid Distiller line or previous spacing');
-  const blank = [...text].map(c => c === ' ');
-  const delta = residuals(a, units, x, ppem);
+  const blanks = [...text].map(c => c === ' '), pieces = [];
+  let exhausted = 0;
+  for (let from = 0; from < a.length; from += longest) {
+    const to = Math.min(from + longest, a.length);
+    const part = cutPart(blanks.slice(from, to), residuals(a.slice(from, to), units.slice(from, to - 1), x, ppem), previous);
+    pieces.push(...part.pieces);
+    exhausted += part.exhausted;
+    previous = pieces.at(-1);
+    x = units.slice(from, to).reduce((s, u) => s + u, x);
+  }
+  return { pieces, exhausted };
+}
+
+function cutPart(blank, delta, previous) {
   const groups = groupEnds(blank, delta).map((end, i, ends) => {
     const start = ends[i - 1] ?? 0;
     return { start, end, size: end - start, value: delta[start] };
@@ -146,7 +164,7 @@ export function predictLine({ text, a, units, x = 1200, ppem = 200 }, previous =
       const { piece, within } = trial(groups.slice(k, next), blank, delta, common);
       if (!within && next > k + 1) continue;
       if (!within) exhausted++;
-      if (previous) {
+      if (previous && blank.length > 1) {
         piece.tc = piece.n === 1 ? previous.tc : carry(previous.tc, piece.tc);
         piece.tw = piece.n === 1 ? previous.tw : carry(previous.tw, piece.tw);
       }

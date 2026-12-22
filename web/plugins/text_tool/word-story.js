@@ -81,14 +81,14 @@
     }
     const message = frame.layout === 'word'
       ? (estimated ? 'Estimated widths for this font or size.' : 'Word spacing at 600 dpi.')
-      : uncalibrated ? 'Approximate spacing. Best with regular 12 pt Times New Roman starting at 72 or 108 pt.'
+      : uncalibrated ? 'Approximate spacing. Best with regular 12 pt Times New Roman, starting at most 122 pt from the left.'
       : frame.printerJustification && fixed ? 'Classic widths at 1200 dpi. Line breaks are estimated.'
       : 'Classic widths at 1200 dpi. Line endings may differ.';
     return report(box, message, paragraphs);
   }
 
   function note(box, mode) {
-    const hint = mode === 'word' ? 'One unkerned style per paragraph.' : 'Times New Roman, Arial or Courier New, 8 to 14 pt. Best with regular 12 pt Times New Roman at 72 or 108 pt from the left.';
+    const hint = mode === 'word' ? 'One unkerned style per paragraph.' : 'Times New Roman, Arial or Courier New, 8 to 14 pt. Best with regular 12 pt Times New Roman.';
     return 'Experimental · ' + (messages.get(box) || hint);
   }
 
