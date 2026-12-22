@@ -172,6 +172,7 @@ with the formats of that place instead of the defaults (`barField`, `NAME_FIELDS
 | between `<` and `>`, after `mailto:`, before an `@` | `{Email}` | `{User}` |
 | in quotes in a header line (`From: "■"`) | `{First} {Last}`, `{Last}, {First}[ {M}.]` | `{Email}`, `{First} {M}. {Last}` |
 | … and is as wide as the address in the bar behind it | `{Email}` | the two above |
+| in quotes, in a header with such a pair on another line | `{First} {Last}`, `{Last}, {First}[ {M}.]`, `{Email}` | `{First} {M}. {Last}` |
 | in a header line before `<` or `[` | `{First} {Last}` | `{Last}, {First}`, `{Email}` |
 | elsewhere in a header line | `{First} {Last}`, `{Last}, {First}[ {M}.]` | `{Email}` |
 | after Mr., Mrs., Ms., Miss, Dr., Prof. | `{Last}`, `{First} {Last}` | |
@@ -182,7 +183,10 @@ Which formats a place gets was counted on the open text of 15,000 documents: 89 
 of what stands between `<` and `>` is an address, 93 % of what follows a title is
 one word. The third row is how a mailer writes an address that has no name
 (`"a@b.org" <a@b.org>`): two exact bars whose widths agree to 0.3 px. The two hide
-one text, so only an address that fits both is a fit on either (`twinBar`).
+one text, so only an address that fits both is a fit on either (`twinBar`). A header
+that writes one correspondent so may write the other so too: where To is an address
+twice, From's quotes held an address in 4 of 16 mails and a name in 5; where To has a
+name, an address in none of 101. Both are tried there (`headerNamesByAddress`).
 
 The line is read from the text boxes on the bar's row, a reader's before the PDF's
 own; a letter **under** a bar is hidden text and is never looked at (`barLine`).
@@ -395,7 +399,10 @@ after each width recompute and the name carries the verdict: `✓` consistent,
 `✗` contradicted (struck through), `–` no evidence. The label drawn on the bar
 takes the same verdict's colour (`box.labelColor`, a `text_tool` seam the SVG
 text and the pixel view both honour): green when the page vouched for the
-name, amber when it left no evidence, red when it contradicted it; a label
+name, amber when it left no evidence. A name the page contradicted is not
+written on the bar: it stays in the panel, and shows in red when the user pins
+it (`isWritten`). It is not taken off the list, because the test also contradicts
+right names: 151 of the 392 painted bars whose edges showed anything. A label
 the tester has not judged (yet) is grey — the type's own colour is a green
 too close to "vouched" — and without a tester the label keeps the type's
 colour. Only the newest scoring of a bar writes its verdicts: one still

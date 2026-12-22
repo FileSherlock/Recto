@@ -925,6 +925,16 @@ test('a near miss is never written on the page unless pinned; an unjudged label 
   try {
     labelBar(fit);
     assert.equal(fit.labelColor, UNJUDGED_COLOR);
+    // one the page speaks against is not written either, until it is pinned
+    const names = getBoxMatchInfo(fit).matches;
+    fit.verdicts = Object.fromEntries(names.map(n => [n, { verdict: 'contradicted' }]));
+    labelBar(fit);
+    assert.equal(fit.text, '', 'no name the page contradicts');
+    assert.ok(getBoxMatchInfo(fit).matches.length, '… but the panel lists it');
+    fit.matchPick = names[0];
+    labelBar(fit);
+    assert.deepEqual([fit.text, fit.labelColor], [names[0], VERDICT_COLOR.contradicted], 'pinned: written, in red');
+    fit.matchPick = null; fit.verdicts = null;
   } finally { delete globalThis.ocrTestHypothesis; }
   labelBar(fit);
   assert.equal(fit.labelColor, null, 'without a tester: the type\'s colour');
@@ -1021,6 +1031,13 @@ test('what stands beside a bar says what it hides, and sets its formats until so
   name.refineInfo = exactInfo(name); address.refineInfo = exactInfo(address);
   assert.ok(settleField(name)); assert.equal(name.nameSettings.field, 'twin');
   assert.deepEqual(getBoxCandidates(name), ['ada.lind@example.org']);
+  // a quoted bar on another line of that header: a name or an address; further down the page, or where To has a name, a name
+  const [from, sender] = lineWithBars('From: "■"', { y: to.y - 20 }), [quote, later] = lineWithBars('From: "■"', { y: to.y + 400 });
+  sender.w += 40; utbState.boxes.push(from, sender, quote, later);
+  assert.ok(settleField(sender) && settleField(later));
+  assert.deepEqual([sender, later].map(b => b.nameSettings.field), ['either', 'quoted']);
+  assert.deepEqual(getBoxCandidates(sender), ['Ada Lind', 'Lind, Ada', 'Lind, Ada Q.', 'ada.lind@example.org', 'Bo Marsh', 'Marsh, Bo']);
+  address.w += 1; assert.ok(settleField(sender)); assert.equal(sender.nameSettings.field, 'quoted'); address.w -= 1;
   // … so a text has to fit both, whichever bar is asked
   name.widths = { 'ada.lind@example.org': name.w }; address.widths = { 'ada.lind@example.org': address.w + 0.05 };
   for (const b of [name, address]) assert.deepEqual([getBoxMatchInfo(b).loose, getBoxMatches(b)], [false, ['ada.lind@example.org']]);

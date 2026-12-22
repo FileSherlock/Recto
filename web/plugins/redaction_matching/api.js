@@ -573,6 +573,8 @@ function ensureBoxNameSettings(box) {
 // off. Counted on the open text of 15,000 documents of the archive (2026-12-22):
 //   between < and >       89 % an address, 8 % a user name alone
 //   in quotes, after To:  First Last 21 %, an address 9 %, Last, First 7 %
+//   in quotes, From, where To is "a@b" <a@b>:  an address 4 of 16, a name 5;
+//                         where To is "a name" <a@b>:  an address 0 of 101
 //   To: … up to < or [    First Last 73 %, Last, First under 2 %
 //   To: … to the end, ;   First Last 46 %, Last, First 12 %
 //   after Mr., Ms., Dr.   93 % one word, 6 % First Last
@@ -581,6 +583,7 @@ const NAME_FIELDS = {
   address: { label: 'an e-mail address', why: 'it stands where an address does', on: ['{Email}'], off: ['{User}'] },
   quoted: { label: 'a display name', why: 'it stands in quotes in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}', '{First} {M}. {Last}'] },
   twin: { label: 'an e-mail address', why: 'it is as wide as the address behind it, as where an address has no name of its own, so only what fits both bars fits', on: ['{Email}'], off: ['{First} {Last}', '{Last}, {First}[ {M}.]'] },
+  either: { label: 'a display name or an e-mail address', why: 'it stands in quotes, and the same header writes an address where a name would stand', on: ['{First} {Last}', '{Last}, {First}[ {M}.]', '{Email}'], off: ['{First} {M}. {Last}'] },
   correspondent: { label: 'a correspondent', why: 'it stands before an address in an e-mail\'s header', on: ['{First} {Last}'], off: ['{Last}, {First}', '{Email}'] },
   correspondents: { label: 'correspondents', why: 'it stands in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}'] },
   titled: { label: 'a last name', why: 'it stands after a title', on: ['{Last}', '{First} {Last}'], off: [] },
@@ -629,6 +632,11 @@ function sameAsAddress(box) {
   const next = barBehind(box);
   return !!next && exactAnchors(box) && exactAnchors(next) && Math.abs(next.w - box.w) <= TWIN_PX && barField(barLine(next)) === 'address';
 }
+/** Does the header a bar stands in put an address where a name would stand — on
+ *  another of its lines, in a bar as wide as the address behind it? */
+const HEADER_LINES = 4;
+const headerNamesByAddress = box => getRedactionBoxes().some(b => b.page === box.page && b !== box && !sameRow(b, box)
+  && Math.abs(b.y - box.y) <= HEADER_LINES * 1.5 * emPx(box) && barField(barLine(b)) === 'quoted' && sameAsAddress(b));
 /** The other bar that hides this bar's text once more, or null. Only a text
  *  that fits both fits either (fitsTwin). */
 function twinBar(box) {
@@ -643,7 +651,7 @@ function settleField(box) {
   const s = ensureBoxNameSettings(box);
   if (s.own || typeof utbState === 'undefined') return false;
   let field = barField(barLine(box));
-  if (field === 'quoted' && sameAsAddress(box)) field = 'twin';
+  if (field === 'quoted') field = sameAsAddress(box) ? 'twin' : headerNamesByAddress(box) ? 'either' : field;
   if (field === s.field) return false;
   const from = NAME_FIELDS[field], template = nameFormatCopy(completeNameSettings(state.nameSettings));
   s.formats = from ? [...from.on.map(pattern => ({ pattern, on: true })), ...from.off.map(pattern => ({ pattern, on: false }))].map((f, k) => ({ id: `f${k + 1}`, ...f })) : template.formats;
@@ -1816,6 +1824,11 @@ const VERDICT_COLOR = { consistent: '#3ddc84', 'no-evidence': '#fdd663', contrad
 // the type's own colour is a green too close to "the page vouched".
 const UNJUDGED_COLOR = '#dadce0';
 
+/** Is a bar's shown reading written on the page? A near miss is no fit, and one
+ *  the page's pixels speak against is nobody's claim: both stay in the panel,
+ *  and are written only when the user pins them. */
+const isWritten = (box, e, loose) => (!loose && entryVerdict(box, e) !== 'contradicted') || box.matchPick === e.key;
+
 /** Label a bar with its shown reading, as the bar writes it, in the colour of
  *  its verdict, on the edge the refiner knows exactly: a name that ends at a
  *  comma or a word's pen but starts somewhere after a tab stop is drawn
@@ -1824,9 +1837,7 @@ function labelBar(box) {
   if (!rmLive(box)) return;
   const { entries, loose } = getBoxMatchInfo(box);
   const { name: shown, index, entry } = shownMatch(box, entries);
-  // a near miss is no fit: a loose list writes nothing on the page, unless
-  // the user pinned one of its names
-  const label = shown && (!loose || box.matchPick === entry.key) ? caseName(box, shown) : '';
+  const label = shown && isWritten(box, entry, loose) ? caseName(box, shown) : '';
   box.text = label;
   box.labelText = label;
   const v = label && index >= 0 && entries[index] ? entryVerdict(box, entries[index]) : null;
@@ -2248,7 +2259,7 @@ function rmRenderBar() {
     return;
   }
   const { entries, near, tol, loose, link } = getBoxMatchInfo(box);
-  const { index } = shownMatch(box, entries);
+  const { index, entry: first } = shownMatch(box, entries), written = !!first && isWritten(box, first, loose);
   const names = barNames(box);
   const head = `<div class="rm-bar-head">
       <span class="rm-bar-w" title="${escAttr(rmBarTitle(box))}">${box.w.toFixed(2)} px</span>
@@ -2275,8 +2286,9 @@ function rmRenderBar() {
     const tagged = new Set(entries.map(e => rmOrigin(box, e)?.list?.id)).size > 1;
     const all = rmUi.allFits || entries.length <= RM_FITS_SHOWN + 2;
     const rows = (all ? entries : entries.slice(0, RM_FITS_SHOWN))
-      .map((e, i) => rmFitRow(box, e, { shown: i === index, pickable: true, tagged, loose })).join('');
+      .map((e, i) => rmFitRow(box, e, { shown: written && i === index, pickable: true, tagged, loose })).join('');
     body = `${loose ? `<p class="rm-note is-warn">No name fits the pen-exact width (±${+effectiveTolerance(box).toFixed(2)} px). The nearest within ±${+tol.toFixed(2)} px:</p>` : ''}
+      ${!loose && !written ? `<p class="rm-note is-warn">The pixels at the bar's edges speak against ${entries.length === 1 ? 'the one name' : `all ${entries.length} names`} of this width, so none is written on the bar. Click one to write it anyway.</p>` : ''}
       <ol class="rm-fits">${rows}</ol>
       ${all ? '' : `<button type="button" class="rm-more" data-act="more">Show all ${entries.length}</button>`}`;
   }
