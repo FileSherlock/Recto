@@ -6,7 +6,7 @@ Like `tools/recto-cli.mjs audit` and `triage`, it upholds the pre-release check 
 
 | File | What it is |
 |---|---|
-| `web/plugins/redaction_audit/engine/*.mjs` | The pure-JS audit & triage engine (`page-walk`, `pdf-objects`, `findings`, `redactor`, `analyze`, `audit`, `triage`), kept byte-identical to `tools/cli/*.mjs` (`tests/plugins/redaction_audit/core.test.mjs`), plus `wordlist-parse.mjs` |
+| `web/plugins/redaction_audit/engine/*.mjs` | The pure-JS audit & triage engine (`page-walk`, `pdf-objects`, `findings`, `redactor`, `encoded-text`, `edge-traces`, `analyze`, `audit`, `triage`), kept byte-identical to `tools/cli/*.mjs` (`tests/plugins/redaction_audit/core.test.mjs`), plus `wordlist-parse.mjs` |
 | `web/plugins/redaction_audit/audit-worker.js` | Dedicated `{ type: 'module' }` Web Worker owning its own MuPDF + HarfBuzz WebAssembly instances and optional `MaskCore` (supporting both `audit` and zero-text `triage`), terminated when a document closes so WASM heap memory returns to the OS |
 | `web/plugins/redaction_audit/redaction-audit.js` | Docked side panel, EN/DE switch, redactor tool badge, low-bar baseline tags, JSON report export, risk filter pills, bar cards, SVG page overlays and `window.RedactionAudit.triage()` |
 | `web/plugins/redaction_audit/panel.html` | `#ra-panel` (`data-side-panel`) |

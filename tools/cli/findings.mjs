@@ -51,6 +51,19 @@ export const CATALOGUE = {
       fix: 'Link-Anmerkungen im geschwärzten Bereich entfernen (echte Schwärzung anwenden oder den Link löschen) und prüfen, dass der Balken nicht mehr klickbar ist.',
     },
   },
+  LETTER_TRACES: {
+    severity: 'high', scope: 'bar',
+    en: {
+      title: 'Letters show through the edge of the bar',
+      detail: d => `The bar's ${d.sides.map(s => ({ top: 'top', bottom: 'bottom', left: 'left', right: 'right' })[s]).join(' and ')} edge is grey, not black, and ${plural(d.pixels, 'pixel of it is', 'pixels of it are')} darker than the rest: something printed lies under it. Too faint to see, but enough to check a guess${d.measurable ? ', together with the width of the gap' : ''}.`,
+      fix: 'Draw the bar larger than the text on every side and fully black to its last pixel, before the page is made a picture.',
+    },
+    de: {
+      title: 'Am Rand des Balkens scheinen Buchstaben durch',
+      detail: d => `Der Balken ist ${d.sides.map(s => ({ top: 'oben', bottom: 'unten', left: 'links', right: 'rechts' })[s]).join(' und ')} am Rand grau statt schwarz, und ${d.pixels} Pixel sind dort dunkler als der Rest: Darunter liegt Gedrucktes. Zu schwach fürs Auge, aber genug, um eine Vermutung zu prüfen${d.measurable ? ', zusammen mit der Breite der Lücke' : ''}.`,
+      fix: 'Den Balken auf allen Seiten grösser als den Text und bis zum letzten Pixel ganz schwarz zeichnen, bevor die Seite zum Bild wird.',
+    },
+  },
   UNAPPLIED_REDACTION: {
     severity: 'critical', scope: 'document',
     en: {
@@ -163,6 +176,19 @@ export const CATALOGUE = {
       title: 'Eingebettete Schriften enthalten noch entfernte Zeichen',
       detail: d => `Schrift ${d.font}${d.copies > 1 ? ` (${d.copies} Teilschriften)` : ''}: Die eingebettete Teilschrift enthält noch ${chars(d.characters)}, obwohl diese Zeichen nirgends im Text des Dokuments vorkommen. Sie standen in entfernten Stellen${d.scanPages ? ' oder in Teilen, die heute Bild sind' : ''}.`,
       fix: 'Nach dem Schwärzen die Schriften neu einbetten (z. B. neu als PDF ausgeben, Acrobat «Bereinigen»/«Optimieren») oder die Seiten als Bild ausgeben.',
+    },
+  },
+  ENCODED_COPY: {
+    severity: 'high', scope: 'document',
+    en: {
+      title: 'An encoded file is printed on the pages',
+      detail: d => `${plural(d.lines, 'line', 'lines')} of base64 code (pages ${d.pages.join(', ')}, about ${Math.max(1, Math.round(d.bytes / 1024))} KB) ${d.kind === 'text' ? 'decode to readable text, such as the original of a quoted message' : d.kind === 'pdf' ? 'decode to a PDF file' : d.kind === 'office_or_zip' ? 'decode to an Office document or an archive' : d.kind === 'image' ? 'decode to a picture' : 'carry a file'}. Anyone can decode it; what is redacted elsewhere may stand in it unredacted.`,
+      fix: 'Redact the whole block of code, on every page it runs over, like any other copy of the text.',
+    },
+    de: {
+      title: 'Auf den Seiten steht eine codierte Datei',
+      detail: d => `${d.lines} Zeile(n) Base64-Code (Seiten ${d.pages.join(', ')}, etwa ${Math.max(1, Math.round(d.bytes / 1024))} KB) ${d.kind === 'text' ? 'ergeben entschlüsselt lesbaren Text, etwa das Original einer zitierten Nachricht' : d.kind === 'pdf' ? 'ergeben eine PDF-Datei' : d.kind === 'office_or_zip' ? 'ergeben ein Office-Dokument oder ein Archiv' : d.kind === 'image' ? 'ergeben ein Bild' : 'enthalten eine Datei'}. Jede Person kann ihn entschlüsseln; was anderswo geschwärzt ist, kann darin ungeschwärzt stehen.`,
+      fix: 'Den ganzen Codeblock auf allen Seiten schwärzen wie jede andere Kopie des Textes.',
     },
   },
   PRIOR_REVISIONS: {

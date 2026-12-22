@@ -20,6 +20,8 @@ const SHARED_MODULES = [
   'findings.mjs',
   'redactor.mjs',
   'analyze.mjs',
+  'encoded-text.mjs',
+  'edge-traces.mjs',
   'audit.mjs',
   'triage.mjs',
 ];

@@ -1,7 +1,7 @@
 // audit.mjs — a pre-release check of a redacted PDF: every bar and the
 // document as a whole, scored by what a reader of the file could still learn.
 //
-// A bar is read four ways:
+// A bar is read five ways:
 //   1. Is there text or a clickable link under it? (painted before it, dark on
 //      top of it, invisible OCR text, or a /Link /URI annotation)
 //   2. Can the width of what it hides be measured? Either the visible text on
@@ -13,7 +13,8 @@
 //      characters its embedded subset still holds — plus whether the surrounding
 //      context (@domain, salutation, header org tag) narrows candidates to a
 //      directory. Only counts and context codes are reported — never a word.
-//   4. Does another measurable bar in the document share the same normalized
+//   4. On a scan: do letters show through the bar's soft edge (edge-traces.mjs)?
+//   5. Does another measurable bar in the document share the same normalized
 //      width? Repeated occurrences let a reader intersect constraints.
 
 import { analyzeDocument, openPdf } from './analyze.mjs';
@@ -21,6 +22,7 @@ import { walkPage } from './page-walk.mjs';
 import { readFont, alphabetOf, fontKey, collectFonts, SUBSET_TAG } from './pdf-objects.mjs';
 import { finding, worst, rank } from './findings.mjs';
 import { redactorTool } from './redactor.mjs';
+import { edgeTraces } from './edge-traces.mjs';
 
 const round = (x, d = 2) => (x == null || !Number.isFinite(x) ? x : Number(x.toFixed(d)));
 const isSpace = c => /\s/u.test(c);
@@ -185,7 +187,7 @@ function findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots }) {
         const dup = keptVector.some(v => overlapShare(v.rect, r) > 0.5);
         if (dup) continue;
         const left = inkBeside(gray, map, w, h, b, -1), right = inkBeside(gray, map, w, h, b, 1);
-        bars.push({ source: 'raster', rect: r, pieces: [{ rect: r, seq: cover ? cover.seq + 0.5 : -1 }],
+        bars.push({ source: 'raster', rect: r, traces: edgeTraces(gray, w, h, b), pieces: [{ rect: r, seq: cover ? cover.seq + 0.5 : -1 }],
                     ink: { left: left === null ? null : bx + (left + 1) / scale, right: right === null ? null : bx + right / scale } });
       }
     } finally { pix.destroy(); }
@@ -550,6 +552,7 @@ function analyzeBar(bar, ctx) {
     line: ref ? { font: ref.font, sizePt: round(ref.size, 3), fontFrom, ...(ctx.noContext ? {} : { before: beforeStr, after: afterStr }) } : null,
     hiddenText,
     linkUnderBar: linkUnderBar || undefined,
+    edgeTraces: (!design && bar.traces) || undefined,
     overlayText: ctx.noContext ? null : (overlayText || null),
     anchors: {
       left: anchorL && { kind: anchorL.kind, char: ctx.noContext ? null : anchorL.char, gapPt: anchorL.gapPt },
@@ -572,6 +575,7 @@ function finalizeBarFindings(b, sameWidthBars, uniform) {
   const findings = [];
   if (b.hiddenText) findings.push(finding('TEXT_UNDER_BAR', b.hiddenText, { lang }));
   if (b.linkUnderBar) findings.push(finding('LINK_UNDER_BAR', b.linkUnderBar, { lang }));
+  if (b.edgeTraces) findings.push(finding('LETTER_TRACES', { ...b.edgeTraces, measurable: !!b._rawWidthPt }, { lang, ...(b._rawWidthPt ? {} : { severity: 'medium' }) }));
   if (!b.hiddenText && b._rawWidthPt && !b.design) {
     const estChars = b.measurement.estChars;
     const short = (estChars ?? 99) <= 25;

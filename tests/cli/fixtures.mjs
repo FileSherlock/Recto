@@ -417,10 +417,42 @@ export const quotedScanBar = () => {
   }));
 };
 
+// S: a scan at 96 dpi with three bars whose last row is grey: over clean paper,
+// over the tails of four letters, and over a ruled line that runs on outside.
+export const softEdgedBars = () => {
+  const W = 793, H = 1123, px = new Uint8Array(W * H).fill(255);
+  const bar = (y, under) => {
+    for (let r = y; r < y + 18; r++) px.fill(0, r * W + 160, r * W + 360);
+    px.fill(153, (y + 18) * W + 160, (y + 18) * W + 360);
+    for (const x of under) px[(y + 18) * W + x] = 60;
+  };
+  bar(100, []); bar(200, [190, 191, 230, 231, 262, 300, 301]); bar(300, []);
+  for (let r = 300; r < 340; r++) px[r * W + 250] = Math.min(px[r * W + 250], 70);
+  return save(makePage({
+    render: 3,
+    image: doc => {
+      const dict = doc.newDictionary();
+      for (const [key, name] of [['Type', 'XObject'], ['Subtype', 'Image'], ['ColorSpace', 'DeviceGray']]) dict.put(key, doc.newName(name));
+      for (const [key, n] of [['Width', W], ['Height', H], ['BitsPerComponent', 8]]) dict.put(key, doc.newInteger(n));
+      return doc.addRawStream(px, dict);
+    },
+  }));
+};
+
+// R: a reply whose header is redacted and whose original stands below it as
+// base64, one letter in every third line lost (as an OCR loses them); `data`
+// overrides what is encoded.
+export const ENCODED_MAIL = 'From: "Zoe Quax" <zoe.quax@example.org>\r\nTo: Max Mustermann\r\nSubject: Ferien\r\n\r\nIch bin ab Montag wieder im Haus und melde mich dann bei allen, die geschrieben haben.\r\n'.repeat(3);
+export const encodedCopy = ({ data = ENCODED_MAIL, before = '> ' } = {}) => {
+  const code = Buffer.from(data, 'latin1').toString('base64').match(/.{1,76}/g)
+    .map((l, i) => before + (i % 3 === 1 ? l.slice(0, 20) + l.slice(21) : l));
+  return linesAndBars([[72, 760, 'From:'], [72, 740, 'Ich bin nicht im Haus.'], ...code.slice(0, 40).map((l, i) => [40, 700 - 14 * i, l])], [[110, 757, 260, 769]]);
+};
+
 export const FIXTURES = {
   coveredText, blackOnBlack, appliedRedaction, markedNotApplied,
   incrementalRedaction, scanWithOcr, withMetadata, cleanRedaction,
   linkOverBar, headerAndRepeatedBars, acrobatLowBarRedaction, pdftoolsWspeRedaction,
   batesStampedScanHeaderBars, boldHeaderLineEnd, justifiedParagraphLineEnd,
-  uniformFieldBars, tabbedField, quotedScanBar,
+  uniformFieldBars, tabbedField, quotedScanBar, encodedCopy, softEdgedBars,
 };

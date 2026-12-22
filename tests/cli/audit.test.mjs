@@ -16,6 +16,7 @@ const hb = await import('../../web/vendor/harfbuzz/index.mjs');
 await import('../../web/plugins/webgl_mask/mask-core.js');
 const { auditDocument, barContext, countTwoWordPairs } = await import('../../tools/cli/audit.mjs');
 const { analyzeDocument, parsePages, producerPath } = await import('../../tools/cli/analyze.mjs');
+const { encodedLines } = await import('../../tools/cli/encoded-text.mjs');
 const { parseToUnicode } = await import('../../tools/cli/pdf-objects.mjs');
 const { readWordlist, loadWordlists } = await import('../../tools/cli/wordlist.mjs');
 const { runAudit, runProfile } = await import('../../tools/recto-cli.mjs');
@@ -61,6 +62,30 @@ test('B: an applied redaction — the width can be measured, the bar fits the wo
   assert.equal(r.bars[1].measurement.context, 'salutation_name');
   assert.deepEqual(r.bars.map(b => b.fits.fitting), [1, 2]);
   assert.equal(doc(r, 'FONT_SUBSET_RESIDUE').data.characters, fx.RESIDUE);
+});
+
+test('R: the original of a mail printed as base64 is reported by pages, size and kind, never by content', () => {
+  const r = audit(fx.encodedCopy()), f = doc(r, 'ENCODED_COPY');
+  assert.equal(f.severity, 'high');
+  assert.deepEqual([f.data.pages, f.data.kind], [[1], 'text']);
+  assert.ok(Math.abs(f.data.bytes - fx.ENCODED_MAIL.length) < 0.2 * fx.ENCODED_MAIL.length, `${f.data.bytes} of ${fx.ENCODED_MAIL.length} (the last, short line is not counted)`);
+  assert.doesNotMatch(JSON.stringify(r), /quax|Mustermann|example\.org|Ferien|Rm9yb20|RnJvbT/i);
+  // a picture: medium; words, a long address line and a table of figures are no code
+  let x = 1; const noise = Array.from({ length: 900 }, () => String.fromCharCode((x = (x * 48271) % 2147483647) & 255)).join('');
+  assert.deepEqual([doc(audit(fx.encodedCopy({ data: `\xff\xd8\xff\xe0${noise}` })), 'ENCODED_COPY')].map(g => [g.severity, g.data.kind]), [['medium', 'image']]);
+  assert.equal(doc(audit(fx.encodedCopy({ data: noise + noise })), 'ENCODED_COPY').data.kind, 'unknown');
+  assert.equal(doc(audit(fx.encodedCopy({ data: noise.slice(0, 256) })), 'ENCODED_COPY'), undefined, 'a mail\'s signature copies nothing');
+  for (const line of ['DonaudampfschifffahrtsgesellschaftskapitaensmuetzenfabrikantenverbandS1', 'https://www.example.org/a/B7/list?id=12345678&Name=Qwertz12&Seite=9988776655&x=1', '1234567890 1234567890 1234567890 1234567890 1234567890 1234567890'])
+    assert.deepEqual(encodedLines([0, 1, 2, 3, 4].flatMap(row => [...line].map((c, i) => ({ c, x: 6 * i, y: 100 + 14 * row, adv: 6, size: 11, horizontal: true, mode: 'fill' })))), [], line);
+});
+
+test('S: letters under a bar\'s grey edge are counted; clean paper and a line that runs on are not', () => {
+  const r = audit(fx.softEdgedBars()), at = y => r.bars.find(b => Math.abs(b.rect[1] - 0.75 * y) < 3);
+  assert.equal(r.bars.filter(b => b.source === 'raster').length, 3);
+  assert.deepEqual(at(200).edgeTraces.sides, ['bottom']);
+  assert.ok(at(200).edgeTraces.pixels >= 7 && at(200).edgeTraces.pixels <= 14, 'seven dark pixels; the page is drawn a hair wider than its picture');
+  assert.equal(at(200).findings.find(f => f.code === 'LETTER_TRACES').severity, at(200).measurement ? 'high' : 'medium');
+  for (const y of [100, 300]) { assert.equal(at(y).edgeTraces, undefined); assert.ok(!codes(at(y).findings).includes('LETTER_TRACES')); }
 });
 
 test('C: redaction marks never applied', () => {

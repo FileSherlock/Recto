@@ -7,6 +7,7 @@ import { collectFonts, alphabetOf, fontKey, docInfo, xmpInfo, revisionMarkers, a
 import { walkPage, pageKind } from './page-walk.mjs';
 import { finding } from './findings.mjs';
 import { redactorSignals, redactorTool } from './redactor.mjs';
+import { encodedLines, encodedCopy } from './encoded-text.mjs';
 
 export { redactorSignals, redactorTool };
 
@@ -116,7 +117,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     const kinds = {};
     const sizes = new Map();
     let gridHits = 0, gridSamples = 0, ocrPages = 0;
-    const perPage = [];
+    const perPage = [], encoded = new Map();
     for (let i = 0; i < pageCount; i++) {
       const number = i + 1;
       if (!allWalked && !selected.has(number)) continue;
@@ -136,6 +137,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
             if (gridSamples < 20000) { gridSamples++; const q = g.x / 0.12; if (Math.abs(q - Math.round(q)) < 0.01) gridHits++; }
           }
         }
+        encoded.set(number, encodedLines(walk.glyphs));
         const kind = pageKind(walk);
         kinds[kind] = (kinds[kind] || 0) + 1;
         if (kind.startsWith('scan') && hasInvisible) ocrPages++;
@@ -194,6 +196,8 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     const redact = annots.filter(a => a.subtype === 'Redact');
     if (redact.length) add('UNAPPLIED_REDACTION', { count: redact.length, pages: [...new Set(redact.map(a => a.page))] });
     if (versions > 1) add('PRIOR_REVISIONS', { versions });
+    const copy = encodedCopy(encoded);
+    if (copy) add('ENCODED_COPY', copy, copy.kind === 'image' || copy.kind === 'unknown' ? { severity: 'medium' } : {});
     const residueGroups = new Map();
     for (const f of fontsOut) {
       if (!f.residue) continue;

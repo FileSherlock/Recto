@@ -85,10 +85,12 @@ Lists of findings are sorted worst first.
 | `PRIOR_REVISION_TEXT` | critical | document | An earlier version inside the file (an incremental save) has text where the bars are now. |
 | `ORPHAN_TEXT_STREAMS` | high | document | Objects no page uses still hold text. |
 | `WIDTH_MEASURABLE` | high* | bar | The width of the hidden text can be measured. *High when surrounding text narrows candidates to a directory (`data.context`), or for a short gap (up to about 25 characters) that 25 or fewer entries (or two-word pairs on 16+ character spans) fit, or when no fit count was made. Medium up to 500 fits or for an uncounted long gap. Low beyond that. `data.sameWidthBars` lists other bars of the same normalized width. |
+| `LETTER_TRACES` | high; medium where the width cannot be measured | bar | On a scan the bar's edge is grey and letters under it darken single pixels. How many and on which sides, not what they are. |
 | `BAR_FITS_TEXT` | medium | bar | The bar is cut to the removed characters, so its own width is the text's. |
 | `BAR_LENGTH` | low | bar | The bar ends before the margin and has a length of its own. Nothing shows whether that is the text's length. Not given for bars of one length (three or more). |
 | `FONT_SUBSET_RESIDUE` | medium | document | An embedded subset font can still draw characters the document never shows: those of the removed text (`data.copies` counts identical subset copies in a merged PDF). |
 | `PRIOR_REVISIONS` | medium | document | The file keeps earlier versions. |
+| `ENCODED_COPY` | high; medium for a picture or an unknown file | document | A file is printed as base64 code, often the original of a quoted mail. Pages, size and kind only. |
 | `STRUCTURE_TEXT` | medium | document | The tag structure carries text: ActualText, Alt or E. |
 | `ANNOTATION_TEXT` | medium | document | Comments carry text. |
 | `ATTACHMENTS` | medium | document | Files are attached. |
@@ -198,6 +200,8 @@ Branch on `code` and `severity`, never on the prose. `profile` alone answers "ho
 | `tools/recto-cli.mjs` | Arguments, envelope, exit codes, `--text`, `schema`. Exports `runProfile`, `runAudit` and `runSchema` for use in-process. |
 | `tools/cli/analyze.mjs` | `analyzeDocument`: one pass over the file. Every page is walked once, and fonts, the document checks and the producer path are read. |
 | `tools/cli/audit.mjs` | `auditDocument`: bars, hidden text, measurement, calibration, fit count, earlier versions. |
+| `tools/cli/encoded-text.mjs` | Files printed as base64 on the pages: found from the letters, judged by kind (text, PDF, picture), never quoted. Mail signatures (DKIM) are left out. |
+| `tools/cli/edge-traces.mjs` | Letters that darken single pixels of a scanned bar's grey edge. Ink that goes on outside the bar is a neighbour's and does not count. On 985 bars painted over known text and again over white paper: no false alarm. |
 | `tools/cli/page-walk.mjs` | `walkPage`: every glyph, fill, stroke and image of a page through a MuPDF device, in drawing order. |
 | `tools/cli/pdf-objects.mjs` | Fonts (widths, ToUnicode, glyph outlines through HarfBuzz), metadata, annotations, attachments, layers, tags, unused objects. |
 | `tools/cli/findings.mjs` | The catalogue: codes, severities, English and German prose. |
