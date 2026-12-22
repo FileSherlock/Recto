@@ -58,7 +58,7 @@ function partsOf(shown) {
 }
 
 // The tool that made the PDF, from what it says and how it set the text.
-export function producerPath({ info, xmp, gridShare, gridSamples, kinds, pageCount, fonts }) {
+export function producerPath({ info, xmp, gridShare, gridSamples, kinds, ocrPages, pageCount, fonts }) {
   const said = [info.Producer, info.Creator, xmp?.producer, xmp?.creatorTool].filter(Boolean).join(' | ');
   const evidence = [];
   let path = 'unknown';
@@ -82,9 +82,10 @@ export function producerPath({ info, xmp, gridShare, gridSamples, kinds, pageCou
     if (path === 'unknown') path = 'ms_word_export';
   }
   const scans = (kinds.scan || 0) + (kinds.scan_ocr || 0) + (kinds.scan_text || 0);
+  const ocr = ocrPages ?? (kinds.scan_ocr || 0);
   if (scans && scans >= 0.8 * pageCount) {
-    evidence.push(`${scans} of ${pageCount} pages are a single page-sized image${kinds.scan_ocr ? `, ${kinds.scan_ocr} with an invisible OCR text layer` : ''}`);
-    path = kinds.scan_ocr ? 'scan_with_ocr' : 'scan';
+    evidence.push(`${scans} of ${pageCount} pages are a single page-sized image${ocr ? `, ${ocr} with an invisible OCR text layer` : ''}`);
+    path = ocr ? 'scan_with_ocr' : 'scan';
   }
   if (/Acrobat/i.test(said) || (xmp?.softwareAgents || []).some(a => /Acrobat/i.test(a))) evidence.push('Adobe Acrobat handled the file');
   return { path, producer: info.Producer ?? xmp?.producer ?? null, creator: info.Creator ?? xmp?.creatorTool ?? null, evidence };
@@ -114,7 +115,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     const seen = new Map();
     const kinds = {};
     const sizes = new Map();
-    let gridHits = 0, gridSamples = 0;
+    let gridHits = 0, gridSamples = 0, ocrPages = 0;
     const perPage = [];
     for (let i = 0; i < pageCount; i++) {
       const number = i + 1;
@@ -123,10 +124,12 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
       try {
         page = doc.loadPage(i);
         const walk = walkPage(mupdf, page);
+        let hasInvisible = false;
         for (const g of walk.glyphs) {
           const k = fontKey(g.font);
           if (!seen.has(k)) seen.set(k, new Set());
           seen.get(k).add(g.c);
+          if (g.mode === 'invisible' || g.mode === 'clip') hasInvisible = true;
           if ((g.mode === 'fill' || g.mode === 'stroke') && g.horizontal) {
             const r = Math.round(g.size * 100) / 100;
             sizes.set(r, (sizes.get(r) || 0) + 1);
@@ -135,6 +138,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
         }
         const kind = pageKind(walk);
         kinds[kind] = (kinds[kind] || 0) + 1;
+        if (kind.startsWith('scan') && hasInvisible) ocrPages++;
         if (selected.has(number)) {
           const [bx, by] = walk.bounds;
           perPage.push({
@@ -220,7 +224,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     if (xmp?.historyEvents) add('XMP_HISTORY', { events: xmp.historyEvents, agents: xmp.softwareAgents });
     const js = scripts(doc);
     if (js) add('JAVASCRIPT', { count: js });
-    if (kinds.scan_ocr) add('OCR_LAYER', { pages: kinds.scan_ocr });
+    if (ocrPages) add('OCR_LAYER', { pages: ocrPages });
 
     const fontSizes = [...sizes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([sizePt, glyphs]) => ({ sizePt, glyphs }));
     const gridShare = gridSamples ? gridHits / gridSamples : 0;
@@ -228,7 +232,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     return {
       pdf: { version: doc.getVersion?.() ?? null, pages: pageCount, objects: doc.countObjects(), versions, eofMarkers: marks.eofEnds.length,
              linearized: marks.linearized, encrypted: !doc.getTrailer().get('Encrypt').isNull(), repaired: doc.wasRepaired() },
-      producer: producerPath({ info, xmp, gridShare, gridSamples, kinds, pageCount, fonts: fontsOut }),
+      producer: producerPath({ info, xmp, gridShare, gridSamples, kinds, ocrPages, pageCount, fonts: fontsOut }),
       redactor: redactorTool({ info, xmp, signals, redactAnnotCount: redact.length, lang }),
       metadata: { info, xmp },
       pages: { count: pageCount, kinds, checked: perPage.length, list: perPage },

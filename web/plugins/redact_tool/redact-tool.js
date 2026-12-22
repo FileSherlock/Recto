@@ -5,6 +5,10 @@
 //   2. 'replace'  — replaces secret with "REDACTED" and reflows rest of line
 //   3. 'random'   — bucket-randomized bar width and reflows rest of line
 //
+// A mark on a bar that is on the page already is always 'line_end': the old bar
+// stays where it is (drawn, or burnt into the scan), so a shorter bar or a word
+// in its place would still show its length.
+//
 // Click any word to mark it, or drag across words / scan regions. Integrates
 // with pdf_editor via window.PDFEditor.registerSource (guarded).
 
@@ -16,7 +20,7 @@
   const rtState = {
     armed: false,
     mode: 'line_end', // 'line_end' | 'replace' | 'random'
-    marks: [],        // [{ id, page, x, y, w, h, mode, randomWidthPx }]
+    marks: [],        // [{ id, page, x, y, w, h, mode, onBar, randomWidthPx }]
     selectedId: null,
     seq: 1,
     dragging: null,   // { page, container, svg, x0, y0, x1, y1, rectEl }
@@ -62,10 +66,24 @@
     return utbState.boxes.filter(b => b.page === pageNum && (b.type === 'embedded' || b.type === 'ocr') && b.w > 1 && b.h > 1);
   }
 
+  function pageBars(pageNum) {
+    if (typeof utbState === 'undefined') return [];
+    return utbState.boxes.filter(b => b.page === pageNum && b.type === 'redaction' && b.w > 1 && b.h > 1);
+  }
+
+  // whether a rect lies on a bar of the page, not merely next to one
+  function liesOnBar(pageNum, r) {
+    return pageBars(pageNum).some(b => Math.min(r.x + r.w, b.x + b.w) - Math.max(r.x, b.x) > 2
+      && Math.min(r.y + r.h, b.y + b.h) - Math.max(r.y, b.y) > 0.3 * Math.min(r.h, b.h));
+  }
+
   function wordRectAtPoint(pageNum, px, py) {
     const boxes = pageTextBoxes(pageNum);
     const hit = boxes.find(b => px >= b.x - 2 && px <= b.x + b.w + 2 && py >= b.y - 2 && py <= b.y + b.h + 2);
-    if (!hit) return null;
+    if (!hit) {
+      const bar = pageBars(pageNum).find(b => px >= b.x - 2 && px <= b.x + b.w + 2 && py >= b.y - 2 && py <= b.y + b.h + 2);
+      return bar ? { x: bar.x, y: bar.y, w: bar.w, h: bar.h } : null;
+    }
     const cps = hit.baseCharPositions;
     if (!Array.isArray(cps) || !cps.length) {
       return { x: hit.x, y: hit.y, w: hit.w, h: hit.h };
@@ -140,6 +158,7 @@
   function addMark(pageNum, rect, mode = rtState.mode) {
     const pageW = state?.pageWidth || 816;
     const maxAvail = Math.max(40, pageW - 36 - rect.x);
+    const onBar = liesOnBar(pageNum, rect);
     const mark = {
       id: `rt_${rtState.seq++}`,
       page: pageNum,
@@ -147,7 +166,8 @@
       y: Number(rect.y.toFixed(2)),
       w: Number(Math.max(4, rect.w).toFixed(2)),
       h: Number(Math.max(6, rect.h).toFixed(2)),
-      mode,
+      mode: onBar ? 'line_end' : mode,
+      onBar,
       randomWidthPx: rollRandomWidthPx(rect.w, maxAvail),
     };
     rtState.marks.push(mark);
@@ -244,7 +264,7 @@
       g.addEventListener('mousedown', ev => {
         ev.stopPropagation();
         rtState.selectedId = m.id;
-        rtState.mode = m.mode;
+        if (!m.onBar) rtState.mode = m.mode;
         syncUiAndRender();
       });
       g.addEventListener('dblclick', ev => {
@@ -259,8 +279,10 @@
   }
 
   function syncUiAndRender() {
+    const locked = !!rtState.marks.find(m => m.id === rtState.selectedId)?.onBar;
     document.querySelectorAll('#redact-options-bar .rt-mode-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.mode === rtState.mode);
+      btn.classList.toggle('active', btn.dataset.mode === (locked ? 'line_end' : rtState.mode));
+      btn.disabled = locked && btn.dataset.mode !== 'line_end';
     });
     const n = rtState.marks.length;
     const badge = document.getElementById('rt-badge');
@@ -333,8 +355,9 @@
     bar.querySelectorAll('.rt-mode-btn').forEach(mBtn => {
       mBtn.addEventListener('click', () => {
         const mode = mBtn.dataset.mode;
-        rtState.mode = mode;
         const sel = rtState.marks.find(m => m.id === rtState.selectedId);
+        if (sel?.onBar) return;
+        rtState.mode = mode;
         if (sel) {
           sel.mode = mode;
           if (mode === 'random') {

@@ -86,6 +86,7 @@ Lists of findings are sorted worst first.
 | `ORPHAN_TEXT_STREAMS` | high | document | Objects no page uses still hold text. |
 | `WIDTH_MEASURABLE` | high* | bar | The width of the hidden text can be measured. *High when surrounding text narrows candidates to a directory (`data.context`), or for a short gap (up to about 25 characters) that 25 or fewer entries (or two-word pairs on 16+ character spans) fit, or when no fit count was made. Medium up to 500 fits or for an uncounted long gap. Low beyond that. `data.sameWidthBars` lists other bars of the same normalized width. |
 | `BAR_FITS_TEXT` | medium | bar | The bar is cut to the removed characters, so its own width is the text's. |
+| `BAR_LENGTH` | low | bar | The bar ends before the margin and has a length of its own. Nothing shows whether that is the text's length. Not given for bars of one length (three or more). |
 | `FONT_SUBSET_RESIDUE` | medium | document | An embedded subset font can still draw characters the document never shows: those of the removed text (`data.copies` counts identical subset copies in a merged PDF). |
 | `PRIOR_REVISIONS` | medium | document | The file keeps earlier versions. |
 | `STRUCTURE_TEXT` | medium | document | The tag structure carries text: ActualText, Alt or E. |
@@ -127,9 +128,9 @@ Each object in `bars` has these fields:
 | `hiddenText` | `{ characters, invisible, onBar }`, or `null`. |
 | `linkUnderBar` | `{ count, uriLength, mailto }`, when a clickable `/Link` `/URI` annotation covers the bar. |
 | `overlayText`, `design` | Light text on the bar: a label such as «(b)(6)», or `design: true` for a dark box with text on it that is not a redaction. |
-| `anchors` | `{ left, right }`: the glyph, space or left margin each edge is measured from. Each holds `kind`, `char` and `gapPt`. |
+| `anchors` | `{ left, right }`: the glyph, space or margin each edge is measured from, or on a scan the printed character next to it (`ink`), whether or not the OCR read it. Each holds `kind`, `char` and `gapPt`. |
 | `vertical` | `{ topAboveBaselineEm, bottomBelowBaselineEm, heightEm, lowBar }`, or `null` on scans. `lowBar` flags vector bars shifted ~1 pt low relative to the baseline, as Adobe Acrobat draws them. |
-| `measurement` | `{ method, widthPt, estChars, edgeOffsetPt, edge, context?, sameWidthBars? }`, or `null` when the width cannot be measured. `method` is `neighbours` (the visible text on both sides stayed in place) or `box_edges` (the bar is cut to the removed glyphs). `edgeOffsetPt` is `0` for a box drawn from the first pen position, or `1` for the same box 1 pt to the left, as Acrobat draws it. `context`, when present, is `email_localpart`, `salutation_name` or `org_member`. `sameWidthBars` lists other bars of the same normalized width (`±0.02 em` in the same font family). |
+| `measurement` | `{ method, widthPt, estChars, edgeOffsetPt, edge, context?, sameWidthBars? }`, or `null` when the width cannot be measured. `method` is `neighbours` (the visible text on both sides — or a justified paragraph's shared right margin — stayed in place) or `box_edges` (the bar is cut to the removed glyphs). `edgeOffsetPt` is `0` for a box drawn from the first pen position, or `1` for the same box 1 pt to the left, as Acrobat draws it. `context`, when present, is `email_localpart`, `email_address`, `salutation_name`, `org_member` or `mail_header`. `sameWidthBars` lists other bars of the same normalized width (`±0.02 em`, or `±1.5 pt` at the same font size on scans). |
 | `fits` | `{ tested, excludedByAlphabet, fitting, bits, phraseFitting?, tolerancePt, scale, calibrationSamples, wordlists }`, or `null`. The number of word-list entries (and two-word pairs in `phraseFitting` for 8+ character non-email spans) that would fit the width, never the entries themselves. |
 | `findings` | The bar's own findings. |
 
@@ -146,11 +147,13 @@ Each object in `bars` has these fields:
 
    Light text painted on the bar is a label. A `/Link` annotation with a `/URI` action left over the bar raises `LINK_UNDER_BAR`.
 3. **Width.** The width can be measured in two ways.
-   - **Neighbours:** when the visible text on both sides stayed where it was, the hidden text's width is the gap between the end of the left neighbour (or the left margin) and the start of the right one.
-   - **Box edges:** when the bar is cut to the removed glyphs, its own width is the text's width. The left edge then sits on the pen position, to the hundredth of a point, or 1 pt before it. The right edge sits 1 pt before the next glyph, give or take one 0.12-pt grid step.
-4. **Font.** The hidden text is measured in the line's own font, with its own widths. When the left side is a bold label (`**Von:**`) and the right side is regular text of the same size, the regular value font is chosen. The alphabet is taken from the glyph outlines of the embedded subset, not from the declared character map (with PDF noncharacters stripped). A subsetter keeps the full map; the outlines show what it really kept. A word with a letter the subset cannot draw cannot be the hidden text.
+   - **Neighbours:** when the visible text on both sides stayed where it was (or, except on scans, when a mid-paragraph bar reaches a justified paragraph's shared right margin), the hidden text's width is the gap between the end of the left neighbour (or left margin) and the start of the right neighbour (or justified right margin). A neighbour is no further from the bar than one space and some padding: a tab or a column gap is not hidden text. On a scan the neighbour may be print the OCR missed, such as the quotes and angle brackets round an address; it is found in the page's pixels, to about 1 pt.
+   - **Box edges:** when a vector bar is cut to the removed glyphs, its own width is the text's width. The left edge then sits on the pen position, to the hundredth of a point, or 1 pt before it. The right edge sits 1 pt before the next glyph, give or take one 0.12-pt grid step.
+
+   A bar that ends before the margin with nothing to measure between is no measurement: its length may be the text's or the redactor's choice. It gets the remark `BAR_LENGTH`, and none at all when at least two other such bars have the same length.
+4. **Font.** The hidden text is measured in the line's own font, with its own widths. When the left side is a bold label (`**Von:**`, `**From:**`), the regular value font of the same family and size (from the right side or from the page) is chosen. Empty-line bars fall back to an adjacent row's font or the page's body font. The alphabet is taken from the glyph outlines of the embedded subset, not from the declared character map (with PDF noncharacters stripped). A subsetter keeps the full map; the outlines show what it really kept. A word with a letter the subset cannot draw cannot be the hidden text.
 5. **Calibration.** Producers lay text out slightly off its nominal size: Word sets 11 pt text at 11.04 pt and measures it at 11. The audit fits a scale `k` to the page's own visible words in that font and size, and takes the tolerance from their spread: `max(0.15 pt, 3σ)`. It drops words that another font, a tab or a removal interrupts, and pairs far off the rest.
-6. **Fit count, context and correlation.** Single-word and multi-word entries are indexed per font and counted in `O(log M)`; ordered two-word pairs (`phraseFitting`) are counted in `O(M)` so multi-word prose clauses are distinguished from single-token gaps. Surrounding text (`@domain`, `Herr`/`Frau`/`Dr.`, or header org tags such as `Von: … EFV`) flags directory-constrained bars (`context`), and measurable bars of 4–30 characters within `±0.02 em` in the same font family are cross-referenced in `sameWidthBars`.
+6. **Fit count, context and correlation.** Single-word and multi-word entries are indexed per font and counted in `O(log M)`; ordered two-word pairs (`phraseFitting`) are counted in `O(M)` so multi-word prose clauses are distinguished from single-token gaps. Surrounding text (`@domain`, `<…>` / `mailto:`, salutations/titles, header org tags, or `From:`/`To:`/`Cc:` fields) flags directory-constrained bars (`context`), and measurable bars of 4–30 characters of matching width in the same font family are cross-referenced in `sameWidthBars`.
 
 ## Workflows
 
@@ -182,10 +185,10 @@ Branch on `code` and `severity`, never on the prose. `profile` alone answers "ho
 ## Limits
 
 - **Word lists and two-word pairs.** Beyond explicit entries in the word list, `phraseFitting` counts two-word combinations, not arbitrary three-or-more-word clauses, numbers or addresses. A width that no entry fits still leaks the length.
-- **No fit count on scans.** OCR positions are too rough to measure from.
+- **No fit count on scans.** OCR and pixel positions are too rough for it, so `fits` is omitted while width, character estimate, context and `sameWidthBars` are still reported.
 - **Horizontal text only.** Vertical and rotated text is not measured.
 - **Calibration needs words.** It needs at least five words in the bar's font and size on the page. Otherwise `k` is 1 and the tolerance is 0.24 pt.
-- **The font choice is a judgement.** Bold labels next to regular values on the same line prefer the regular font, and empty-line bars fall back to the page's body font, yet a line whose only remaining text is a bold heading with nothing to the right will still measure in that heading's weight. `line.font` says which one was used.
+- **The font choice is a judgement.** Bold `Label:` headers prefer the page's regular counterpart font and empty-line bars fall back to an adjacent row or the page's body font, yet a bold heading without a colon and nothing to the right will still measure in that heading's weight. `line.font` says which one was used.
 - **The producer path is a heuristic.** It reads producer strings and patterns. `unknown` is a common answer for files whose properties were removed.
 
 ## Code

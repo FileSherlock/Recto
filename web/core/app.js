@@ -207,22 +207,45 @@
         await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
       }
       // generated/default-document.json (written by the build) names the PDF
-      // in assets/pdfs/, if there is one. A document the user opens while it
-      // is still on its way wins: the startup one then stands down.
+      // in assets/pdfs/, if there is one (or ?doc=<same-origin-path> overrides it).
+      // A document the user opens while it is still on its way wins: the startup
+      // one then stands down.
       const userOpened = () => !!(state.currentFile || openDocument.turn);
+      const docParam = new URLSearchParams(window.location.search).get('doc');
+      const safeLocalUrl = u => typeof u === 'string' && u.length > 0 && !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(u);
+      let showedStartupLoader = false;
       try {
-        const resp = await fetch('generated/default-document.json', { cache: 'no-cache' });
-        const startup = resp.ok ? await resp.json() : null;
-        if (startup?.file && !userOpened()) {
-          const file = await fetch(`${startup.file}?v=${startup.v}`);
-          if (!file.ok) throw new Error(`${startup.file}: ${file.status}`);
+        let target = null;
+        if (safeLocalUrl(docParam)) {
+          const cleanName = decodeURIComponent(docParam.split('?')[0].split('#')[0]).split('/').filter(Boolean).pop() || 'Document';
+          target = { url: docParam, name: cleanName };
+        } else {
+          const resp = await fetch('generated/default-document.json', { cache: 'no-cache' });
+          const startup = resp.ok ? await resp.json() : null;
+          if (startup?.file) {
+            target = { url: `${startup.file}?v=${startup.v}`, name: startup.name || 'Sample document' };
+          }
+        }
+        if (target && !userOpened()) {
+          showedStartupLoader = true;
+          els.titleElem.textContent = target.name;
+          els.loader?.classList.remove('hidden');
+          els.placeholderText?.classList.add('hidden');
+          els.placeholder?.querySelector('.material-symbols-outlined')?.classList.add('hidden');
+
+          const file = await fetch(target.url);
+          if (!file.ok) throw new Error(`${target.url}: ${file.status}`);
           const blob = await file.blob();
           if (userOpened()) return;
-          state.hasPdf = true;
-          els.titleElem.textContent = startup.name || 'Sample document';
-          await openDocument(blob, startup.name, null);
+          state.hasPdf = /\.pdf$/i.test(target.name) || blob.type === 'application/pdf';
+          els.titleElem.textContent = target.name;
+          await openDocument(blob, target.name, null);
+          els.placeholder?.classList.add('hidden');
         }
       } catch (e) {
+        if (!e?.superseded && !userOpened() && showedStartupLoader) {
+          showNoDocument(`Could not open startup document: ${e.message}`);
+        }
         console.warn('Auto-load of the sample document failed:', e.message);
       }
 

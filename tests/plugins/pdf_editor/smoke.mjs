@@ -26,6 +26,30 @@ export async function exercise(page, doc, note) {
   if (looked && (!looked.opened || looked.moved || looked.changed || !looked.layerKept || looked.tool))
     throw new Error(`pdf_editor: looking at a line: ${JSON.stringify(looked)}`);
 
+  // a mark on a bar the page already has runs to the line's end in every mode;
+  // one on free paper keeps the mode chosen
+  const onBar = await page.evaluate(() => {
+    const T = window.RedactTool;
+    const bar = typeof utbState !== 'undefined' && utbState.boxes.find(b => b.page === 1 && b.type === 'redaction');
+    if (!T || !bar) return null;
+    const rect = { x: bar.x, y: bar.y, w: bar.w, h: bar.h };
+    const before = T.state.mode;
+    const modes = ['random', 'replace', 'line_end'].map(m => T.addMark(1, rect, m).mode);
+    T.setMode('random');
+    T.state.selectedId = T.state.marks[0].id;
+    document.getElementById('rt-mode-replace').click();
+    const kept = T.state.marks[0].mode;
+    const free = T.addMark(1, { x: 5, y: 5, w: 20, h: 10 }, 'random').mode;
+    T.clearMarks();
+    T.setMode(before);
+    return { modes, kept, free };
+  });
+  if (onBar) {
+    if (onBar.modes.some(m => m !== 'line_end') || onBar.kept !== 'line_end' || onBar.free !== 'random')
+      throw new Error(`redact_tool: a mark on a bar: ${JSON.stringify(onBar)}`);
+    note.push('mark on a bar runs to the line end');
+  }
+
   const check = await page.evaluate(async () => {
     const emb = typeof utbState !== 'undefined'
       ? utbState.boxes.find(b => b.page === 1 && b.type === 'embedded' && b.text.length > 4)

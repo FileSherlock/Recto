@@ -6,6 +6,8 @@ Marks words (single click) or regions (drag) for true PDF content-stream redacti
 2. **`"REDACTED"` (`replace`)** — replaces the removed text with `"REDACTED"` and reflows the remainder of the line in reading order.
 3. **`Random` (`random`)** — draws a bar of cryptographically randomized bucket width and shifts the remainder of the line to match.
 
+A mark on a bar that is already on the page (clicked, or dragged over) is always `Line end`, whatever the mode; while it is selected the other two are disabled. The old bar cannot be taken away — it is drawn on the page or burnt into the scan — so a shorter bar or a word in its place would still show its length.
+
 | File | Role |
 |---|---|
 | `web/plugins/redact_tool/redact-tool.js` | Word/line snapping, live SVG previews (`svg.rt-overlay-layer`), mode switching and `PDFEditor.registerSource` integration |

@@ -35,12 +35,15 @@ const NON_ORG = /^(?:CHF|EUR|USD|GBP|JPY|CNY|PDF|XML|CSV|ZIP|PNG|JPG|AG|SA|SARL|
 export function barContext(before, after) {
   const b = (before || '').normalize('NFKC'), a = (after || '').normalize('NFKC');
   if (/^\s*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(a)) return 'email_localpart';
-  if (/(?:^|[\s,;:(«„"'])(?:Herrn?|Frau|Mr\.?|Ms\.?|Mrs\.?|Mme\.?|M\.|Dr\.?|Prof\.?)\s*$/u.test(b)) return 'salutation_name';
+  if ((/<\s*$/.test(b) && /^\s*>/.test(a)) || /\bmailto:\s*$/i.test(b)) return 'email_address';
+  if (/(?:^|[\s,;:(«„"'])(?:Herrn?|Frau|Mr\.?|Ms\.?|Mrs\.?|Miss|Mme\.?|Mlle\.?|M\.|Dr\.?|Prof\.?|Hon\.?|Sen\.?|Rep\.?|Judge|Justice|Det\.?|Dear|Liebe[rn]?|Guten\s+Tag|Bonjour|Ch(?:er|ère))\s*$/u.test(b)) return 'salutation_name';
+  const isHeaderLabel = /(?:^|[\s;|])(?:Von|From|An|To|Cc|Bcc|Sent\s+by|Reply-To|Sender|À|De)\s*:\s*(?:["«„']\s*)?$/i.test(b);
   const orgMatch = a.match(/^\s*([A-ZÄÖÜ]{2,8})(?:[\s;,.)>]|$)/);
   if (orgMatch && !NON_ORG.test(orgMatch[1])) {
-    if (/(?:^|[\s;|])(?:Von|From|An|To|Cc|Bcc|À|De)\s*:\s*$/i.test(b) || /;\s*$/.test(b)) return 'org_member';
+    if (isHeaderLabel || /;\s*$/.test(b)) return 'org_member';
     if (!b.trim() && /^\s*[A-ZÄÖÜ]{2,6}\s*;?\s*$/.test(a)) return 'org_member';
   }
+  if (isHeaderLabel) return 'mail_header';
   return null;
 }
 
@@ -180,7 +183,10 @@ function findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots }) {
         const r = [bx + b.x0 / scale, by + b.y0 / scale, bx + (b.x1 + 1) / scale, by + (b.y1 + 1) / scale];
         if (!ok(r) || r[3] - r[1] > 60) continue;
         const dup = keptVector.some(v => overlapShare(v.rect, r) > 0.5);
-        if (!dup) bars.push({ source: 'raster', rect: r, pieces: [{ rect: r, seq: cover ? cover.seq + 0.5 : -1 }] });
+        if (dup) continue;
+        const left = inkBeside(gray, map, w, h, b, -1), right = inkBeside(gray, map, w, h, b, 1);
+        bars.push({ source: 'raster', rect: r, pieces: [{ rect: r, seq: cover ? cover.seq + 0.5 : -1 }],
+                    ink: { left: left === null ? null : bx + (left + 1) / scale, right: right === null ? null : bx + right / scale } });
       }
     } finally { pix.destroy(); }
   }
@@ -188,6 +194,42 @@ function findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots }) {
 
   bars.sort((a, b) => (Math.abs(a.rect[1] - b.rect[1]) > 3 ? a.rect[1] - b.rect[1] : a.rect[0] - b.rect[0]));
   return bars;
+}
+
+// The printed character next to a scanned bar, whether or not the OCR read it
+// (the quotes and angle brackets round an address often are not): the pixel
+// column its ink starts at going out from the bar, or null. A neighbouring bar,
+// an underline or a table's border is no character.
+function inkBeside(gray, map, w, h, bar, dir) {
+  const INK = 140, H = bar.y1 - bar.y0 + 1;
+  const rowsAt = x => { const rows = []; for (let y = bar.y0 + 1; y < bar.y1; y++) if (gray[y * w + x] < INK) rows.push(y); return rows; };
+  const edgeColumn = x => { for (let y = bar.y0 + 1; y < bar.y1; y++) if (gray[y * w + x] >= 250) return false; return true; };
+  let x = dir < 0 ? bar.x0 - 1 : bar.x1 + 1;
+  for (let k = 0; k < 3 && x >= 0 && x < w && edgeColumn(x); k++) x += dir;    // the bar's own soft edge
+  const from = x;
+  while (x >= 0 && x < w && Math.abs(x - from) <= 2 * H && !rowsAt(x).length) x += dir;
+  if (x < 0 || x >= w || Math.abs(x - from) > 2 * H) return null;
+  const near = x;
+  let width = 0, ink = 0, top = Infinity, bottom = -1, barPixels = 0;
+  for (; x >= 0 && x < w && width < H; x += dir, width++) {
+    const rows = rowsAt(x);
+    if (!rows.length) break;
+    ink += rows.length;
+    top = Math.min(top, rows[0]); bottom = Math.max(bottom, rows[rows.length - 1]);
+    for (const y of rows) if (map[y * w + x]) barPixels++;
+  }
+  const tall = bottom - top + 1;
+  if (barPixels > 0.5 * ink) return null;                                      // another bar
+  if (ink < 4 || tall < 2) return null;                                        // a speck
+  if (tall <= 3 && width > 0.5 * H) return null;                               // a rule
+  if (near === from && width < 3) {                                            // a rough edge, unless a second stroke follows (a quote)
+    let second = false;
+    for (let k = 0; k < 3 && !second; k++, x += dir) second = x >= 0 && x < w && rowsAt(x).length >= 2;
+    if (!second) return null;
+  }
+  const above = bar.y0 - 4, below = bar.y1 + 4;
+  if (tall >= H - 3 && above >= 0 && below < h && gray[above * w + near] < INK && gray[below * w + near] < INK) return null;   // a border
+  return near;
 }
 
 function overlapShare(a, b) {
@@ -241,10 +283,11 @@ const familyOf = name => fontKey(name).replace(SUBSET_TAG, '');
 const rootFamilyOf = name => familyOf(name).replace(/[-,](Bold|Italic|Light|Medium|Regular|Roman|PSMT|MT).*$/i, '').replace(/(PSMT|MT)$/i, '');
 
 // The page's text fonts by use, most used first: [{ font, size, count }].
-function fontUse(walk) {
+function fontUse(walk, scanPage = false) {
   const m = new Map();
+  const okMode = g => (scanPage ? g.mode !== 'clip' : (g.mode === 'fill' || g.mode === 'stroke'));
   for (const g of walk.glyphs) {
-    if (!g.horizontal || !(g.mode === 'fill' || g.mode === 'stroke') || isSpace(g.c)) continue;
+    if (!g.horizontal || !okMode(g) || isSpace(g.c)) continue;
     const key = `${fontKey(g.font)}|${g.size.toFixed(2)}`;
     const e = m.get(key);
     if (e) e.count++; else m.set(key, { font: g.font, size: g.size, count: 1 });
@@ -326,53 +369,91 @@ function analyzeBar(bar, ctx) {
     ? { count: overLinks.length, uriLength: Math.max(...overLinks.map(l => l.uriLength)), mailto: overLinks.some(l => l.mailto) }
     : null;
 
-  // the bar's text line: the baseline most band glyphs near it share
+  // sibling bars on the same row block neighbour search across them
+  const siblings = (ctx.pageBars || []).filter(ob => ob !== bar && ob.source !== 'redact_annotation'
+    && Math.min(ob.rect[3], y1) - Math.max(ob.rect[1], y0) >= 0.45 * Math.min(ob.rect[3] - ob.rect[1], h));
+  const leftStop = Math.max(-Infinity, ...siblings.filter(ob => ob.rect[2] <= x0 + 1).map(ob => ob.rect[2]));
+  const rightStop = Math.min(Infinity, ...siblings.filter(ob => ob.rect[0] >= x1 - 1).map(ob => ob.rect[0]));
+  const insideAnySibling = g => siblings.some(ob => center(g) > ob.rect[0] + 0.3 && center(g) < ob.rect[2] - 0.3);
+
+  // the bar's text line: the baseline most band glyphs near it share (or elsewhere on the row when a sibling bar intervenes)
   const textOf = g => (scanPage ? g.mode !== 'clip' : (g.mode === 'fill' || g.mode === 'stroke'));
-  const near = band.filter(g => textOf(g) && !inside(g) && g.x < x1 + 6 * g.size && g.x + g.adv > x0 - 6 * g.size && g.y >= y0 - 0.1 * g.size && g.y <= y1 + 0.35 * g.size);
+  const rowCandidates = band.filter(g => textOf(g) && !inside(g) && !insideAnySibling(g) && g.y >= y0 - 0.1 * g.size && g.y <= y1 + 0.35 * g.size);
+  const closeNear = rowCandidates.filter(g => g.x < x1 + 6 * g.size && g.x + g.adv > x0 - 6 * g.size);
+  const near = closeNear.length ? closeNear : rowCandidates;
   const baselines = new Map();
   for (const g of near) { const k = Math.round(g.y * 4) / 4; baselines.set(k, (baselines.get(k) || 0) + 1); }
   let baseline = null, best = 0;
   for (const [k, n] of baselines) if (n > best) { best = n; baseline = k; }
-  const line = baseline === null ? [] : band.filter(g => textOf(g) && !inside(g) && Math.abs(g.y - baseline) < 0.25 * g.size).sort((a, b) => a.x - b.x);
+  const line = baseline === null ? [] : band.filter(g => textOf(g) && !inside(g) && !insideAnySibling(g) && Math.abs(g.y - baseline) < 0.25 * g.size).sort((a, b) => a.x - b.x);
 
-  const left = [...line].reverse().find(g => center(g) < x0 + 0.5) || null;
-  const right = line.find(g => center(g) > x1 - 0.5) || null;
-  const leftWordGlyph = [...line].reverse().find(g => center(g) < x0 + 0.5 && !isSpace(g.c)) || null;
-  const rightWordGlyph = line.find(g => center(g) > x1 - 0.5 && !isSpace(g.c)) || null;
+  const left = [...line].reverse().find(g => center(g) < x0 + 0.5 && center(g) >= leftStop - 0.3) || null;
+  const right = line.find(g => center(g) > x1 - 0.5 && center(g) <= rightStop + 0.3) || null;
+  const leftWordGlyph = [...line].reverse().find(g => center(g) < x0 + 0.5 && center(g) >= leftStop - 0.3 && !isSpace(g.c)) || null;
+  const rightWordGlyph = line.find(g => center(g) > x1 - 0.5 && center(g) <= rightStop + 0.3 && !isSpace(g.c)) || null;
+  const ctxText = gs => gs.map(g => g.c).join('');
+  const beforeStr = ctxText(line.filter(g => center(g) < x0)).slice(-40);
+  const afterStr = ctxText(line.filter(g => center(g) > x1)).slice(0, 40);
 
   // the font the hidden text was set in: when the left side is a bold label
-  // («**Von:** ███ EFV», «**Cc:** ███@…») and the right side is regular/light
-  // of the same size, prefer the right value's font over the bold label's
+  // («**Von:** ███ EFV», «**From:** ███») prefer the regular value font over
+  // the bold label's (from the right side when present, else the page's regular
+  // counterpart of the same family and size)
   const usable = g => g && !isSpace(g.c) && ctx.fontAlphabetSize(g.font) > 3;
   let ref = null, fontFrom = null;
   if (usable(rightWordGlyph) && leftWordGlyph && isBoldFont(leftWordGlyph.font) && !isBoldFont(rightWordGlyph.font)
       && Math.abs(leftWordGlyph.size - rightWordGlyph.size) <= 1.5) {
     ref = rightWordGlyph;
     fontFrom = rightWordGlyph === right ? 'neighbour' : 'line';
-  } else {
+  } else if (leftWordGlyph && isBoldFont(leftWordGlyph.font) && !rightWordGlyph && /:\s*(?:["«„'<]\s*)?$/.test(beforeStr)) {
+    const reg = ctx.regularValueFont?.(leftWordGlyph) || null;
+    if (reg) { ref = { font: reg.font, size: leftWordGlyph.size, c: null }; fontFrom = 'page'; }
+  }
+  if (!ref) {
     ref = [left, right].find(usable) || [leftWordGlyph, rightWordGlyph].find(usable) || line.find(usable) || null;
     fontFrom = ref ? ((ref === left || ref === right) ? 'neighbour' : 'line') : null;
   }
   if (!ref) {
     const seed = left || right || line[0] || null;
-    const body = seed ? ctx.bodyFont(seed) : null;
+    const body = seed ? ctx.bodyFont(seed) : ctx.pageBodyFont?.(y0, y1, h);
     if (body) { ref = { font: body.font, size: body.size, c: null }; fontFrom = 'page'; }
     else if (seed) { ref = seed; fontFrom = 'neighbour'; }
   }
   const em = ref ? ref.size : h;
 
-  // anchors
+  // anchors: a neighbour is the text next to the bar only when no more than one
+  // space and the bar's own padding lie between them; a wider gap is a tab or a
+  // column, whose width must not be taken for hidden text
   let anchorL = null, anchorR = null;
+  const spaceEm = (ref && ctx.font(ref.font)?.chars?.get(' ')) / 1000 || 0.25;
+  const spaceGap = 0.6 * em + 1.2;
+  const glyphGap = Math.max(spaceGap, (spaceEm + 0.35) * em + 1.2);
   if (left) {
     const end = left.x + left.adv, gap = x0 - end;
-    if (gap <= 0.6 * em + 1.2 && gap >= -0.6 * em) anchorL = { kind: isSpace(left.c) ? 'space' : 'glyph', char: left.c, x: end, gapPt: round(gap) };
-  } else if (ctx.margins.length) {
+    const maxGap = isSpace(left.c) ? spaceGap : glyphGap;
+    if (gap <= maxGap && gap >= -0.6 * em) anchorL = { kind: isSpace(left.c) ? 'space' : 'glyph', char: left.c, x: end, gapPt: round(gap) };
+  } else if (leftStop === -Infinity && ctx.margins.length) {
     const m = ctx.margins.find(mx => Math.abs(x0 - mx) <= 1.5);
     if (m !== undefined) anchorL = { kind: 'margin', char: null, x: m, gapPt: round(x0 - m) };
   }
   if (right) {
     const gap = right.x - x1;
-    if (gap <= 0.6 * em + 1.2 && gap >= -0.6 * em) anchorR = { kind: isSpace(right.c) ? 'space' : 'glyph', char: right.c, x: right.x, gapPt: round(gap) };
+    const maxGap = isSpace(right.c) ? spaceGap : glyphGap;
+    if (gap <= maxGap && gap >= -0.6 * em) anchorR = { kind: isSpace(right.c) ? 'space' : 'glyph', char: right.c, x: right.x, gapPt: round(gap) };
+  } else if (!scanPage && rightStop === Infinity && anchorL && !hidden.length && ctx.justifiedRight) {   // OCR positions cannot tell justified lines from wrapped ones
+    const jr = ctx.justifiedRight(y0, y1, em, x1);
+    if (jr !== null && jr - anchorL.x >= 0.5 * em) {
+      anchorR = { kind: 'margin', char: null, x: jr, gapPt: round(jr - x1) };
+    }
+  }
+  // on a scan the print itself: a character the OCR missed between its last
+  // letter and the bar, or where it read none
+  if (bar.ink && h <= 1.9 * em) {
+    const { left: il, right: ir } = bar.ink;
+    if (il !== null && x0 - il <= spaceGap && (!anchorL || (anchorL.kind !== 'glyph' && il > anchorL.x)))
+      anchorL = { kind: 'ink', char: null, x: il, gapPt: round(x0 - il) };
+    if (ir !== null && ir - x1 <= spaceGap && (!anchorR || (anchorR.kind !== 'glyph' && ir < anchorR.x)))
+      anchorR = { kind: 'ink', char: null, x: ir, gapPt: round(ir - x1) };
   }
 
   // measurement
@@ -384,18 +465,26 @@ function analyzeBar(bar, ctx) {
       const off = [0, 1].find(o => Math.abs(d - o) < 0.03);
       if (off !== undefined) { offsetPt = off; edge = 'left'; }
     }
-    if (offsetPt === null && anchorR) {
+    if (offsetPt === null && anchorR && anchorR.kind !== 'margin') {
       const d = anchorR.x - x1;
       const off = Math.abs(d) < 0.03 ? 0 : Math.abs(d - 1) <= 0.15 ? 1 : undefined;
       if (off !== undefined) { offsetPt = off; edge = 'right'; }
     }
     if (offsetPt !== null && !method) { method = 'box_edges'; widthPt = x1 - x0; }
   }
-  const fitsBar = offsetPt !== null && method === 'neighbours' && Math.abs((anchorR.x - offsetPt) - x1) < 0.3;
+  // A bar that stops well short of the text column's right margin (or before a
+  // sibling bar on the same row), with nothing to measure between: its length
+  // may be the text's or the redactor's choice. That is no measurement, only a
+  // remark (BAR_LENGTH).
+  let ownLength = false;
+  if (!method && !hidden.length && !design && bar.source !== 'redact_annotation') {
+    const rightLim = ctx.rightLimit ? ctx.rightLimit(em) : (walk.bounds[0] + walk.width - 54 - 1.5 * em);
+    const marginAligned = rightStop === Infinity && x1 >= walk.bounds[0] + 0.45 * walk.width
+      && (ctx.pageBars || []).some(ob => ob !== bar && Math.abs(ob.rect[2] - x1) <= 1.0 && Math.abs(ob.rect[0] - x0) >= 8);
+    ownLength = !marginAligned && ((x1 < rightLim && (x1 - x0) < 0.62 * walk.width) || rightStop < Infinity);
+  }
+  const fitsBar = offsetPt !== null && method === 'neighbours' && anchorR.kind !== 'margin' && Math.abs((anchorR.x - offsetPt) - x1) < 0.3;
 
-  const ctxText = (gs) => gs.map(g => g.c).join('');
-  const beforeStr = ctxText(line.filter(g => center(g) < x0)).slice(-40);
-  const afterStr = ctxText(line.filter(g => center(g) > x1)).slice(0, 40);
   const context = (!hidden.length && widthPt && !design) ? barContext(beforeStr, afterStr) : null;
 
   // the font's widths and alphabet
@@ -430,7 +519,7 @@ function analyzeBar(bar, ctx) {
     if (lead && trail) variants.push(2 * space);
     const scale = cal.k * ref.size / 1000;
     const index = ctx.wordIndex(ref.font, widths, alphabet);
-    const allowPhrases = context !== 'email_localpart' && (estChars ?? 0) >= 8;
+    const allowPhrases = context !== 'email_localpart' && context !== 'email_address' && (estChars ?? 0) >= 8;
     const c = countFitting(index, widthPt, scale, space, variants, tol, allowPhrases);
     fits = {
       tested: c.tested, excludedByAlphabet: c.excluded, fitting: c.fitting,
@@ -473,11 +562,12 @@ function analyzeBar(bar, ctx) {
     _rawWidthPt: widthPt,
     _offsetPt: offsetPt,
     _context: context,
+    _ownLength: ownLength,
     _lang: lang,
   };
 }
 
-function finalizeBarFindings(b, sameWidthBars) {
+function finalizeBarFindings(b, sameWidthBars, uniform) {
   const lang = b._lang;
   const findings = [];
   if (b.hiddenText) findings.push(finding('TEXT_UNDER_BAR', b.hiddenText, { lang }));
@@ -512,6 +602,8 @@ function finalizeBarFindings(b, sameWidthBars) {
   }
   if (!b.hiddenText && b._offsetPt !== null && !b.design && (b._fitsBar || b.measurement?.method === 'box_edges'))
     findings.push(finding('BAR_FITS_TEXT', { widthPt: b.widthPt, offsetPt: b._offsetPt || null }, { lang }));
+  // bars of one length are what the fix asks for: they say nothing
+  if (b._ownLength && !uniform) findings.push(finding('BAR_LENGTH', { widthPt: b.widthPt }, { lang }));
   findings.sort((a, c) => rank(a.severity) - rank(c.severity));
   b.findings = findings;
   b.risk = b.design ? 'info' : (findings.length ? worst(findings.map(f => f.severity)) : 'low');
@@ -519,51 +611,94 @@ function finalizeBarFindings(b, sameWidthBars) {
   delete b._rawWidthPt;
   delete b._offsetPt;
   delete b._context;
+  delete b._ownLength;
   delete b._lang;
 }
 
-// Left margins a page's lines start at (three lines or more).
-function marginsOf(walk) {
-  const firsts = new Map();
+// Horizontal line extents on a page: [{ y, xMin, xMax }].
+function lineExtentsOf(walk, scanPage = false) {
   const lines = new Map();
+  const okMode = g => (scanPage ? g.mode !== 'clip' : (g.mode === 'fill' || g.mode === 'stroke'));
   for (const g of walk.glyphs) {
-    if (!g.horizontal || !(g.mode === 'fill' || g.mode === 'stroke')) continue;
+    if (!g.horizontal || !okMode(g) || isSpace(g.c)) continue;
     const k = Math.round(g.y * 2) / 2;
+    const end = g.x + g.adv;
     const cur = lines.get(k);
-    if (cur === undefined || g.x < cur) lines.set(k, g.x);
+    if (!cur) lines.set(k, { y: k, xMin: g.x, xMax: end });
+    else { if (g.x < cur.xMin) cur.xMin = g.x; if (end > cur.xMax) cur.xMax = end; }
   }
-  for (const x of lines.values()) { const k = Math.round(x * 2) / 2; firsts.set(k, (firsts.get(k) || 0) + 1); }
+  return [...lines.values()].sort((a, b) => a.y - b.y);
+}
+
+// Left margins a page's lines start at (three lines or more).
+function marginsOf(walk, scanPage = false) {
+  const firsts = new Map();
+  const lines = lineExtentsOf(walk, scanPage);
+  for (const l of lines) { const k = Math.round(l.xMin * 2) / 2; firsts.set(k, (firsts.get(k) || 0) + 1); }
   return [...firsts.entries()].filter(([, n]) => n >= 3).map(([x]) => {
-    const xs = [...lines.values()].filter(v => Math.abs(v - x) <= 0.5);
+    const xs = lines.map(l => l.xMin).filter(v => Math.abs(v - x) <= 0.5);
     return Math.min(...xs);
   });
 }
 
-// Text in earlier versions of the file where bars are now.
+function glyphsInRects(glyphs, rects) {
+  return glyphs.filter(g => !isSpace(g.c) && g.mode !== 'clip' && rects.some(r => {
+    const cx = g.x + g.adv / 2, cy = g.y - 0.3 * g.size;
+    return cx > r[0] + 0.3 && cx < r[2] - 0.3 && cy > r[1] - 0.5 && cy < r[3] + 0.5;
+  }));
+}
+
+function glyphMultiset(glyphs) {
+  const m = new Map();
+  for (const g of glyphs) {
+    const k = `${g.c}|${Math.round(g.x)}|${Math.round(g.y)}`;
+    m.set(k, (m.get(k) || 0) + 1);
+  }
+  return m;
+}
+
+// Text in earlier versions of the file where bars are now (excluding any
+// characters still present under those bars in the latest version, and taking
+// the per-page maximum rather than double-counting across multiple revisions).
 function priorRevisionText(mupdf, bytes, marks, barsByPage) {
   const ends = marks.eofEnds.slice(0, -1);
-  let characters = 0;
-  const pages = new Set();
+  const maxPerPage = new Map();
   for (const end of ends) {
     let old;
     try { old = openPdf(mupdf, bytes.subarray(0, end)); } catch { continue; }
     try {
-      for (const [pn, rects] of barsByPage) {
+      for (const [pn, entry] of barsByPage) {
         if (pn > old.countPages()) continue;
+        const rects = Array.isArray(entry) ? entry : entry.rects;
+        const present = Array.isArray(entry) ? null : entry.present;
         let page;
         try {
           page = old.loadPage(pn - 1);
           const w = walkPage(mupdf, page);
-          const n = w.glyphs.filter(g => !isSpace(g.c) && g.mode !== 'clip' && rects.some(r => {
-            const cx = g.x + g.adv / 2, cy = g.y - 0.3 * g.size;
-            return cx > r[0] + 0.3 && cx < r[2] - 0.3 && cy > r[1] - 0.5 && cy < r[3] + 0.5;
-          })).length;
-          if (n) { characters += n; pages.add(pn); }
+          const hits = glyphsInRects(w.glyphs, rects);
+          let n = 0;
+          if (!present || !present.size) {
+            n = hits.length;
+          } else {
+            const rem = new Map(present);
+            for (const g of hits) {
+              const k = `${g.c}|${Math.round(g.x)}|${Math.round(g.y)}`;
+              const c = rem.get(k) || 0;
+              if (c > 0) rem.set(k, c - 1);
+              else n++;
+            }
+          }
+          if (n > (maxPerPage.get(pn) || 0)) maxPerPage.set(pn, n);
         } catch { /* a page the old version cannot show */ } finally { page?.destroy(); }
       }
     } finally { old.destroy(); }
   }
-  return { characters, pages: [...pages].sort((a, b) => a - b) };
+  let characters = 0;
+  const pages = [];
+  for (const [pn, n] of [...maxPerPage.entries()].sort((a, b) => a[0] - b[0])) {
+    if (n > 0) { characters += n; pages.push(pn); }
+  }
+  return { characters, pages };
 }
 
 // ── the whole audit ─────────────────────────────────────────────────────────
@@ -577,16 +712,69 @@ export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang =
     mupdf, hb, bytes, pages, lang, deep: !fast,
     onPage: ({ number, page, walk, kind, redactAnnots, linkAnnots, fonts }) => {
       const found = findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots });
+      const scanPage = kind.startsWith('scan');
       let use = null;
-      const alphabetSize = name => { const rec = fonts.get(fontKey(name)); return rec ? alphabetOf(rec).size : Infinity; };
+      const getUse = () => (use ??= fontUse(walk, scanPage).filter(u => alphabetSize(u.font) > 3));
+      const alphabetSize = name => {
+        const rec = fonts.get(fontKey(name));
+        if (!rec || (!rec.embedded && !rec.chars.size && !rec.inked)) return Infinity;
+        return alphabetOf(rec).size;
+      };
+      const pageLines = lineExtentsOf(walk, scanPage);
+      const margins = marginsOf(walk, scanPage);
+      const [bx] = walk.bounds;
+      const lineRights = pageLines.map(l => l.xMax).sort((a, b) => a - b);
+      const observedRight = lineRights.length
+        ? lineRights[Math.min(lineRights.length - 1, Math.floor(lineRights.length * 0.9))]
+        : 0;
+      const colRight = observedRight >= bx + 0.30 * walk.width
+        ? observedRight
+        : (bx + walk.width - 72);
+
       const ctx = {
-        number, walk, kind, lang, words, wordlistNames, linkAnnots, noContext, margins: marginsOf(walk),
+        number, walk, kind, lang, words, wordlistNames, linkAnnots, noContext, margins, pageBars: found,
         font: name => fonts.get(fontKey(name)) ?? null,
         fontAlphabetSize: alphabetSize,
         bodyFont: seed => {
-          use ??= fontUse(walk).filter(u => alphabetSize(u.font) > 3);
-          const near = u => Math.abs(u.size - seed.size) <= 0.05 * seed.size;
-          return use.find(u => near(u) && familyOf(u.font) === familyOf(seed.font)) || use.find(near) || null;
+          const list = getUse();
+          const near = u => Math.abs(u.size - seed.size) <= 0.08 * seed.size;
+          return list.find(u => near(u) && familyOf(u.font) === familyOf(seed.font)) || list.find(near) || null;
+        },
+        regularValueFont: seed => {
+          const list = getUse();
+          const near = u => Math.abs(u.size - seed.size) <= 1.0;
+          const fam = rootFamilyOf(seed.font);
+          return list.find(u => !isBoldFont(u.font) && near(u) && rootFamilyOf(u.font) === fam) || null;
+        },
+        pageBodyFont: (y0, y1, barH) => {
+          const okMode = g => (scanPage ? g.mode !== 'clip' : (g.mode === 'fill' || g.mode === 'stroke'));
+          const yMid = (y0 + y1) / 2;
+          let adj = null, bestDy = Infinity;
+          for (const g of walk.glyphs) {
+            if (!g.horizontal || !okMode(g) || isSpace(g.c) || alphabetSize(g.font) <= 3) continue;
+            const dy = Math.abs((g.y - 0.35 * g.size) - yMid);
+            if (dy <= 1.8 * barH && dy < bestDy) { bestDy = dy; adj = g; }
+          }
+          if (adj) return { font: adj.font, size: adj.size };
+          const list = getUse();
+          return list.find(u => u.size >= 0.55 * barH && u.size <= 1.45 * barH) || list[0] || null;
+        },
+        rightLimit: em => Math.min(colRight, bx + walk.width - 54) - 1.5 * em,
+        justifiedRight: (y0, y1, em, x1) => {
+          const yMid = (y0 + y1) / 2;
+          const nearby = pageLines.filter(l => Math.abs(l.y - yMid) <= 6 * em && Math.abs(l.y - yMid) >= 0.6 * em && l.xMax >= bx + 0.62 * walk.width);
+          if (nearby.length < 3) return null;
+          let bestEdge = null, bestCount = 0;
+          for (const l of nearby) {
+            const c = nearby.filter(o => Math.abs(o.xMax - l.xMax) <= 1.2).length;
+            if (c > bestCount) { bestCount = c; bestEdge = median(nearby.filter(o => Math.abs(o.xMax - l.xMax) <= 1.2).map(o => o.xMax)); }
+          }
+          if (bestCount < 3 || bestEdge === null) return null;
+          if (x1 < bestEdge - 2.5 * em || x1 > bestEdge + 3.0) return null;
+          // Must not be the ragged final line of the paragraph: check for a normal continuation line directly below
+          const leftCol = margins[0] ?? median(nearby.map(l => l.xMin));
+          const hasNextInPara = pageLines.some(l => l.y > y1 && l.y - y1 <= 2.1 * em && (leftCol == null || Math.abs(l.xMin - leftCol) <= 3.0));
+          return hasNextInPara ? bestEdge : null;
         },
         calibration: (name, size, widths) => {
           const key = `${number}|${fontKey(name)}|${size.toFixed(3)}`;
@@ -601,11 +789,14 @@ export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang =
       };
       found.forEach((bar, i) => bars.push({ id: `p${number}_b${i + 1}`, ...analyzeBar(bar, ctx) }));
       const rects = found.filter(b => b.source !== 'redact_annotation').map(b => b.rect);
-      if (rects.length) barsByPage.set(number, rects);
+      if (rects.length) {
+        const present = glyphMultiset(glyphsInRects(walk.glyphs, rects));
+        barsByPage.set(number, { rects, present });
+      }
     },
   });
 
-  // Cross-bar normalized width correlation (same font family, 4..30 chars, within ±0.02 em)
+  // Cross-bar normalized width correlation (same font family, 4..30 chars, within ±0.02 em or ±1.5 pt on scans at equal size)
   const measurable = bars.filter(b => !b.hiddenText && !b.design && b.measurement && b.line?.sizePt > 0
                                       && b.measurement.estChars >= 4 && b.measurement.estChars <= 30);
   const sameMap = new Map();
@@ -619,11 +810,15 @@ export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang =
       const b = measurable[j];
       if (rootFamilyOf(b.line.font) !== famA) continue;
       const emB = b._rawWidthPt / (b.line.sizePt * (b.fits?.scale || 1));
-      if (Math.abs(emA - emB) <= 0.02) peers.push(b.id);
+      const boxTol = (a.source === 'raster' || b.source === 'raster') ? 1.5 : 0.25;
+      const samePtAtSize = Math.abs(a.line.sizePt - b.line.sizePt) <= 0.6 && Math.abs(a._rawWidthPt - b._rawWidthPt) <= boxTol;
+      if (Math.abs(emA - emB) <= 0.02 || samePtAtSize) peers.push(b.id);
     }
     if (peers.length) sameMap.set(a.id, peers.slice(0, 10));
   }
-  for (const b of bars) finalizeBarFindings(b, sameMap.get(b.id) || null);
+  const uniform = new Set(bars.filter(a => a._ownLength
+    && bars.filter(b => b !== a && b._ownLength && Math.abs(a.widthPt - b.widthPt) <= 1.5).length >= 2));
+  for (const b of bars) finalizeBarFindings(b, sameMap.get(b.id) || null, uniform.has(b));
 
   const redactCount = result.annotations.find(a => a.subtype === 'Redact')?.count ?? 0;
   result.redactor = redactorTool({

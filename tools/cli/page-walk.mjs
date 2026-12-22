@@ -124,13 +124,14 @@ export function walkPage(mupdf, page, { annotations = true } = {}) {
 }
 
 // A page's kind, from what it paints: text, scan (one image over nearly all
-// of it), scan with an invisible OCR layer, …
+// of it), scan with an invisible OCR layer (even when a short visible Bates
+// number or footer stamp was added on top), …
 export function pageKind(walk) {
   const area = walk.width * walk.height;
   const cover = walk.images.some(im => !im.mask && (im.rect[2] - im.rect[0]) * (im.rect[3] - im.rect[1]) >= 0.85 * area);
   const visible = walk.glyphs.filter(g => g.mode === 'fill' || g.mode === 'stroke').length;
   const invisible = walk.glyphs.filter(g => g.mode === 'invisible' || g.mode === 'clip').length;
-  if (cover && invisible && !visible) return 'scan_ocr';
+  if (cover && invisible && (!visible || (visible <= 80 && invisible >= 4 * visible))) return 'scan_ocr';
   if (cover && visible) return 'scan_text';
   if (cover) return 'scan';
   if (visible) return 'text';

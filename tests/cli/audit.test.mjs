@@ -282,3 +282,71 @@ test('J/K: modular redactor fingerprinting (Acrobat low bar + Pdftools wspe) and
     assert.equal(tp.summary.widthIntact, true);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('L: Bates-stamped scan with OCR keeps scan_with_ocr, avoids false PRIOR_REVISION_TEXT, and takes no bar for a measurement', () => {
+  const r = audit(fx.batesStampedScanHeaderBars());
+  assert.deepEqual(r.result.pages.kinds, { scan_ocr: 1 });
+  assert.equal(r.result.producer.path, 'scan_with_ocr');
+  assert.ok(doc(r, 'OCR_LAYER'));
+  assert.equal(doc(r, 'PRIOR_REVISION_TEXT'), undefined, 'persistent OCR noise char from rev 1 was not removed in rev 2');
+  assert.equal(r.bars.length, 3);
+  // nothing printed to the bars' right: their length is a remark, no measurement
+  for (const b of r.bars.slice(0, 2)) {
+    assert.equal(b.measurement, null);
+    assert.equal(b.risk, 'low');
+    assert.deepEqual(codes(b.findings), ['BAR_LENGTH']);
+  }
+  assert.equal(r.bars[2].hiddenText.characters, 1);
+});
+
+test('M: bold header label at end of line resolves page regular value font instead of bold label subset', () => {
+  const r = audit(fx.boldHeaderLineEnd());
+  assert.equal(r.bars.length, 1);
+  const b = r.bars[0];
+  assert.equal(b.line.font.endsWith('+Arial'), true, `expected regular Arial, got ${b.line.font}`);
+  assert.equal(b.line.fontFrom, 'page');
+  assert.equal(b.measurement.context, 'mail_header');
+  assert.equal(b.risk, 'high');
+});
+
+test('N: mid-paragraph bar extended to a justified paragraph right margin still leaks exact width; new contexts match', () => {
+  const r = audit(fx.justifiedParagraphLineEnd());
+  assert.equal(r.bars.length, 1);
+  const b = r.bars[0];
+  assert.equal(b.anchors.right?.kind, 'margin');
+  assert.equal(b.measurement?.method, 'neighbours');
+  assert.equal(b.measurement?.context, 'salutation_name');
+  assert.equal(b.risk, 'high');
+
+  assert.equal(barContext('From: Jane <', '>'), 'email_address');
+  assert.equal(barContext('Contact mailto:', ''), 'email_address');
+  assert.equal(barContext('Dear ', ','), 'salutation_name');
+  assert.equal(barContext('From: ', ''), 'mail_header');
+});
+
+test('O: bars of one length over whole fields, as the fix asks for, raise nothing', () => {
+  const r = audit(fx.uniformFieldBars());
+  assert.equal(r.bars.length, 3);
+  for (const b of r.bars) { assert.equal(b.measurement, null); assert.equal(b.risk, 'low'); assert.deepEqual(codes(b.findings), []); }
+  assert.equal(r.summary.overall, 'low');
+});
+
+test('P: a tab between a label and the bar is no part of the hidden text', () => {
+  const r = audit(fx.tabbedField());
+  assert.equal(r.bars.length, 1);
+  assert.equal(r.bars[0].measurement, null);
+  assert.equal(r.bars[0].fits, null);
+  assert.equal(r.bars[0].risk, 'low');
+});
+
+test('Q: quotes printed round a scanned bar fix its text at both ends, though the OCR missed them', () => {
+  const r = audit(fx.quotedScanBar());
+  const [quoted, open, boxed] = r.bars;
+  assert.equal(r.bars.length, 3);
+  assert.equal(quoted.measurement.method, 'neighbours');
+  assert.deepEqual([quoted.anchors.left.kind, quoted.anchors.right.kind], ['ink', 'ink']);
+  assert.ok(Math.abs(quoted.measurement.widthPt - 114) <= 1.6, `${quoted.measurement.widthPt} pt`);
+  assert.equal(quoted.risk, 'high');
+  assert.equal(open.measurement, null, 'a quote on one side only');
+  assert.equal(boxed.measurement, null, 'the borders of a table cell are no text');
+});

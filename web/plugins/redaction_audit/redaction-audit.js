@@ -40,8 +40,10 @@
       pairsTag: n => `${n.toLocaleString('en-US')} 2w`,
       contextLabels: {
         email_localpart: 'email @domain',
+        email_address: 'email address',
         salutation_name: 'after salutation',
         org_member: 'header + org',
+        mail_header: 'mail header',
       },
       sameWidth: 'same width:',
       redactorPrefix: 'Redacted with:',
@@ -76,8 +78,10 @@
       pairsTag: n => `${n.toLocaleString('de-CH')} 2W`,
       contextLabels: {
         email_localpart: 'E-Mail @Domain',
+        email_address: 'E-Mail-Adresse',
         salutation_name: 'nach Anrede',
         org_member: 'Kopfzeile + Amt',
+        mail_header: 'Kopfzeile',
       },
       sameWidth: 'gleiche Breite:',
       redactorPrefix: 'Geschwärzt mit:',
@@ -267,7 +271,7 @@
       await ensureWorker();
       if (seq !== raState.runSeq || state.docHash !== targetHash) return null;
       const copy = rawBuf.slice(0);
-      const fileName = state.currentFile?.name || 'document.pdf';
+      const fileName = currentDocName();
       const report = await workerRequest({ type: 'audit', bytes: copy, fileName, lang: targetLang, pages }, [copy]);
       if (seq !== raState.runSeq || state.docHash !== targetHash) return null;
 
@@ -657,6 +661,10 @@
 
   // ── Export JSON report ──────────────────────────────────────────────────
 
+  function currentDocName() {
+    return state.currentFile?.name || Doc.info?.default_filename || 'document.pdf';
+  }
+
   function exportReportJson() {
     const rep = raState.report;
     if (!rep) return;
@@ -665,7 +673,7 @@
     const out = { ...rep, pages: pagesClean };
     const blob = new Blob([JSON.stringify(out, null, 2) + '\n'], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const base = (state.currentFile?.name || 'document').replace(/\.[^.]+$/, '');
+    const base = currentDocName().replace(/\.[^.]+$/, '');
     const a = document.createElement('a');
     a.href = url;
     a.download = `${base}-redaction-audit.json`;
@@ -787,7 +795,7 @@
     if (!hasPdfHeader(rawBuf)) return null;
     await ensureWorker();
     const copy = rawBuf.slice(0);
-    const fileName = state.currentFile?.name || 'document.pdf';
+    const fileName = currentDocName();
     return workerRequest({ type: 'triage', bytes: copy, fileName, lang, pages }, [copy]);
   }
 

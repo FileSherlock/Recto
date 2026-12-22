@@ -142,12 +142,22 @@
   }
 
   if (typeof PDFHooks !== 'undefined') {
-    // Reset on document:opening (before page 1 of the new document renders)
+    // Reset on document:opening (before page 1 of the new document renders);
+    // viewer:clear also fires on every page turn, so only clear when no doc is open.
     PDFHooks.on('document:opening', resetState);
-    PDFHooks.on('viewer:clear', resetState);
+    PDFHooks.on('viewer:clear', () => {
+      if (typeof state === 'undefined' || !state.numPages) resetState();
+    });
     PDFHooks.on('page:rendered', d => {
       const p = d?.pageNum ?? d?.page ?? (typeof state !== 'undefined' ? state.currentPage : 1);
       detectPage(p);
+    });
+    PDFHooks.on('document:loaded', async () => {
+      if (typeof utbState === 'undefined') return;
+      if (utbState.boxes.some(b => b.type === 'redaction' && b.vectorSource)) {
+        if (typeof utbConnectRedactionsToLines === 'function') await utbConnectRedactionsToLines();
+        if (typeof calculateAllWidths === 'function') calculateAllWidths();
+      }
     });
     PDFHooks.on('redactions:connected', yieldSupersededBoxes);
   }

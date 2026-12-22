@@ -250,8 +250,177 @@ export const pdftoolsWspeRedaction = () => {
   return save(doc);
 };
 
+// L: a scanned page with short burnt-in mail-header bars, an invisible post-redaction
+// OCR layer (including 1 OCR noise char already inside bar 3), and a visible 12-char
+// Bates number added in an incremental save.
+export const batesStampedScanHeaderBars = () => {
+  const font = arial();
+  const doc = new mupdf.PDFDocument();
+  const res = doc.newDictionary();
+  const fonts = doc.newDictionary();
+  fonts.put('F1', doc.addFont(font));
+  res.put('Font', fonts);
+  const burnt = [
+    [115, 72, 225, 84],   // From: [110 pt tight bar]
+    [115, 88, 225, 100],  // To:   [110 pt tight bar] (same width)
+    [115, 104, 205, 116], // Cc:   [90 pt bar with 1 persistent OCR noise char]
+  ];
+  const imgDict = doc.newDictionary();
+  imgDict.put('Type', doc.newName('XObject'));
+  imgDict.put('Subtype', doc.newName('Image'));
+  imgDict.put('Width', doc.newInteger(595));
+  imgDict.put('Height', doc.newInteger(842));
+  imgDict.put('BitsPerComponent', doc.newInteger(8));
+  imgDict.put('ColorSpace', doc.newName('DeviceGray'));
+  const px = new Uint8Array(595 * 842).fill(255);
+  for (const [x0, y0, x1, y1] of burnt)
+    for (let y = y0; y < y1; y++) px.fill(0, y * 595 + x0, y * 595 + x1);
+  const xo = doc.newDictionary();
+  xo.put('Im0', doc.addRawStream(px, imgDict));
+  res.put('XObject', xo);
+
+  const hex = s => [...s].map(c => font.encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('');
+  const ocrLines = [
+    [72, 842 - 82, 'From: '],
+    [72, 842 - 98, 'To: '],
+    [72, 842 - 114, 'Cc: '],
+    [130, 842 - 114, '|'],
+    [72, 842 - 142, 'Sehr geehrte Damen und Herren, wir bestätigen den Eingang des Schreibens.'],
+    [72, 842 - 158, 'Für Rückfragen stehen wir Ihnen jederzeit gerne schriftlich zur Verfügung.'],
+  ];
+  const ocrStream = ocrLines.map(([x, y, s]) => `BT 3 Tr /F1 11 Tf 1 0 0 1 ${x} ${y} Tm <${hex(s)}> Tj ET`).join(' ');
+  doc.insertPage(-1, doc.addPage(BOX, 0, res, `q 595 0 0 842 0 0 cm /Im0 Do Q ${ocrStream}`));
+  const rev1 = save(doc);
+
+  // Revision 2 (incremental): append a visible 12-char Bates footer stamp without removing any text
+  const d2 = reopen(rev1);
+  const pageObj = d2.findPage(0);
+  const stampStream = d2.addStream(` BT 0 Tr /F1 9 Tf 1 0 0 1 480 28 Tm <${hex('BATES0000001')}> Tj ET`);
+  const prevContents = pageObj.get('Contents');
+  const arr = d2.newArray();
+  if (prevContents.isArray()) {
+    for (let i = 0; i < prevContents.length; i++) arr.push(prevContents.get(i));
+  } else {
+    arr.push(prevContents);
+  }
+  arr.push(stampStream);
+  pageObj.put('Contents', arr);
+  return save(d2, 'incremental');
+};
+
+// M: bold header label («**Von:** ███») at the end of line 1 with nothing to its
+// right, while body lines on the page use regular Arial 11 pt.
+export const boldHeaderLineEnd = () => {
+  const reg = arial(), bold = arialBold();
+  const doc = new mupdf.PDFDocument();
+  const res = doc.newDictionary();
+  const fonts = doc.newDictionary();
+  fonts.put('F1', doc.addFont(reg));
+  fonts.put('F2', doc.addFont(bold));
+  res.put('Font', fonts);
+  const hex = (f, s) => [...s].map(c => f.encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('');
+  const stream = [
+    'BT 14 TL 72 760 Td',
+    `/F2 11 Tf <${hex(bold, 'Von: ')}> Tj /F1 11 Tf <${hex(reg, 'Zoe Quax')}> Tj T*`,
+    `/F1 11 Tf <${hex(reg, 'Mit freundlichen Grüssen aus Basel und Dank für den Bericht.')}> Tj`,
+    'ET',
+  ].join(' ');
+  doc.insertPage(-1, doc.addPage(BOX, 0, res, stream));
+  doc.subsetFonts();
+  const d2 = reopen(save(doc));
+  const p = d2.loadPage(0);
+  const q = p.search('Zoe Quax')[0][0];
+  const r = [Math.min(q[0], q[4]), Math.min(q[1], q[3]), Math.max(q[2], q[6]), Math.max(q[5], q[7])];
+  p.destroy();
+  const out = redact(d2, { boxes: [r] });
+  out.subsetFonts();
+  return save(out);
+};
+
+// N: a justified paragraph whose lines all end at x = 500 pt, with a mid-paragraph
+// bar on line 2 extended to x = 500 pt (Line-end mode) while line 3 continues the paragraph.
+export const justifiedParagraphLineEnd = () => {
+  const reg = arial();
+  const doc = new mupdf.PDFDocument();
+  const res = doc.newDictionary();
+  const fonts = doc.newDictionary();
+  fonts.put('F1', doc.addFont(reg));
+  res.put('Font', fonts);
+  const hex = s => [...s].map(c => reg.encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('');
+  const widthOf = s => [...s].reduce((sum, c) => sum + reg.advanceGlyph(reg.encodeCharacter(c.codePointAt(0)), 0) * 11, 0);
+  const justifiedLine = (yPdf, leftStr, rightStr, targetEnd = 500) => {
+    const rx = targetEnd - widthOf(rightStr);
+    return `BT /F1 11 Tf 1 0 0 1 72 ${yPdf} Tm <${hex(leftStr)}> Tj 1 0 0 1 ${rx.toFixed(3)} ${yPdf} Tm <${hex(rightStr)}> Tj ET`;
+  };
+  const prefix2 = 'Wir informieren heute zeitnah unseren zuständigen Abteilungsleiter Herrn ';
+  const stream = [
+    justifiedLine(760, 'Dieser erste Absatz ist im Blocksatz gesetzt und reicht genau bis zum', 'Rand.'),
+    `BT /F1 11 Tf 1 0 0 1 72 746 Tm <${hex(prefix2)}> Tj ET`,
+    justifiedLine(732, 'Auch diese dritte Zeile setzt den laufenden Absatz bündig fort bis zum', 'Rand.'),
+    justifiedLine(718, 'Ebenso schliesst die vierte Zeile exakt an derselben rechten Kante am', 'Rand.'),
+  ].join(' ');
+  const barX0 = 72 + widthOf(prefix2);
+  const bar = box([barX0, 842 - 746 - 10, 500, 842 - 746 + 2]);
+  doc.insertPage(-1, doc.addPage(BOX, 0, res, `${stream} ${bar}`));
+  doc.subsetFonts();
+  return save(doc);
+};
+
+// A page of Arial 11 pt lines [x, y (up), text], with black boxes [x0, y0, x1, y1] (y up).
+function linesAndBars(items, bars) {
+  const font = arial();
+  const doc = new mupdf.PDFDocument();
+  const res = doc.newDictionary();
+  const fonts = doc.newDictionary();
+  fonts.put('F1', doc.addFont(font));
+  res.put('Font', fonts);
+  const hex = s => [...s].map(c => font.encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('');
+  const text = items.map(([x, y, s]) => `BT /F1 11 Tf 1 0 0 1 ${x} ${y} Tm <${hex(s)}> Tj ET`).join(' ');
+  doc.insertPage(-1, doc.addPage(BOX, 0, res, `${text} ${bars.map(([x0, y0, x1, y1]) => box([x0, 842 - y1, x1, 842 - y0])).join(' ')}`));
+  doc.subsetFonts();
+  return save(doc);
+}
+const BODY = [0, 1, 2, 3, 4].map(i => [72, 600 - 14 * i, 'Eine ganz normale Zeile mit genug Text bis fast zum Rand der Seite hin']);
+
+// O: three header fields covered by bars of one length, padded.
+export const uniformFieldBars = () => linesAndBars(
+  [[72, 760, 'From:'], [72, 740, 'To:'], [72, 720, 'Cc:'], ...BODY],
+  [[110, 757, 260, 769], [110, 737, 260, 749], [110, 717, 260, 729]]);
+
+// P: a label, a tab, a covered name, a tab, a town: 14 pt either side of the bar.
+export const tabbedField = () => {
+  const font = arial();
+  const x0 = 72 + [...'Name'].reduce((sum, c) => sum + font.advanceGlyph(font.encodeCharacter(c.codePointAt(0)), 0) * 11, 0) + 14;
+  return linesAndBars([[72, 760, 'Name'], [x0 + 75, 760, 'Basel'], ...BODY], [[x0, 757, x0 + 61, 769]]);
+};
+
+// Q: a scan with three bars: one between two printed quotes, one with a quote
+// on its left only, one in a table cell; the OCR layer has none of the quotes.
+export const quotedScanBar = () => {
+  const W = 1190, H = 1684, k = 2;                                             // the page at 144 dpi
+  const px = new Uint8Array(W * H).fill(255);
+  const black = (x0, y0, x1, y1) => { for (let y = y0 * k; y < y1 * k; y++) px.fill(0, y * W + x0 * k, y * W + x1 * k); };
+  const shift = dy => (x0, y0, x1, y1) => black(x0, y0 + dy, x1, y1 + dy);
+  const [a, b, c] = [shift(100), shift(140), shift(180)];
+  const quote = (at, x) => { at(x, 73, x + 1, 77); at(x + 2, 73, x + 3, 77); };
+  a(120, 72, 230, 84); quote(a, 115); quote(a, 232);                           // the quotes 114 pt apart
+  b(120, 72, 230, 84); quote(b, 115);
+  c(120, 72, 230, 84); c(115, 60, 117, 96); c(233, 60, 235, 96);
+  return save(makePage({
+    render: 3,
+    image: doc => {
+      const dict = doc.newDictionary();
+      for (const [key, name] of [['Type', 'XObject'], ['Subtype', 'Image'], ['ColorSpace', 'DeviceGray']]) dict.put(key, doc.newName(name));
+      for (const [key, n] of [['Width', W], ['Height', H], ['BitsPerComponent', 8]]) dict.put(key, doc.newInteger(n));
+      return doc.addRawStream(px, dict);
+    },
+  }));
+};
+
 export const FIXTURES = {
   coveredText, blackOnBlack, appliedRedaction, markedNotApplied,
   incrementalRedaction, scanWithOcr, withMetadata, cleanRedaction,
   linkOverBar, headerAndRepeatedBars, acrobatLowBarRedaction, pdftoolsWspeRedaction,
+  batesStampedScanHeaderBars, boldHeaderLineEnd, justifiedParagraphLineEnd,
+  uniformFieldBars, tabbedField, quotedScanBar,
 };

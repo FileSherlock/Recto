@@ -11,13 +11,17 @@ const chars = s => [...s].map(c => (c === ' ' ? '␠' : c)).join(' ');
 
 const CONTEXT_EN = {
   email_localpart: ' Just before an @domain suffix, candidates are limited to addresses of that organisation.',
+  email_address: ' Inside an e-mail address field (<…> or mailto:), candidates are limited to known addresses.',
   salutation_name: ' After a salutation or title, candidates are limited to personal names.',
   org_member: ' Beside an organisation tag in a header, candidates are limited to that organisation\'s staff.',
+  mail_header: ' In a message header field (From/To/Cc), candidates are limited to correspondents.',
 };
 const CONTEXT_DE = {
   email_localpart: ' Direkt vor einer @Domain kommen nur E-Mail-Adressen dieser Organisation in Frage.',
+  email_address: ' In einem E-Mail-Adressfeld (<…> oder mailto:) kommen nur bekannte Adressen in Frage.',
   salutation_name: ' Nach einer Anrede oder einem Titel kommen nur Personennamen in Frage.',
   org_member: ' Neben einem Organisationskürzel im Kopf kommen nur Mitarbeitende dieser Stelle in Frage.',
+  mail_header: ' In einem Kopfzeilenfeld (Von/An/Cc) kommen nur Korrespondierende in Frage.',
 };
 
 export const CATALOGUE = {
@@ -91,7 +95,9 @@ export const CATALOGUE = {
     en: {
       title: 'The width of the hidden text can be measured',
       detail: d => {
-        const how = d.method === 'box_edges' ? 'The bar is cut to the removed characters' : 'The visible text on both sides stayed in place';
+        const how = d.method === 'box_edges'
+          ? 'The bar is cut to the removed characters'
+          : 'The visible text on both sides stayed in place';
         const approx = d.estChars != null ? ` (about ${d.estChars} characters)` : '';
         const fits = d.fits
           ? ` Of ${d.fits.tested} dictionary words${d.fits.excludedByAlphabet ? ` (${d.fits.excludedByAlphabet} ruled out by the font's alphabet)` : ''}, ${d.fits.fitting} fit this width${d.fits.phraseFitting && d.fits.fitting <= 25 && !d.context ? ` (${d.fits.phraseFitting} two-word pairs)` : ''}.`
@@ -105,7 +111,9 @@ export const CATALOGUE = {
     de: {
       title: 'Die Breite des verdeckten Textes ist messbar',
       detail: d => {
-        const how = d.method === 'box_edges' ? 'Der Balken ist auf die entfernten Zeichen zugeschnitten' : 'Der sichtbare Text links und rechts blieb an seinem Platz';
+        const how = d.method === 'box_edges'
+          ? 'Der Balken ist auf die entfernten Zeichen zugeschnitten'
+          : 'Der sichtbare Text links und rechts blieb an seinem Platz';
         const approx = d.estChars != null ? ` (etwa ${d.estChars} Zeichen)` : '';
         const fits = d.fits
           ? ` Von ${d.fits.tested} Wörterbuch-Einträgen${d.fits.excludedByAlphabet ? ` (${d.fits.excludedByAlphabet} durch das Schrift-Alphabet ausgeschlossen)` : ''} passen ${d.fits.fitting} in diese Breite${d.fits.phraseFitting && d.fits.fitting <= 25 && !d.context ? ` (${d.fits.phraseFitting} Zwei-Wort-Paare)` : ''}.`
@@ -115,6 +123,20 @@ export const CATALOGUE = {
         return `${how}: Der verdeckte Text ist ${d.widthPt} pt breit${approx}.${fits}${ctx}${rep}`;
       },
       fix: 'Ganze Felder oder Zeilen mit gleich breiten Balken abdecken (inkl. angrenzender @Domains oder Amtskürzel) oder den Text vor dem PDF-Export durch einen Platzhalter fester Länge ersetzen.',
+    },
+  },
+  BAR_LENGTH: {
+    severity: 'low',
+    scope: 'bar',
+    en: {
+      title: 'The bar has a length of its own',
+      detail: d => `The bar is ${d.widthPt} pt long and ends before the margin. Whether that is the hidden text's length cannot be told from the page, but a reader may take it for that.`,
+      fix: 'Give all bars one length, or run them to the end of the line.',
+    },
+    de: {
+      title: 'Der Balken hat eine eigene Länge',
+      detail: d => `Der Balken ist ${d.widthPt} pt lang und endet vor dem Satzrand. Ob das die Länge des verdeckten Textes ist, lässt sich der Seite nicht entnehmen, es kann aber so gelesen werden.`,
+      fix: 'Allen Balken dieselbe Länge geben oder sie bis zum Zeilenende ziehen.',
     },
   },
   BAR_FITS_TEXT: {
