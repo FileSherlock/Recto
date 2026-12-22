@@ -5,25 +5,34 @@
 export const unitsPerPoint = Math.round(512 * 600 / 72) / 512;
 export const referenceScale = unitsPerPoint * 0.12;
 
+// A letter whose end would stand more than 1.5 units from the exact layout
+// starts one unit nearer to it, two from 3.5 units on, and the letter before
+// it takes up the difference. Today's widths never need the second unit.
+// The older ones do (a y is 47 units wide for 50): read off a manual that an
+// older Word saved, where the step from one to two sits at 3.4 to 3.5. No
+// letter seen was further off than 4.5, so what happens there is not known.
+// even: a letter whose end is put on the nearest unit, without starting the
+// count again (the last one before a picture in the line).
 export function layoutUnits(glyphs, { limit = 1024, tolerance = 1.5, scale = referenceScale, deviceCuts = false } = {}) {
   const s = [], cuts = [];
   for (let i = 0; i < glyphs.length;) {
     let j = i, width = 0, reference = 0, pen = 0;
     while (j < glyphs.length) {
-      const { a, b, cut } = glyphs[j];
+      const { a, b, cut, even } = glyphs[j];
       // A rounded width of 1024 already starts another chunk.
       const full = deviceCuts ? width + b > limit : Math.round(reference + a * scale) >= limit;
       if (j > i && full) break;
       width += b;
       reference += a * scale;
       if (j > i) {
-        const error = pen + b - reference;
-        const shift = error > tolerance ? -1 : error < -tolerance ? 1 : 0;
+        const error = pen + b - reference, off = Math.abs(error);
+        const shift = off > tolerance ? -Math.sign(error) * (off >= tolerance + 2 ? 2 : 1) : 0;
         s[j - 1] += shift;
         pen += shift;
       }
       s[j++] = b;
       pen += b;
+      if (even) { const rest = Math.floor(reference + 0.5) - pen; s[j - 1] += rest; pen += rest; }
       if (cut) break;
     }
     s[j - 1] += Math.floor(reference + 0.5) - pen;
@@ -37,11 +46,12 @@ export function layoutUnits(glyphs, { limit = 1024, tolerance = 1.5, scale = ref
 // number of 1/4096 points. Older modes give the remainder to the first
 // spaces. Mode 15 truncates each cumulative share (even when shrinking).
 // Inputs are unscaled 1/600 inch units. Include the trailing blank if present.
-// The returned advances end at the last printable glyph.
+// The returned advances end at the last printable glyph, or at options.end
+// where a picture behind the last blank ends the line.
 export function justifyUnits(glyphs, column, options = {}) {
   const scale = options.scale ?? referenceScale;
-  let end = glyphs.length;
-  while (end && glyphs[end - 1].c === ' ') end--;
+  let end = options.end ?? glyphs.length;
+  while (options.end == null && end && glyphs[end - 1].c === ' ') end--;
   const body = glyphs.slice(0, end);
   const spaces = body.filter(g => g.c === ' ').length;
   if (!spaces || !(column > 0) || !Number.isFinite(column)) throw Error('Justification needs a column and internal spaces');
@@ -100,18 +110,27 @@ export function wrapWords(widths, space, bodyColumn, { mode = 15, firstColumn = 
   return { status: 'predicted', lines };
 }
 
-// Model a single TJ array with zero character spacing. Accumulate the
-// two pens separately in ems. Single precision matters at the threshold.
-export function pdfPens(widths, units, ppem, startPt) {
+// Word's export keeps its accounts in single precision: a device length in
+// points by way of inches, an advance in ems as points over points. It
+// decides the cases where exactly 3 thousandths are owed. Right for every
+// number in all 6,788 pieces of 73 exports (recto-eval, probes/word/SOURCE.md).
+const F = Math.fround;
+export const devicePoints = (units, dpi = 600) => F(F(units / dpi) * 72);
+export const deviceEm = (units, ppem, dpi = 600) => F(devicePoints(units, dpi) / devicePoints(ppem, dpi));
+
+// Model a single TJ array. Accumulate the two pens separately in ems.
+// spacing: the piece's letter spacing (Tc) in points, taken off every device
+// advance; the file has it with three significant digits.
+export function pdfPens(widths, units, ppem, startPt, dpi = 600, spacing = 0) {
   if (widths.length !== units.length || !(ppem > 0) || !Number.isFinite(startPt))
     throw Error('Expected paired widths and advances, positive ppem and an origin');
-  const F = Math.fround, x = [], tj = [], ties = [];
+  const x = [], tj = [], ties = [], size = ppem * (72 / dpi), written = Number(spacing.toPrecision(3));
   let pdf = 0, device = 0, advance = 0;
   for (let i = 0; i < widths.length; i++) {
-    x.push(startPt + advance * ppem * 0.12 / 1000);
+    x.push(startPt + advance * size / 1000 + i * written);
     if (i + 1 === widths.length) break;
     pdf = F(pdf + F(widths[i] / 1000));
-    device = F(device + F(units[i] / ppem));
+    device = F(device + (spacing ? F(F(devicePoints(units[i], dpi) - spacing) / devicePoints(ppem, dpi)) : deviceEm(units[i], ppem, dpi)));
     const owed = (pdf - device) * 1000;
     if (Math.abs(Math.abs(owed) - 3) < 0.001) ties.push(i);
     const adjust = Math.abs(owed) >= 3 ? Math.trunc(owed + 0.5) : 0;

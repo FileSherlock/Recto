@@ -1138,6 +1138,9 @@ the browser draws its vector text from the URW file itself.
 - `OCRLineBoxes.pageBoxes` sets each segment's family/bold/italic from the set
   that drew most of its glyphs (per-glyph `src` on union lines), through
   `OCRLineBoxes.fontFromSetName`.
+- After every read of a page or of the whole document, a stored read's replay
+  included, the plugin emits `text:read { source: 'ocr', pages }`: the lines of
+  these pages are on them as boxes now.
 - When a read finishes (live or replayed from the cache) the adapter emits
   `typography:detected { fontFamily, sizePt, source: 'ocr' }` with the
   dominant face and size of the certified lines (weighted by glyph count);

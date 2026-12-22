@@ -231,8 +231,8 @@
         box.textMode = 'frame';
       } else {
         box.textMode = 'artistic';
-        const { layout, printerJustification } = SC.frameOf(box.frame);
-        box.frame = SC.clean({ layout, printerJustification }, SC.FRAME_DEFAULTS);
+        const { layout, printerJustification, compat } = SC.frameOf(box.frame);
+        box.frame = SC.clean({ layout, printerJustification, compat }, SC.FRAME_DEFAULTS);
       }
       box._baselineOffset = null;          // Artistic text measures its first baseline afresh
       renderBox(box);

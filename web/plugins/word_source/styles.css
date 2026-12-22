@@ -1,0 +1,7 @@
+/* word_source — the core options-bar look; only the finding needs a rule. */
+#word-source-bar #ws-status {
+  max-width: 640px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

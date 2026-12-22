@@ -74,7 +74,7 @@
       if (pos.o === o0 + len && !atEnd) atEnd = { node, offset: len, lf };
       if (pos.o === o0 && !atStart) atStart = { node, offset: 0 };
     }
-    if (atEnd && !(atStart && (/\n$/.test(atEnd.lf.textContent) || atEnd.lf.closest('.tt-drop') || atEnd.lf.matches('.tt-tab, .tt-wrap-space'))))
+    if (atEnd && !(atStart && (/\n$/.test(atEnd.lf.textContent) || atEnd.lf.closest('.tt-drop') || atEnd.lf.matches('.tt-tab, .tt-word-tab, .tt-wrap-space'))))
       return { node: atEnd.node, offset: atEnd.offset };
     if (atStart) return atStart;
     return { node: pe, offset: 0 };
@@ -583,8 +583,8 @@
     notify();
   }
   function layoutSettings(box) {
-    const { layout, printerJustification } = SC.frameOf(box.frame);
-    return { layout, printerJustification };
+    const { layout, printerJustification, compat } = SC.frameOf(box.frame);
+    return { layout, printerJustification, compat };
   }
   function storyApplyFrame(box, patch, key = null) {
     if (!box?.textMode && !(box?.type === 'harfbuzz' && patch.layout)) return;

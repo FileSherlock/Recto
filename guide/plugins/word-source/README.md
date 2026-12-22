@@ -1,0 +1,77 @@
+# Word source
+
+`web/plugins/word_source/` · optional · order 62
+
+A PDF saved from Word keeps nothing of the document it came from but where
+the letters stand. That is enough to find the document again. This plugin
+takes the lines of a page as they were read, asks the engine whether Word laid
+them, and if it did gives back what Word had: margins, paragraphs, alignment,
+indents, tab stops, bold and italic, and the exact place of every letter.
+
+## What it does
+
+When a document's text has been read (`text:read` on the bus), the plugin looks
+at up to 12 of its pages in a worker and says what it found in its bar
+(**Word source** in the tool column, `history_edu`):
+
+| Control | id | |
+|---|---|---|
+| Edit this page as Word text / Back to the lines as read | `ws-edit` | Puts the page's paragraphs over it as Frame text laid by the same writer, and hides the read lines below. Typing goes on as it would have in Word. Pressed again (or undone), the read lines are back |
+| Save the document as a Word file (.docx) | `ws-save` | All pages, a page being edited as it is edited |
+| Finding | `ws-status` | Which Word, the margins, how many lines came back letter for letter; or why the document was left alone |
+
+Without a click it does one thing: the letters of every line that came back are
+drawn where Word put them (`box.laidCharX`, see
+[UnifiedTextBox](../../architecture/unified-text-box.md)) instead of at the
+quarter pixel the page shows. The measured positions stay on the box for
+everything that compares with the page's pixels.
+
+## Which pages
+
+- US Letter at 96 dpi: 816 × 1056 pixels, read at that size. Other sizes were
+  usually exported again, and nothing of the first layout is left to measure.
+- Not an e-mail: a document whose first lines are `From:`, `To:`, `Sent:` … or
+  raw mail headers. A memo with its `To:` and `From:` under a letterhead is not one.
+- A page is Word's because its lines come back under one of the layouts, not
+  because it looks like it. A wrong printer grid explains one or two lines in
+  two hundred, the right one nearly all.
+- Where no layout brings the letters back but margins and line breaks are
+  Word's, the finding says so. The letters then stay as read, and the page can
+  still be edited and saved, laid as today's Word would.
+
+On a page without a scan the PDF's own text is asked, on a scan the reader's lines.
+
+## The files
+
+| File | |
+|---|---|
+| `word-pages.js` | Pure functions, no DOM (`WordPages`): boxes → rows for the engine, recovered lines → letter positions, a recovered page → Frame text, stories → the Word file's paragraphs |
+| `word-source.js` | The adapter: listens, asks, draws, the bar, undo, the download (`WordSource`) |
+| `desk.mjs`, `worker.mjs` | The engine behind one function that answers messages; the worker around it. Without Workers the page asks the same function directly |
+| `engine/` | `word-source.mjs`, `word-rows.mjs`, `word-line.mjs`, `word-layout.mjs`, `word-tables.mjs`, `word-docx.mjs`, verbatim from tol0 |
+
+How Word lays a line, how a page is asked for it, and what was measured:
+recto-eval, `probes/word/SOURCE.md`.
+
+## Limits
+
+- A paragraph with a letter nobody read, and one of which no line came back
+  (a letterhead, a stamp), stays as read. In the Word file it is there as text.
+- What a bar hides is not known, only how much room it takes. In the Word file
+  a bar is a black picture of that width, so the text after it stands right.
+- Where a line was edited in Word, its letters start again at some letter the
+  page does not name. The plugin puts that place at the start of a word: letters
+  around it can be off by up to a printer step, 0.12 pt.
+- Across the page only. Lines are put on the page's baselines, but a Word file's
+  heights are not worked out.
+- Pages are taken one by one: a paragraph that runs over a page's end is two.
+
+## Tests
+
+```bash
+node --test tests/plugins/word_source/pages.test.mjs   # the whole way without a browser
+node tests/smoke/smoke.mjs --only vector               # and in one: found, edited, typed into, saved, undone
+```
+
+The fixture holds two generated documents (made-up words) and where the PDFs
+Word 365 saved of them have every letter.

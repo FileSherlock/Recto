@@ -469,6 +469,7 @@ async function ocrApplyCached(cached) {
     : passed.length === 1 ? ` · page ${passed[0]} not read: it looks like a photograph — Read this page reads it anyway`
     : ` · ${passed.length} pages not read: they look like photographs`;
   if (passed.length === cached.pages.length) { setOcrStatus(`OCR:${notRead.slice(2)} · precomputed`); return true; }
+  PDFHooks.emit('text:read', { source: 'ocr', pages: cached.pages.map(pg => pg.page) });
   setOcrStatus(`${totals.lines} lines, ${totals.clean} ${cert}` +
     (totals.unread ? `, ${totals.unread} unread (□)` : '') +
     (totals.boxes ? ` · ${totals.boxes} redaction boxes` : '') +
@@ -637,6 +638,7 @@ async function ocrRun(allPages) {
     if (runHash !== state.docHash) return;
     if (typeof calculateAllWidths === 'function') calculateAllWidths();
     ocrEmitTypography();
+    if (lastPass) PDFHooks.emit('text:read', { source: 'ocr', pages: nums.filter(p => utbState.boxes.some(b => b.page === p && b.ocrSource)) });
     const notRead = !skipped.length ? ''
       : skipped.length === 1
         ? ` · page ${skipped[0].page} not read: it looks like a photograph (${ocrPercent(skipped[0].near)} paper, ${ocrPercent(skipped[0].dark)} ink) — Read this page reads it anyway`

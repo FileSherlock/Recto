@@ -35,6 +35,8 @@ All five modules live in `web/plugins/text_tool/` and are loaded, in this order,
 | `micro-typo.js` | Per-character nudge mode via hit-rects and a popover slider | `enterMicroTypo(box)`, `exitMicroTypo()` |
 | `inline-edit.js` | Double-click WYSIWYG editing for `embedded` and `harfbuzz` boxes | `enterInlineEdit(box)`, `commitInlineEdit()`, `cancelInlineEdit()` |
 | `story-core.js` | The rich-text model of Artistic and Frame text (no DOM) | `StoryCore` |
+| `word-plan.js` | What a story is to the Word layouts and their lines to the renderer and the PDF export (no DOM) | `WordPlan` |
+| `word-story.js` | Asks the Word layout engine (`engine/`, synced from tol0) for a box's lines | `WordStory` |
 | `story-render.js` | Draws a story box as HTML in its group | `renderStoryBox(g, box)`, `storySync(box)`, `ensureStory(box)` |
 | `story-edit.js` | Edits a story in place; what the Text panel writes through | `enterStoryEdit`, `commitStoryEdit`, `storyApplyChar`, `storyApplyPara`, `storyApplyFrame`, `storyTarget` |
 | `frame-tool.js`, `artistic-tool.js` | Affinity's Frame Text and Artistic Text tools | `createTextFrame`, `storyScaleDrag`, `storyConvert` |
@@ -72,6 +74,9 @@ renderBox(box)            ← called by renderTextLayer() / renderAllTextLayers(
            ├─ box.baseCharPositions  per-char offsets from PDF extraction / HarfBuzz — only while
            │                         utbCharsValid(box): the box is still in the typography they were
            │                         measured under (box.baseFace) and no kerning the page lacked was asked for
+           ├─ box.laidCharX          where the program that set the line put the same characters, when a
+           │                         plugin found out: finer than the page's pixels show. The SVG text is
+           │                         drawn there ({ laid: true }); the pixel seam gets the measured ones
            ├─ box.charAdvances[i]    accumulated per-char nudge deltas (micro-typo)
            └─ box.spaceWidth         manual word-spacing override (when defaultSpaceWidth=false)
     │

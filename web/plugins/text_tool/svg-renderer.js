@@ -62,8 +62,11 @@ function clearAllSVGLayers() {
  * If box.spaceWidth is set (manual override, defaultSpaceWidth === false),
  * each space character's width is overridden and all subsequent characters
  * are shifted by the accumulated delta from the native space widths.
+ *
+ * laid: the positions to draw text at — box.laidCharX, where the program that
+ * set the line put its characters, when that is known.
  */
-function computeXPositions(box) {
+function computeXPositions(box, { laid = false } = {}) {
   // measured positions belong to the face they were measured in
   if (!utbCharsValid(box)) {
     return [box.x];
@@ -86,11 +89,11 @@ function computeXPositions(box) {
   // amount — matching the SVG <text x="…"> array contract.
   let cumulativeDelta = 0;
   let spaceAdjust = 0; // accumulated shift from space-width overrides
-  const xs = [];
+  const xs = [], own = laid && box.laidCharX?.length === box.baseCharPositions.length ? box.laidCharX : null;
   for (let i = 0; i < box.baseCharPositions.length; i++) {
     const cp = box.baseCharPositions[i];
     cumulativeDelta += (box.charAdvances[i] || 0);
-    xs.push(box.x + cp.x + cumulativeDelta + spaceAdjust);
+    xs.push(box.x + (own ? own[i] : cp.x) + cumulativeDelta + spaceAdjust);
 
     // After placing a space character, accumulate the width delta for
     // all subsequent characters
@@ -280,7 +283,7 @@ function _updateText(g, box) {
     text.setAttribute('x', right ? (box.x || 0) + (box.w || 0) : xs[0]);
     if (right) text.setAttribute('text-anchor', 'end'); else text.removeAttribute('text-anchor');
   } else {
-    text.setAttribute('x', xs.join(' '));
+    text.setAttribute('x', (box.laidCharX ? computeXPositions(box, { laid: true }) : xs).join(' '));
     text.removeAttribute('text-anchor');
   }
 

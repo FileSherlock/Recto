@@ -98,6 +98,11 @@ class UnifiedTextBox {
     // one, or the user asks for a kerning the page did not have
     // (utbCharsValid), and apply again if the user goes back.
     this.baseFace = data.baseFace || utbFaceOf(this);
+    // Where the program that set the line put these characters, when a plugin
+    // found out: px from box.x, one per character of baseCharPositions, finer
+    // than a page's pixels show them. Text is drawn there; what compares with
+    // the page's pixels keeps the measured positions.
+    this.laidCharX = data.laidCharX || null;
 
     // Micro-typography: index → delta px (overrides applied on top of baseCharPositions)
     this.charAdvances = data.charAdvances || {};

@@ -207,34 +207,45 @@
 
   // Round cumulative pens once to the browser's 1/64 px inline grid.
   // Rounding each advance separately drifts on long lines. Keep a real
-  // text node and model offset even for a separator at a soft break.
-  function wordLines(pe, plan, pa, fm, ctx) {
-    const { a, lines, origin } = plan;
+  // text node and model offset even for a separator at a soft break. A line
+  // holds one span per run on it; a tab and a thing in the line are blank
+  // leaves as wide as the layout makes them.
+  function wordLines(pe, plan, para, box, ctx) {
+    const { lines, origin } = plan, pa = SC.paraOf(para.attrs);
     pe.style.textIndent = '0';
     pe.style.textAlign = pe.style.textAlignLast = 'left';
     if (!lines.length) pe.appendChild(el('br', 'tt-ph'));
+    const cssOf = (part, look = part.a) => SC.styleText(SC.runCSS({ ...look, autoKern: false, sizePt: part.sizePt }, pa, scaled(part.a, box, ctx.pxPerPt), ctx));
+    // The browser lays out in 1/64 of a device pixel: at a zoom or a
+    // display scale other than 1 a width on the 1/64 CSS px grid is cut
+    // short there, a little at every letter.
+    const grid = 64 * (window.devicePixelRatio || 1);
+    const px = x => Math.round((x - origin) * ctx.pxPerPt * grid) / grid;
     for (const line of lines) {
-      const run = el('span', 'tt-run tt-word-line');
-      const css = SC.runCSS({ ...a, autoKern: false, sizePt: line.sizePt }, pa, fm, ctx);
-      run.style.cssText = SC.styleText(css);
-      // The browser lays out in 1/64 of a device pixel: at a zoom or a
-      // display scale other than 1 a width on the 1/64 CSS px grid is cut
-      // short there, a little at every letter.
-      const grid = 64 * (window.devicePixelRatio || 1);
-      const px = x => Math.round((x - origin) * ctx.pxPerPt * grid) / grid;
-      run.style.marginLeft = px(line.pens[0]) + 'px';
+      const row = el('span', 'tt-word-line'), [first] = line.parts;
+      row.style.cssText = cssOf(first, { ...first.a, underline: 'none', strike: 'none' });
+      row.style.marginLeft = px(line.pens[0]) + 'px';
       const probe = el('span', 'tt-probe');
       probe.contentEditable = 'false';
-      run.appendChild(probe);
-      for (let i = 0; i < line.text.length; i++) {
-        const lf = leaf(line.text[i], line.offset + i);
-        const soft = line.wrapped && i === line.text.length - 1;
-        if (soft) lf.classList.add('tt-wrap-space');
-        lf.style.width = (soft ? 0 : px(line.pens[i + 1] ?? line.right) - px(line.pens[i])) + 'px';
-        run.appendChild(lf);
+      row.appendChild(probe);
+      for (const part of line.parts) {
+        const run = el('span', 'tt-run');
+        run.style.cssText = cssOf(part);
+        for (let i = part.from; i < part.to; i++) {
+          const c = line.text[i], lf = leaf(c, line.offset + i, c === '\t' ? 'tt-leaf tt-word-tab' : 'tt-leaf');
+          const soft = i === line.text.length - 1 && (c === SC.LINE_BREAK || (line.wrapped && c === ' '));
+          if (soft) lf.classList.add('tt-wrap-space');
+          lf.style.width = (soft ? 0 : px(line.pens[i + 1] ?? line.right) - px(line.pens[i])) + 'px';
+          if (c === '\t') {
+            const { text } = WordPlan.leaderDots(para, line, part, i, origin, WordStory.advanceOf);
+            if (text) lf.dataset.leader = text;
+          }
+          run.appendChild(lf);
+        }
+        row.appendChild(run);
       }
-      run.wordLine = { line, a };
-      pe.appendChild(run);
+      row.wordLine = { line, para, origin };
+      pe.appendChild(row);
     }
   }
 
@@ -260,7 +271,7 @@
       }
       pe.style.cssText = SC.styleText(css);
       if (word) {
-        wordLines(pe, word[p], pa, fm, ctx);
+        wordLines(pe, word[p], para, box, ctx);
         flow.appendChild(pe);
         prev = pa;
         return;
@@ -713,10 +724,20 @@
     }
     return out;
   }
+  // Where each paragraph's first line has its baseline on the page: [y], or
+  // null for a paragraph the layout has no line of. Of a box laid as Word.
+  function paraBaselines(g, box) {
+    const map = flowMap(g, box);
+    return map && [...map.flow.querySelectorAll('.tt-para')].map(pe => {
+      const probe = pe.querySelector('.tt-word-line .tt-probe');
+      return probe ? map.docY(probe.getBoundingClientRect().top) : null;
+    });
+  }
   const groupOf = box => document.querySelector(`.utb-group[data-id="${box.id}"]`);
   window.storyCharBoxes = box => (box?.textMode ? charBoxes(groupOf(box), box) : null);
   window.storyFirstLine = box => (box?.textMode ? firstLine(groupOf(box), box) : null);
   window.storyParaStarts = box => (box?.textMode ? paraStarts(groupOf(box), box) : null);
+  window.storyParaBaselines = box => (box?.textMode ? paraBaselines(groupOf(box), box) : null);
   // the face's own space of a run's attributes, in px (0.25 em while its
   // metrics load — what the renderer uses meanwhile)
   window.storySpacePx = attrs => { const a = SC.charOf(attrs); return SC.scaledMetrics(metricsOf(a, null), a.sizePt * GEO.docPxPerPt()).space; };
@@ -728,12 +749,8 @@
     if (!box?.story || !WordStory.enabled(box)) return null;
     const px = GEO.docPxPerPt();
     await WordStory.ready(box);
-    const faces = new Map();
-    for (const p of box.story.paragraphs) {
-      const a = SC.charOf(p.runs[0].attrs);
-      faces.set(faceKey(a), a);
-    }
-    await Promise.all([...faces].map(async ([key, a]) => {
+    await Promise.all(WordPlan.facesOf(box.story).map(async a => {
+      const key = faceKey(a);
       if (!metrics.has(key)) {
         const m = await Shaping.faceMetrics({ family: a.fontFamily, bold: a.bold, italic: a.italic }).catch(() => null);
         metrics.set(key, m);
@@ -755,15 +772,13 @@
       const right = copy.textMode === 'frame' && SC.frameOf(copy.frame).hideOverflow
         ? map.flow.getBoundingClientRect().right : Infinity;
       const rows = [];
-      for (const run of map.flow.querySelectorAll('.tt-word-line')) {
-        const { line, a } = run.wordLine;
-        const anchor = run.querySelector('.tt-probe').getBoundingClientRect();
+      for (const row of map.flow.querySelectorAll('.tt-word-line')) {
+        const { line, para, origin } = row.wordLine;
+        const anchor = row.querySelector('.tt-probe').getBoundingClientRect();
         if (anchor.left >= right) continue;
-        const count = line.text.length - (line.wrapped ? 1 : 0);
-        if (!count) continue;
-        rows.push({
-          text: line.text.slice(0, count), xs: line.pens.slice(0, count).map(x => x * px),
-          baselineY: map.docY(anchor.top), sizePt: line.sizePt,
+        for (const { text, xs, a, sizePt } of WordPlan.textRunsOf(para, line, origin, WordStory.advanceOf)) rows.push({
+          text, xs: xs.map(x => x * px),
+          baselineY: map.docY(anchor.top), sizePt,
           family: a.fontFamily, bold: a.bold, italic: a.italic,
           color: a.color, underline: a.underline !== 'none', strikethrough: a.strike !== 'none',
         });

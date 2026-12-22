@@ -89,6 +89,9 @@
     ot_ss: 0,                 // bit mask of stylistic sets 1–20 (bit 0 = ss01)
     // Language (spelling and hyphenation; the script and language shaping use)
     lang: '',                 // BCP 47; '' = the default
+    // What only the Word layouts know (word-plan.js)
+    seam: 0,                  // the editing session the text came from: Word starts a new piece of text where it changes
+    gap: null,                // pt: the character (a no-break space) stands for a thing this wide in the line, a redaction bar
   };
 
   // Affinity's caps modes: None, Caps to small caps (c2sc), Small caps
@@ -168,8 +171,9 @@
   // new Affinity frame has them all at zero: one column, no insets, Top,
   // Default initial advance, no column rule.
   const FRAME_DEFAULTS = {
-    layout: 'harfbuzz',       // whole story, including Artistic text
+    layout: 'harfbuzz',       // whole story, including Artistic text: 'harfbuzz' or one of WordPlan.LAYOUTS
     printerJustification: false, // old Word's alternate distribution of spaces
+    compat: null,             // Word's compatibility mode (14: before 2013, no blank shrinks); null = the layout's own
     // General
     fill: null,               // CSS colour of the frame
     stroke: null,             // CSS colour of its outline
@@ -438,6 +442,7 @@
     const at = clampPos(s, pos);
     const para = s.paragraphs[at.p];
     const a = attrs ? clean(attrs, CHAR_DEFAULTS) : runAttrsAt(para, at.o);
+    delete a.gap;                                   // typed beside a thing in the line, not in its place
     const chunks = String(text).replace(/\r\n?/g, '\n').split('\n');
     const i = splitAt(para, at.o);
     const tail = para.runs.splice(i);

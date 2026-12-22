@@ -565,4 +565,7 @@ body.hide-embedded-text .utb-group[data-type="embedded"] { display: none; }
 /* A Word line has already been broken and spaced in page points. */
 .tt-word-line { display: block; white-space: pre; break-inside: avoid; }
 .tt-word-line .tt-leaf { display: inline-block; white-space: pre; text-decoration: inherit; }
+/* the dots a tab leads with end where the text after them starts */
+.tt-word-tab[data-leader] { position: relative; }
+.tt-word-tab[data-leader]::after { content: attr(data-leader); position: absolute; right: 0; top: 0; }
 #tt-layout-note { font-size: 12px; line-height: 1.4; margin: 4px 0 6px; }

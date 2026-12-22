@@ -275,6 +275,7 @@ core.
 | `document:loaded` | `{ file, isDefault, pdfFonts, sizePt }` | By `announceDocument()`, once the open has finished. `file` is `null` and `isDefault` `true` for the startup document; `pdfFonts` and `sizePt` are `Doc.open()`'s `pdfFonts` and `suggestedSize` |
 | `zoom:changed` | `{ zoom }` | By `updateCSSZoom()` whenever the zoom factor is applied |
 | `typography:detected` | `{ fontFamily, sizePt, source }` | By a **plugin** that measured the page's face from its pixels. `text_tool` makes that face and size the default for new boxes |
+| `text:read` | `{ source, pages }` | By a **plugin** that read the text of these pages from their pixels, once its lines are on them as boxes of type `source`. After every read, a stored one's replay included |
 | `redactions:connected` | — | By `embedded_text_viewer`, after `type: 'redaction'` boxes were linked to their text lines |
 
 The core emits `viewer:clear`, `page:rendered`, `pages:refresh` and `zoom:changed` without

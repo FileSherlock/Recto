@@ -1,0 +1,209 @@
+// word_source (web/plugins/word_source/): from the lines a reader put on a page
+// to the Word document behind it, and back — the whole way without a browser.
+// The fixture holds two generated documents (made-up words) and where the PDFs
+// Word 365 saved of them have every letter (tol0 makes it, test/word-source-pages.json).
+// Skipped when the plugin is not installed.
+//
+//   node --test tests/plugins/word_source/pages.test.mjs
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from '../../../tools/build.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..', '..', '..'), HOME = path.join(ROOT, 'web', 'plugins', 'word_source');
+const skip = !fs.existsSync(path.join(HOME, 'plugin.json')) && 'plugin not installed';
+const load = file => import(pathToFileURL(path.join(ROOT, 'web', 'plugins', file)).href);
+
+let WP, SC, Plan, layParagraph, WRITERS, desk;
+if (!skip) {
+  await load('text_tool/story-core.js');
+  await load('text_tool/word-plan.js');
+  await load('word_source/word-pages.js');
+  ({ WordPages: WP, StoryCore: SC, WordPlan: Plan } = globalThis);
+  ({ layParagraph, WRITERS } = await load('text_tool/engine/word-text.mjs'));
+  const [{ openDesk }, source, word] = await Promise.all(['desk.mjs', 'engine/word-source.mjs', 'engine/word-docx.mjs'].map(f => load('word_source/' + f)));
+  desk = () => openDesk({ ...source, docx: word.docx });
+}
+const { documents } = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'pages.json'), 'utf8'));
+const PT = .75, seen = x => Math.floor(x / PT * 4 + .5) / 4;          // points → a pen on the quarter-pixel lattice
+
+// A page's lines as a reader leaves them: one box per piece of one look
+// between two bars, its letters at quarter pixels, and the bars.
+function readPage(rows, number = 1) {
+  const boxes = [];
+  rows.forEach((row, n) => {
+    const styles = row.at.map((_, k) => row.runs.findLast(([from]) => from <= k)[1]), baseline = row.y / PT;
+    const bars = (row.bars || []).map(([x0, x1]) => ({ x0: x0 / PT, x1: x1 / PT }));
+    let from = 0;
+    for (let k = 1; k <= row.at.length; k++) {
+      const between = k < row.at.length && bars.some(b => b.x0 >= row.x[k - 1] / PT && b.x1 <= row.x[k] / PT + 1);
+      if (k < row.at.length && styles[k] === styles[from] && !between) continue;
+      const [family, size, style] = styles[from].split('|'), at = row.at[from], text = row.text.slice(at, row.at[k - 1] + 1), x = seen(row.x[from]);
+      const entries = row.at.slice(from, k).map((i, q) => ({ ch: row.text[i], i: i - at, pen: seen(row.x[from + q]), adv: 6, src: 'set16' }));
+      const pens = new Map(entries.map(e => [e.i, e.pen]));
+      let last = x;
+      boxes.push({ id: `b${boxes.length}`, type: 'ocr', page: number, lineId: `p${number}l${n}`, text, x, y: baseline - 12, w: seen(row.x[k - 1]) + 6 - x, h: 16,
+        fontFamily: family, sizePt: +size, bold: style.includes('b'), italic: style.includes('i'), color: null, underline: false,
+        baseCharPositions: [...text].map((c, i) => ({ c, x: (last = pens.get(i) ?? last) - x, w: 6 })), ocr: { clean: true, at, entries, baseline } });
+      from = k;
+    }
+    for (const b of bars) boxes.push({ id: `r${boxes.length}`, type: 'redaction', page: number, x: b.x0 - 1, y: baseline - 13, w: b.x1 - b.x0 + 2, h: 17, ink: b });
+  });
+  return boxes;
+}
+// The whole way for one document → per page { boxes, refs, page (recovered) }
+function recover(doc) {
+  const answer = desk(), read = doc.pages.map((rows, k) => { const boxes = readPage(rows, k + 1); return { boxes, ...WP.rowsOf(boxes) }; });
+  const found = answer({ type: 'look', pages: read.map(({ w, h, rows }) => ({ w, h, rows })) });
+  return { answer, found, pages: read.map(r => ({ ...r, page: answer({ type: 'page', rows: r.rows }) })) };
+}
+const near = (a, b, tolerance, what) => assert.ok(Math.abs(a - b) <= tolerance, `${what}: ${a} for ${b}`);
+
+test('read lines become rows: cut pieces joined, bars beside them', { skip }, () => {
+  const [doc] = documents, boxes = readPage(doc.pages[0]), { rows, refs, w, h } = WP.rowsOf(boxes);
+  assert.deepEqual([rows.length, w, h], [doc.pages[0].length, 816, 1056]);
+  rows.forEach((r, k) => {
+    assert.equal(r.text, doc.pages[0][k].text);
+    assert.equal(r.glyphs.length, doc.pages[0][k].at.length);
+    assert.equal(r.bars.length, (doc.pages[0][k].bars || []).length);
+    assert.equal(refs[k].reduce((n, q) => n + q.chars.length, 0), r.glyphs.length);
+  });
+  // a letter's own set goes before its box's face, and the bullet's has none
+  const box = boxes.find(b => b.ocr?.entries.length > 5), n = rows.findIndex((_, k) => refs[k].some(q => q.box === box));
+  box.ocr.entries[2].src = 'bold16';
+  box.ocr.entries[4].src = 'bullet16';
+  const styled = WP.rowsOf(boxes, { faces: { bold16: { family: 'Nimbus Roman', bold: true }, set16: { family: box.fontFamily, bold: box.bold, italic: box.italic } } }).rows[n].glyphs.map(g => g.run);
+  assert.deepEqual([styled[2].family, styled[2].bold, styled[4].family, styled[0] === styled[1], styled[1].bold], ['Times New Roman', true, 'Symbol', true, box.bold]);
+  // a page read at twice the size it is shown in has the wrong pixels for this
+  assert.deepEqual(WP.rowsOf(boxes.map(b => (b.ocr ? { ...b, ocr: { ...b.ocr, entries: b.ocr.entries.map(e => ({ ...e, pen: e.pen * 2 })) } } : b))).w, 1632);
+});
+
+test('every letter of the read lines goes where Word put it, finer than the page shows', { skip }, () => {
+  for (const doc of documents) {
+    const { found, pages } = recover(doc);
+    assert.deepEqual([found.source, found.writer], ['word', 'word']);
+    const lines = doc.pages.flat().length;
+    assert.deepEqual(WP.tally(pages.map(p => p.page), 'word'), { lines, exact: lines });
+    let letters = 0, same = 0;
+    pages.forEach(({ page, refs }, p) => {
+      assert.equal(page.exact, page.lines);
+      const places = new Map(WP.placesOf(page, refs).map(q => [q.box, q.laidCharX]));
+      refs.forEach((parts, k) => {
+        const row = doc.pages[p][k], pens = new Map(row.at.map((i, n) => [i, row.x[n]]));
+        if (/\.{5}/.test(row.text)) return;                                              // a leader's dots are no text
+        for (const { box, chars } of parts) for (const [own, i] of chars) {
+          const off = Math.abs((box.x + places.get(box)[own]) * PT - pens.get(i));
+          near(off, 0, .13, `"${row.text[i]}" of "${row.text.slice(0, 20)}"`);
+          letters++;
+          if (off < .0008) same++;
+        }
+      });
+    });
+    // the rest stands within a printer unit: lines edited where the page does not tell
+    assert.ok(same > .97 * letters, `${same} of ${letters} exactly`);
+  }
+});
+
+test('as Frame text the page is laid the same, and goes on when more is typed', { skip }, () => {
+  for (const doc of documents) {
+    const { found, pages } = recover(doc);
+    pages.forEach(({ page }, p) => {
+      const frames = WP.storiesOf(page, found.writer, p + 1);
+      assert.equal(frames.length, 1);
+      const [{ box }] = frames, column = { origin: box.x * PT, width: box.w * PT };
+      near(box.x * PT * 20, doc.page.left, 1, 'left');
+      near((box.x + box.w) * PT * 20, doc.page.edge, 1, 'edge');
+      const story = SC.normalize(box.story), lay = para => {
+        assert.equal(Plan.refusal(para, box.frame.layout), null);
+        const laid = layParagraph(Plan.paragraphOf(para, () => undefined), column, box.frame.layout);
+        assert.equal(laid.status, 'predicted', laid.reason);
+        return Plan.linesOf(para, laid, WRITERS[box.frame.layout].dpi);
+      };
+      const lines = story.paragraphs.flatMap(lay);
+      assert.equal(lines.length, doc.pages[p].length);
+      lines.forEach((line, k) => {
+        const row = doc.pages[p][k], file = row.at.map((i, n) => [row.text[i], row.x[n]]);
+        const mine = [...line.text].map((c, i) => [c, line.pens[i]]).filter(([c]) => !/[\s\u00a0]/.test(c)), dots = file.length - mine.length;
+        assert.ok(dots === 0 || /\.{5}/.test(row.text));
+        if (!dots) mine.forEach(([c, x], n) => { assert.equal(c, file[n][0]); near(x, file[n][1], .13, row.text.slice(0, 20)); });
+      });
+      // three more words in a long paragraph: every line still ends inside the column
+      const at = story.paragraphs.findIndex(q => SC.paraLength(q) > 200 && q.runs.length === 1), before = lay(story.paragraphs[at]).length;
+      const typed = SC.insertText(story, { p: at, o: 5 }, 'and some more words that were not there before, typed right here ').story, after = lay(typed.paragraphs[at]);
+      assert.ok(after.length >= before && after.every(l => l.right <= column.origin + column.width + .7));
+    });
+  }
+});
+
+test('an unread letter keeps its paragraph out of the frames, not out of the file', { skip }, () => {
+  const doc = structuredClone(documents[0]), row = doc.pages[0][2], boxes = readPage(doc.pages[0]), victim = boxes.find(b => b.lineId === 'p1l2');
+  victim.ocr.entries[3].ch = '\u25a1';
+  victim.text = [...victim.text].map((c, i) => (i === victim.ocr.entries[3].i ? '\u25a1' : c)).join('');
+  const read = WP.rowsOf(boxes), answer = desk(), found = answer({ type: 'look', pages: [{ w: read.w, h: read.h, rows: read.rows }] }), page = answer({ type: 'page', rows: read.rows });
+  assert.equal(read.rows[2].whole, false);
+  const frames = WP.storiesOf(page, found.writer, 1);
+  assert.deepEqual(frames.map(f => f.apart), [false, true, false]);
+  assert.ok(frames[1].rows.includes(2) && frames[1].box.story.paragraphs[0].runs.some(r => r.text.includes('\u25a1')), row.text);
+  assert.equal(frames.flatMap(f => f.rows).length, doc.pages[0].length);
+  const file = WP.docxOf([{ page: page.page, stories: frames.map(f => f.box) }], 'x');
+  assert.equal(file.paragraphs.length, page.paragraphs.length);
+});
+
+test('the Word file holds what is on the page, typed text included', { skip }, () => {
+  const { answer, found, pages } = recover(documents[1]), stories = pages.map(({ page }, k) => WP.storiesOf(page, found.writer, k + 1).map(f => f.box));
+  const [first] = stories[0], at = first.story.paragraphs.findIndex(p => p.runs[0].text.length > 60);
+  first.story = SC.insertText(SC.normalize(first.story), { p: at, o: 0 }, 'TYPED HERE ').story;
+  const document = WP.docxOf(pages.map(({ page }, k) => ({ page: page.page, stories: stories[k] })), 'a page'), { bytes } = answer({ type: 'docx', document });
+  const text = new TextDecoder().decode(bytes);
+  assert.deepEqual([document.page.left, document.page.right, document.mode], [documents[1].page.left, documents[1].page.right, 15]);
+  assert.ok(text.startsWith('PK') && text.includes('TYPED HERE ') && text.includes('<w:jc w:val="both"/>'));
+  assert.equal(document.paragraphs.flatMap(p => p.runs).filter(r => r.bar != null).length, documents[1].paragraphs.flatMap(p => p.runs).filter(r => r.bar).length);
+  const [list] = document.paragraphs.filter(p => p.first < 0);
+  assert.ok(list && documents[1].paragraphs.some(p => p.left === list.left && p.first === list.first));
+});
+
+test('a PDF\'s own text is read too, and goes before a reader\'s where there is no scan', { skip }, () => {
+  const rows = documents[0].pages[0], own = readPage(rows).filter(b => b.type === 'ocr').map(({ ocr, lineId, ...b }) => ({ ...b, type: 'embedded', y: ocr.baseline + 1.3 - 16 * .85 }));
+  const got = WP.rowsOf(own, { source: 'embedded' }), found = desk()({ type: 'look', pages: [{ w: got.w, h: got.h, rows: got.rows }] });
+  assert.equal(got.rows.length, rows.length);
+  assert.equal(found.writer, 'word');
+  const read = readPage(rows);
+  assert.equal(WP.sourceOf([...own, ...read], { scan: false }), 'embedded');
+  assert.equal(WP.sourceOf([...own, ...read], { scan: true }), 'ocr');
+  assert.equal(WP.sourceOf(read, { scan: false }), 'ocr');
+  assert.equal(WP.sourceOf(own, { scan: true }), null);                  // another OCR's text under a scan says nothing
+  assert.equal(WP.sourceOf([]), null);
+});
+
+test('paragraphs are moved down to the page\'s lines by the space between them', { skip }, () => {
+  const para = spaceBefore => ({ attrs: { spaceBefore }, runs: [] }), story = { paragraphs: [para(0), para(6), para(0), para(12)] };
+  // the second stands 4 px too high, the third would have to go up: it cannot, so the fourth makes up for it
+  const { paragraphs } = WP.fitDown(story, [100, 130, 160, 200], [100, 134, 160, 200]);
+  assert.deepEqual(paragraphs.map(p => p.attrs.spaceBefore), [0, 9, 0, 9]);
+});
+
+test('a frame covers its lines in both layers, and no others', { skip }, () => {
+  const rows = documents[0].pages[0], read = readPage(rows), own = read.filter(b => b.type === 'ocr').map(({ ocr, ...b }) => ({ ...b, id: `e${b.id}`, type: 'embedded', y: ocr.baseline + 1.3 - 16 * .85 }));
+  const covered = WP.coveredBy([...read, ...own], [{ y: rows[3].y }]), n = read.filter(b => b.lineId === 'p1l3').length;
+  assert.equal(covered.length, 2 * n);
+  assert.ok(covered.every(b => b.lineId === 'p1l3'));
+});
+
+test('the finding in words', { skip }, () => {
+  const margins = { left: 72, edge: 522 };
+  assert.match(WP.verdict({ source: 'word', writer: 'word', margins }, { lines: 40, exact: 39 }), /^Laid by Word \(modern\), margins 1″ and 1\.25″ · 39 of 40 lines match/);
+  assert.match(WP.verdict({ source: 'word', writer: null, margins }), /letters stay as read/);
+  assert.match(WP.verdict({ source: null, why: 'mail' }), /e-mail/);
+  assert.match(WP.verdict({ source: null, why: 'size', detail: '816 × 1073 pixels' }), /1073/);
+  assert.match(WP.verdict({ source: null, why: 'lines' }), /Not Word/);
+  assert.match(WP.verdict(null), /No text/);
+});
+
+test('its controls are on the page, and its functions load before what uses them', { skip }, () => {
+  const { html } = build({ write: false }), at = f => html.indexOf(`src="plugins/word_source/${f}`);
+  for (const id of ['toggle-word-source', 'word-source-bar', 'ws-edit', 'ws-save', 'ws-status']) assert.ok(html.includes(`id="${id}"`), `#${id}`);
+  assert.ok(at('word-pages.js') > 0 && at('word-source.js') > at('word-pages.js'));
+});

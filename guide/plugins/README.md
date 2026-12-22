@@ -58,6 +58,25 @@ the plugin is installed.
 - **Requires `text_tool`** (renders through the unified text box system). It reads without `embedded_text_viewer` too, but the redaction boxes it detects are tied to their lines by that plugin (`utbConnectRedactionsToLines`, guarded): without it no bar has a line, and a refiner or matcher has nothing to work with on it.
 - Its `engine/` + `glyphs/` folders (`web/plugins/ocr_tool/engine/`, `…/glyphs/`) are synced verbatim from the external `tol0` repo by its `tools/sync-recto.mjs` (`npm run sync:recto` there), which knows the `web/plugins/ocr_tool/` layout — edit the engine there, never in this repo. Cache-busters need no attention: the build stamps every script with its content hash. `npm run recto-test` there smoke-tests the embedded engine and the pixel view end to end.
 
+## Word source
+
+Asks of a page that was read whether Word laid it, and if so finds the Word document behind
+it: margins, paragraphs, indents, tab stops, styles, and where Word put every letter. The read
+letters are then drawn there, finer than the page's pixels show; one button turns the page into
+Frame text laid by the same rules, so that typing goes on as it would have in Word; another
+saves the document as a `.docx`. Pages that are not US Letter at 96 dpi and documents that
+start like an e-mail are left alone.
+
+| Plugin | Docs | What it does | Data it keeps |
+|---|---|---|---|
+| `word_source` | [word-source/](word-source/) | Read lines → the Word paragraphs behind them (`engine/`, synced from tol0, in a worker) → exact letter positions, editable Word text, a Word file | Nothing |
+
+- **Requires `text_tool`**: it reads `utbState.boxes`, sets `laidCharX` on them and adds Frame
+  text. It works on `ocr` boxes after `text:read`, or on the PDF's own text (`embedded`)
+  where a page has no scan; without either there is nothing to ask.
+- Its `engine/` folder is synced verbatim from the external `tol0` repo by the same
+  `npm run sync:recto` as the others: edit it there, never here.
+
 ## Base64 attachment decoder
 
 Finds base64 bodies (the wrapped-line body of an email attachment, a form's attached file)

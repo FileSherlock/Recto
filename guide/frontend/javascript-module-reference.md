@@ -37,6 +37,8 @@ the order of their manifest's `order` (`embedded_text_viewer` 10, `webgl_mask` 2
 | 14 | `text_tool/unified-text-box.js` | `UnifiedTextBox`, `utbState`, `spanToUnified`, `normUtbFont`, `utbCharsValid`, `utbLineRank`, `utbFindNearestLine`, `utbLineAt`, `utbLineSpace`, `utbLineWordSpacing`, `utbLineTabStops` | — | `FontCatalog`, `StoryCore`, `Shaping` (run time) |
 | 15 | `text_tool/undo.js` | `utbUndo` | **on:** `document:opening` | `utbState`, `renderBox` (run time) |
 | 16 | `text_tool/svg-renderer.js` | `renderBox`, `renderTextLayer`, `renderAllTextLayers`, `selectBoxInSVG`, `computeXPositions`, `clearAllSVGLayers` | **on:** `page:rendered` | `utbState`, `GEO`; `renderStoryBox` (run time) |
+| 16a | `text_tool/word-plan.js` | `WordPlan` — a story as the Word layouts take it, and their lines as they are drawn and exported (no DOM) | — | `StoryCore` |
+| 16b | `text_tool/word-story.js` | `WordStory` (`plan`, `ready`, `active`, `note`) — loads the layout engine (`engine/word-text.mjs`) when a box asks for it | — | `WordPlan`, `Shaping`, `assetURL` |
 | 17 | `text_tool/story-render.js` | `renderStoryBox`, `storySync`, `ensureStory`, `renderAllStories`, `storyFaceMetrics` | **on:** `zoom:changed` | `StoryCore`, `Shaping`, `GEO` |
 | 18 | `text_tool/drag-resize.js` | IIFE — SVG-native drag/resize event delegation, frame handles | — | `utbState`, `renderBox` |
 | 19 | `text_tool/ruler.js` | `refreshRuler` | **on:** `page:rendered` | `utbState`, `GEO` |

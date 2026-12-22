@@ -72,14 +72,18 @@ Choose a layout before creating text or select an existing Artistic or Frame
 box to change the whole story. Switching back to **HarfBuzz** restores the
 usual browser layout. Existing documents use that default.
 
-- **Word (modern)** uses the 600 dpi Save as PDF model. Recto checks the
-  loaded font's design widths against measured widths for Times New Roman,
-  Arial, Calibri, Cambria and Courier New. Other sizes or glyphs can use
-  estimated widths. The note under the menu says when that happens. A line
-  starts 0.024 pt right of the frame's edge, as in Word's files. Against
-  Word's own exports of test paragraphs in four faces at 8 to 14 pt every
-  paragraph breaks where Word breaks it and 1,350 of 1,440 lines have every
-  letter in Word's place; the rest are within 0.12 pt.
+- **Word (modern)** puts every letter where today's Word puts it when it
+  saves a PDF: mixed styles, all alignments, indents, tab stops with
+  leaders, and lines ended by hand. Held against Word 365's own exports of
+  generated documents (margins, faces and sizes at random), every letter
+  stands where the file has it. Widths are measured for Times New Roman,
+  Arial, Calibri, Cambria and Courier New at 8 to 14 pt; other sizes and
+  letters use computed ones, and the note under the menu says so.
+- **Older Word** is the same layout with the letter widths Windows gave
+  before: what a PDF saved by an earlier Word shows. **1200 dpi printer**:
+  either of the two, laid out for a finer printer.
+- **Word, no printer grid** breaks lines as Word does and sets the letters
+  by the font's own widths, as some converters of Word files do.
 - **Old Word + Distiller** uses a 1200 dpi grid and the letter widths
   classic Windows gives a printer there. It takes Times New Roman, Arial and
   Courier New in their four styles at 8, 9, 10, 10.5, 11, 12, 13 and 14 pt.
@@ -99,14 +103,21 @@ only known for Times New Roman at 12 pt.
 Both modes are experimental. Supply the matching TrueType files in the usual
 font catalogue. The browser loads the portable model and numeric tables on
 demand. It needs no installed office suite, PDF printer or operating-system
-font API. Try a top-aligned, single-column frame, one plain unkerned Latin
-style per paragraph, with default letter and word spacing. The menu explains
-when the entire box uses HarfBuzz, for example with tabs, mixed styles or
-complex scripts. The selected mode resumes when the text fits again.
+font API. Try a top-aligned, single-column frame of plain, unkerned text with
+default letter and word spacing; Old Word + Distiller also wants one style per
+paragraph and no tabs. The menu explains when the entire box uses HarfBuzz, for
+example with automatic lists, hyphenation or complex scripts. The selected mode
+resumes when the text fits again.
 
 The models choose horizontal positions and wraps. Recto still sets baselines,
-paragraph spacing and overflow. `word-story.js` adapts the story to the engine
-in `text_tool/engine/`, synced from tol0. The preview keeps editable text nodes.
+paragraph spacing and overflow. `word-plan.js` turns a story into what the engine
+takes and its lines into what is drawn, `word-story.js` loads the engine
+(`text_tool/engine/`, synced from tol0). Two character attributes and one of the
+frame exist for these layouts only, and have no control: `seam` numbers the
+editing session a text came from (Word starts a new piece of text where it
+changes), `gap` makes a no-break space stand for a thing that many points wide,
+a redaction bar, and the frame's `compat` is Word's compatibility mode. A plugin
+that found them out sets them. The preview keeps editable text nodes.
 PDF export uses the same pens, leaves text selectable and omits hidden frame
 overflow. The PDF instructions and vertical layout can differ from Word's.
 
