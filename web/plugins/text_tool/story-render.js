@@ -217,7 +217,11 @@
       const run = el('span', 'tt-run tt-word-line');
       const css = SC.runCSS({ ...a, autoKern: false, sizePt: line.sizePt }, pa, fm, ctx);
       run.style.cssText = SC.styleText(css);
-      const px = x => Math.round((x - origin) * ctx.pxPerPt * 64) / 64;
+      // The browser lays out in 1/64 of a device pixel: at a zoom or a
+      // display scale other than 1 a width on the 1/64 CSS px grid is cut
+      // short there, a little at every letter.
+      const grid = 64 * (window.devicePixelRatio || 1);
+      const px = x => Math.round((x - origin) * ctx.pxPerPt * grid) / grid;
       run.style.marginLeft = px(line.pens[0]) + 'px';
       const probe = el('span', 'tt-probe');
       probe.contentEditable = 'false';
