@@ -40,7 +40,10 @@
 //                      over a LIST a byte of slack is harmless: on the
 //                      reference bar the right name hits 9 of 9 shadow
 //                      pixels of a 74 edge and the wrong ones 1 or 2 of 9
+//                      (since 2026-12-22 a light edge has the byte too, and on
+//                      a palette page the bar's own byte is a range: edgeRange)
 //   edge ≤ 4·(tol+slack)  body: too dark to hold two levels apart
+//   lighter than the bar, still coloured, or on the seam of two bars: destroyed
 //   body               nothing — the ink is destroyed
 // A matched pixel counts as evidence only where the page shows a shadow
 // (its byte is further from the bar's than the acceptance width); a glyph's
@@ -77,6 +80,26 @@
     const [kLo, kHi] = kRange(ev), out = [];
     for (let k = kLo; k <= kHi; k++) out.push((gb * k) >> 8);
     return out;
+  }
+
+  // The bytes a letter's byte gb may leave under an edge whose own byte reads ev,
+  // as a range [lo, hi] before the palette. Two things are not known of a bar:
+  // how its program rounds (a byte either way, on light edges as on dark ones:
+  // 182 where the law says 181), and on a page saved with a palette which grey
+  // its edge had before it took the nearest one there is
+  function edgeRange(gb, ev, lin, quant) {
+    let a = ev, b = ev;
+    if (quant) { while (a > 0 && quant[a - 1] === ev) a--; while (b < 255 && quant[b + 1] === ev) b++; }
+    const p = [...edgePreds(gb, a, lin), ...edgePreds(gb, b, lin)];
+    return [Math.max(0, Math.min(...p) - 1), Math.min(255, Math.max(...p) + 1)];
+  }
+  const LINK = /@|:\/\/|^www\./i;
+  // does the page's byte pv stand for a grey of that range, to `t`? On a palette
+  // page also when it is the nearest grey the page has to one of them
+  function inRange([lo, hi], pv, t, quant) {
+    if (pv >= lo - t && pv <= hi + t) return true;
+    if (quant) for (let p = lo; p <= hi; p++) if (Math.abs(quant[p] - pv) <= t) return true;
+    return false;
   }
 
   // distance of a predicted byte from the page at pOff, through the palette
@@ -278,7 +301,9 @@
       const n = new Map();
       for (let yy = b.y0; yy < b.y1; yy++) {
         const i = yy * page.w + x;
-        if (edgeV[i]) n.set(page.gray[i], (n.get(page.gray[i]) ?? 0) + 1);
+        // (a white cell under a bar is colour the reader whitened, a link's
+        // underline: no byte of the bar's)
+        if (edgeV[i] && page.gray[i] < 255 && !page.converted?.[i]) n.set(page.gray[i], (n.get(page.gray[i]) ?? 0) + 1);
       }
       const vals = [...n.keys()].sort((p, q) => q - p);
       let mx = -1;
@@ -334,6 +359,23 @@
     // shadows the descenders on its bottom row — the g of "Rodgers", the y
     // of "Lesley" — and a name without one there predicts the bar's byte
     // where the page shows ink
+    // where two bars meet, a cell on the seam lies under both: darker than either
+    // bar's byte with nothing written there. The seam is two rows high: of two
+    // bars that overlap the reader gives the shared rows to one. (A bar's thin
+    // slice is typed a rule, and an underline that runs in under a bar is one.)
+    const flat = (det?.objects || []).filter(o => o.type === 'box' || o.type === 'rule');
+    const underTwo = (x, y) => {
+      let n = 0;
+      for (const b of flat) if (x >= b.x0 - 1 && x <= b.x1 && y >= b.y0 - 2 && y <= b.y1 + 1 && ++n > 1) return true;
+      return false;
+    };
+    // An address is a link more often than not, and no candidate says so. A link
+    // is underlined: ink in the underline's rows that the text does not draw
+    // speaks against none. And it is blue: under a bar on a palette page the
+    // blue comes out as a grey, the mean of its channels, up to a third of the
+    // way to the bar's own byte lighter than black ink leaves
+    const link = LINK.test(text), blue = g => Math.round((2 * g + 255) / 3);
+    const ulTop = yb + 1, ulBot = yb + Math.max(2, Math.round(0.14 * (set.sizePx || 16)));
     const rowByteCache = new Map();
     const rowByte = (x, y) => {
       if (o.judgeRows === false) return 0;
@@ -386,27 +428,38 @@
         if ((m && (!ev || pv === 0)) || (!m && flush(x, y))) {   // body, rule, dust, black under an edge, an unvoted edge line: destroyed
           continue;
         }
-        if (m) {                                              // an edge: the composite is judged —
-          const dk = ev < 160, slack = dk ? 1 : 0;            // a dark one with the compositor's byte of slack
+        if (m) {                                              // an edge: the composite is judged,
+          const dk = ev < 160, slack = 1;                     // with the compositor's byte of slack
           // an edge byte is the shadow's whole dynamic range ((255·k)>>8 is
           // white under it, 0 is black): one that cannot hold two levels
           // further apart than the acceptance width is body — a 1..3 column
           // beside a Calibri stem matched every name on the page, and a 7
           // contradicted the true one on a byte of JPEG ringing
           if (ev <= 4 * (t + slack)) continue;
-          const ok = edgePreds(g, ev, lin).some(p => Math.abs((quant ? quant[p] : p) - pv) <= t + slack);
+          // nothing under a bar is lighter than the bar: such a cell is colour the
+          // reader whitened. And a seam of two bars has no byte of its own
+          const bare = edgeRange(255, ev, lin, quant);
+          // … ink still coloured there was read as coverage over white paper,
+          // which it does not lie on
+          if (pv > bare[1] + t || page.converted?.[pOff] || underTwo(x, y)) continue;
+          const range = edgeRange(g, ev, lin, quant);
+          if (link && g < 255) range[1] = Math.max(range[1], edgeRange(blue(g), ev, lin, quant)[1]);
+          const ok = inRange(range, pv, t, quant);
           const c = dk ? dark : edge;
           // a match is evidence only where the page SHOWS a shadow: the
           // bar's own byte under a glyph's faint pixel says nothing (the
           // user's rule — strip the column's lightest pixels, judge the rest)
-          const shadow = Math.abs(pv - ev) > t + slack;
+          const shadow = !inRange(bare, pv, t, quant);
           if (g < 255) {
             if (!ok) { c.ink++; c.differ++; if (!isCol) { rows.ink++; rows.differ++; } mism[mi] = 1; if (o.trace) o.trace.push({ x, y, ev, g, pv, kind: (isCol ? '' : 'row-') + (dk ? 'dark' : 'edge') }); }
             else if (shadow) { c.ink++; c.match++; if (!isCol) { rows.ink++; rows.match++; } }
           }
-          else if (!ok && y >= jTop && y < jBot && !inkedBy(x, y)) { unexplained++; mism[mi] = 1; if (o.trace) o.trace.push({ x, y, ev, g, pv, kind: (isCol ? '' : 'row-') + (dk ? 'dark-unexplained' : 'edge-unexplained') }); }
+          else if (!ok && y >= jTop && y < jBot && !(link && y >= ulTop && y <= ulBot) && !inkedBy(x, y)) { unexplained++; mism[mi] = 1; if (o.trace) o.trace.push({ x, y, ev, g, pv, kind: (isCol ? '' : 'row-') + (dk ? 'dark-unexplained' : 'edge-unexplained') }); }
           continue;
         }
+        // a link's sliver beside the bar is colour with nothing to read it by:
+        // the reader whitened it, and white there is no missing letter
+        if (link && g < 255 && pv === white && boxes.some(b => x >= b.x0 - 2 && x <= b.x1 + 1 && y >= b.y0 - 1 && y <= b.y1)) continue;
         if (g < 255) {                                        // open page: the glyph's own byte
           open.ink++;
           if (pageDist(page, pOff, g, quant) <= t) open.match++;
@@ -426,7 +479,7 @@
       ...(verdict === 'no-evidence' ? { reason: judged ? 'below-floor' : 'destroyed' } : {}) };
   }
 
-  const api = { testHypothesis, edgePreds, kRange };
+  const api = { testHypothesis, edgePreds, edgeRange, kRange };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OCRHypothesis = api;
 })(typeof self !== 'undefined' ? self : this);

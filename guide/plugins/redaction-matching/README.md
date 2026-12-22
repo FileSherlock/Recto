@@ -402,7 +402,8 @@ text and the pixel view both honour): green when the page vouched for the
 name, amber when it left no evidence. A name the page contradicted is not
 written on the bar: it stays in the panel, and shows in red when the user pins
 it (`isWritten`). It is not taken off the list, because the test also contradicts
-right names: 151 of the 392 painted bars whose edges showed anything. A label
+right names: 16 of 304 painted bars whose edges showed anything (151 before the
+test learned what a palette and a link do to an edge, 2026-12-22). A label
 the tester has not judged (yet) is grey — the type's own colour is a green
 too close to "vouched" — and without a tester the label keeps the type's
 colour. Only the newest scoring of a bar writes its verdicts: one still
