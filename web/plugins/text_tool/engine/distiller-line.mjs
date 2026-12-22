@@ -1,4 +1,5 @@
-// Experimental Distiller XI compatibility for a single xshow at 200 units/em.
+// Experimental Distiller XI compatibility for a single xshow. Read off
+// regular Times New Roman at 200 units/em.
 // See DISTILLER.md. No PDF reader, font file or native program required.
 // Internal distances are integer tenths of a thousandth of the em.
 import { margin, indent } from './word-tables.mjs';
@@ -37,15 +38,15 @@ export function groupEnds(blank, residual) {
 
 // A width close to half a tenth sometimes rounds the other way. Use
 // only measured positions, widths, advances and the measured line origin.
-function residuals(a, units, origin) {
-  const profile = [margin, indent].find(p => p.origin === origin);
+function residuals(a, units, origin, ppem) {
+  const profile = ppem === 200 && [margin, indent].find(p => p.origin === origin), unit = 10000 / ppem;
   let x = origin;
   const delta = units.map((u, i) => {
-    const width = a[i] * 50, entry = profile?.corrections[u];
+    const width = a[i] * unit, entry = profile?.corrections?.[u];
     const adjust = entry?.width === width &&
       entry.runs.some(([lo, hi]) => x >= lo && x <= hi && (x - lo) % 25 === 0);
     x += u;
-    return Math.round(50 * u - width) - (adjust ? entry.direction : 0);
+    return Math.round(unit * u - width) - (adjust ? entry.direction : 0);
   });
   return [...delta, 0];
 }
@@ -124,13 +125,14 @@ function carry(previous, value) {
 // a includes the wrapping blank's design width. units contains only
 // the advances that position another glyph. Pass the last returned piece
 // as previous for the next line on the same page. Reset at each page.
-export function predictLine({ text, a, units, x = 1200 }, previous = null) {
-  if (!Number.isSafeInteger(x) || typeof text !== 'string' || !text.endsWith(' ') || !Array.isArray(a) || !Array.isArray(units) ||
+// a and units count printer units, ppem of them to the em.
+export function predictLine({ text, a, units, x = 1200, ppem = 200 }, previous = null) {
+  if (!Number.isSafeInteger(x) || !(Number.isSafeInteger(ppem) && ppem > 0) || typeof text !== 'string' || !text.endsWith(' ') || !Array.isArray(a) || !Array.isArray(units) ||
       [...text].length !== a.length || units.length !== a.length - 1 || !units.length ||
       !a.every(v => Number.isFinite(v) && v > 0) || !units.every(v => Number.isSafeInteger(v) && v > 0) ||
       (previous != null && ![previous.tc, previous.tw].every(Number.isFinite))) throw Error('Invalid Distiller line or previous spacing');
   const blank = [...text].map(c => c === ' ');
-  const delta = residuals(a, units, x);
+  const delta = residuals(a, units, x, ppem);
   const groups = groupEnds(blank, delta).map((end, i, ends) => {
     const start = ends[i - 1] ?? 0;
     return { start, end, size: end - start, value: delta[start] };
@@ -157,20 +159,21 @@ export function predictLine({ text, a, units, x = 1200 }, previous = null) {
   return { pieces, exhausted };
 }
 
-// Horizontal 1 Tf, [12 0 0 12 x y] Tm. A glyph's PDF width is a
+// Horizontal 1 Tf, [size 0 0 size x y] Tm. A glyph's PDF width is a
 // whole thousandth of the em. Here tc and tw are also in thousandths.
-// Single precision matters both before and after multiplication by 12.
+// Single precision matters both before and after multiplication by size.
 const f = Math.fround;
-export function showAt12(origin, glyphs, tc, tw, numbers) {
+export function showAt(size, origin, glyphs, tc, tw, numbers) {
   if (glyphs.length !== numbers.length || ![origin, tc, tw].every(Number.isFinite))
     throw Error('Expected one adjustment per glyph and finite spacing');
   let x = f(origin);
+  size = f(size);
   return glyphs.map(({ w, c }, i) => {
     const here = x;
     if (!Number.isFinite(w) || !Number.isFinite(numbers[i])) throw Error('Invalid width or adjustment');
-    x = f(x + f(12 * f(f(w * f(.001)) + f(tc / 1000))));
-    if (c === ' ') x = f(x + f(12 * f(tw / 1000)));
-    if (numbers[i]) x = f(x - f(12 * f(f(numbers[i]) / 1000)));
+    x = f(x + f(size * f(f(w * f(.001)) + f(tc / 1000))));
+    if (c === ' ') x = f(x + f(size * f(tw / 1000)));
+    if (numbers[i]) x = f(x - f(size * f(f(numbers[i]) / 1000)));
     return here;
   });
 }

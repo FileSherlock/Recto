@@ -77,6 +77,8 @@ export async function exercise(page, doc, note) {
       storyConvert(box, 'artistic');
       if (box.frame.layout !== 'distiller' || (await storyWordLines(box))?.length !== 1) throw Error('Artistic conversion');
       storyApplyChar(box, { sizePt: 11 });
+      if (!(await storyWordLines(box))?.length || !WordStory.note(box, 'distiller').includes('Approximate')) throw Error('approximate size');
+      storyApplyChar(box, { sizePt: 8.5 });
       if (group().querySelector('.tt-word') || !WordStory.note(box, 'distiller').includes('HarfBuzz')) throw Error('unsupported size');
       choose('harfbuzz');
       if (box.frame.layout || group().querySelector('.tt-word')) throw Error('reset');

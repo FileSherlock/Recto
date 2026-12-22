@@ -2,8 +2,8 @@
 // The caller owns the font. advance(c) is the loaded glyph's width in ems.
 // All coordinates at the boundary are page points, independent of zoom.
 import { layoutUnits, justifyUnits, wrapWords, pdfPens } from './word-layout.mjs';
-import { predictLine, showAt12 } from './distiller-line.mjs';
-import { chars, directWrite, classic200 } from './word-tables.mjs';
+import { predictLine, showAt } from './distiller-line.mjs';
+import { chars, directWrite, classic } from './word-tables.mjs';
 
 // Alternate rule in six of the thirteen old public files. Give the first
 // blanks the remainder, down to 38 units per blank. Distribute any
@@ -25,15 +25,15 @@ export function directUnits(glyphs, column) {
   return result;
 }
 
-function distill(glyphs, units, origin, previous) {
+function distill(glyphs, units, origin, ppem, previous) {
   const { pieces, exhausted } = predictLine({
-    text: glyphs.map(g => g.c).join(''), a: glyphs.map(g => g.a),
-    units, x: Math.round(origin / .06),
+    text: glyphs.map(g => g.c).join(''), a: glyphs.map(g => g.em * ppem),
+    units, x: Math.round(origin / .06), ppem,
   }, previous);
   const pens = [];
   let start = 0, device = 0;
   for (const { n, tc, tw, numbers } of pieces) {
-    pens.push(...showAt12(origin + device * .06, glyphs.slice(start, start + n), tc, tw, numbers));
+    pens.push(...showAt(ppem * .06, origin + device * .06, glyphs.slice(start, start + n), tc, tw, numbers));
     for (let k = start; k < start + n && k < units.length; k++) device += units[k];
     start += n;
   }
@@ -97,8 +97,6 @@ export function wordParagraph({
   if ((!old && mode !== 'word') || !(sizePt > 0 && Number.isFinite(sizePt)) ||
       ![origin, firstIndent].every(Number.isFinite) || !(width > 0 && width > firstIndent))
     return unsupported('Check the size and indents.');
-  if (old && (family !== 'Times New Roman' || sizePt !== 12))
-    return unsupported('Old Word needs Times New Roman at 12 pt.');
   // Only single-code-unit left-to-right letters with nominal advances here.
   // Leave complex scripts, combining marks and tabs to the regular shaper.
   if (!/^[\x20-\x7e\u00c0-\u024f§–—‘’“”…•]*$/u.test(text))
@@ -107,6 +105,11 @@ export function wordParagraph({
   const face = directWrite[family]?.[style];
   const dpi = old ? 1200 : 600, unitPt = 72 / dpi;
   const ppem = Math.round(sizePt / unitPt), writtenPt = ppem * unitPt;
+  const printer = classic[family]?.[style][ppem];
+  if (old && !(printer && Number.isInteger(2 * sizePt)))
+    return unsupported('Old Word needs Times New Roman, Arial or Courier New at 8, 9, 10, 10.5, 11, 12, 13 or 14 pt.');
+  // The printer rule's narrowest blank was seen at this size and face only.
+  const measured = family === 'Times New Roman' && ppem === 200;
   const rule = { unitPt, scale: Math.round(512 * dpi / 72) / 512 * unitPt };
   const metrics = new Map();
   let estimated = false;
@@ -115,17 +118,18 @@ export function wordParagraph({
     if (!(Number.isFinite(em) && em > 0)) return unsupported('The font is missing a character.');
     const i = chars.indexOf(c);
     const known = i >= 0 && face && face[0][i] / face.em === em;
-    let b = known ? (old ? classic200[style][i] : face[ppem]?.[i]) : null;
+    let b = known ? (old ? printer[i] : face[ppem]?.[i]) : null;
     if (!Number.isInteger(b)) {
       if (old) return unsupported('The old printer has no matching width for this font or character.');
       estimated = true;
       b = Math.round(em * ppem);
     }
     if (b <= 0) return unsupported('The type is too small for this printer grid.');
-    metrics.set(c, { c, a: em * sizePt / unitPt, b, w: pdfWidth(em) });
+    metrics.set(c, { c, em, a: em * sizePt / unitPt, b, w: pdfWidth(em) });
   }
   const justify = align.startsWith('justify');
-  const direct = old && justify && printerJustification;
+  const direct = old && justify && printerJustification && Number.isFinite(width);
+  if (direct && !measured) return unsupported('Printer widths need Times New Roman at 12 pt.');
   // Keep extra blanks with the preceding word. A soft wrap consumes
   // one separator, still present in the editor's offset map.
   const words = text.split(/ (?=[^ ])/u);
@@ -175,10 +179,10 @@ export function wordParagraph({
     const x = origin + ind + (align.endsWith('center') ? slack / 2 : align.endsWith('right') || align === 'away-spine' ? slack : 0);
     let pens;
     if (old) {
-      const result = distill(glyphs, units, x, previous);
+      const result = distill(glyphs, units, x, ppem, previous);
       pens = result.pens;
       previous = result.previous;
-      uncalibrated ||= !!result.exhausted || (x !== 72 && x !== 108) || bold || italic;
+      uncalibrated ||= !!result.exhausted || (x !== 72 && x !== 108) || !measured || bold || italic;
     } else {
       pens = savedPens(glyphs, wrapped ? [...units, 0] : units, cuts, ppem, x);
     }

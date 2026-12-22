@@ -80,17 +80,21 @@ usual browser layout. Existing documents use that default.
   Word's own exports of test paragraphs in four faces at 8 to 14 pt every
   paragraph breaks where Word breaks it and 1,350 of 1,440 lines have every
   letter in Word's place; the rest are within 0.12 pt.
-- **Old Word + Distiller** uses 12 pt Times New Roman and a 1200 dpi grid.
-  Regular text starting 72 or 108 pt from the left has the best evidence.
-  Other starts and styles are estimates. Old Word's own line endings can
-  still differ by a printer unit.
+- **Old Word + Distiller** uses a 1200 dpi grid and the letter widths
+  classic Windows gives a printer there. It takes Times New Roman, Arial and
+  Courier New in their four styles at 8, 9, 10, 10.5, 11, 12, 13 and 14 pt.
+  Regular 12 pt Times New Roman starting 72 or 108 pt from the left has the
+  best evidence. For everything else the note under the menu says the spacing
+  is approximate. Old Word's own line endings can still differ by a printer
+  unit.
 
 For a justified frame in the older mode, **Justify with** chooses how to
 spread the extra space across a line. **Design widths** (the default) uses
 the fractional font widths and corrects the printer positions as it goes.
 **Printer widths** starts from the whole printer units, gives the first
 spaces the remainder, then spreads any remaining deficit over the line.
-Both occur in older PDFs. This second rule estimates where to wrap.
+Both occur in older PDFs. This second rule estimates where to wrap, and is
+only known for Times New Roman at 12 pt.
 
 Both modes are experimental. Supply the matching TrueType files in the usual
 font catalogue. The browser loads the portable model and numeric tables on
