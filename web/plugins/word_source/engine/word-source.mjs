@@ -6,6 +6,7 @@
 //   recoverPage(rows, { writer, margins })   paragraphs, and every letter where
 //                                  the writer puts it
 //   recoverDocument(pages)         all of it: [{ w, h, rows }] in, pages out
+//   tryBar(row, at, texts, found)  which texts may stand under a line's bar
 //
 // rows as in word-rows.mjs, top to bottom, points. Nothing here reads a
 // file, a font or a page: the caller brings the rows and takes the result,
@@ -17,7 +18,7 @@
 // Word's, the page is said to be Word's with an unknown writer, and its
 // letters stay where they were read.
 import { WRITERS, countRuns, designWidth, layParagraph, letter, sameRun } from './word-line.mjs';
-import { EIGHTH, LABEL as LIST, blankAfter, blankBefore, explainRow, likelyTwips, recount, runsOf, settleEdits, startTwips, stretchesOf } from './word-rows.mjs';
+import { EIGHTH, LABEL as LIST, blankAfter, blankBefore, explainRow, likelyTwips, pensOf, recount, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
 
 const sum = (list, f = v => v) => list.reduce((s, v) => s + f(v), 0);
 const most = (list, key = v => v) => {
@@ -53,22 +54,25 @@ const nearQuarter = x => Math.abs(x - Math.round(x / QUARTER) * QUARTER) < .12;
 
 // Lay the longer rows by every writer, those that end at the column's edge
 // as justified lines too. The one that brings back most letters wins if it
-// brings back at least two rows in five and at least four. Without a
+// brings back at least two rows in five and at least four. (Three in five for
+// a printer of 1200 dpi, whose unit is finer than a page shows, and for a
+// printed file: of 13,000 documents 14 short ones a browser had printed came
+// back at 40 to 46 % so, one at 58, and no real one below 65.) Without a
 // printer grid, plain widths also lay what a browser prints, so there the
 // lines must start where Word's rulers put them. mode: which way of
 // sharing out the blanks more of the justified lines were laid by, if any.
-export function whoWrote(rows, { edge = null, sample = 60 } = {}) {
+export function whoWrote(rows, { edge = null, sample = 60, writers = Object.keys(WRITERS), slack = EIGHTH } = {}) {
   let long = rows.map(recount).filter(r => r.glyphs.length >= 12 && !(r.bars || []).length && !/\.{5}/.test(r.text));
   if (long.length > sample) long = long.filter((_, i) => Math.floor(i * sample / long.length) !== Math.floor((i - 1) * sample / long.length));
   const tried = [];
-  for (const writer of Object.keys(WRITERS)) {
+  for (const writer of writers) {
     const t = { writer, rows: 0, exact: 0, letters: 0, placed: 0, modes: { 14: 0, 15: 0 } }, starts = [];
     for (const row of long) {
-      let found = explainRow(row, writer, { most: 1 });
+      let found = explainRow(row, writer, { most: 1, slack });
       if (!found) continue;
       const last = row.glyphs.at(-1), filled = edge != null && !found.exact && Math.abs(last.x + width(last.c, last.run) - edge) < .8;
       if (filled) for (const mode of WRITERS[writer].dpi ? [15, 14] : [15]) {
-        const justified = explainRow(row, writer, { most: 1, end: edge, mode });
+        const justified = explainRow(row, writer, { most: 1, end: edge, mode, slack });
         if (!justified?.exact) continue;
         t.modes[mode]++;
         if (!found.exact || justified.edits < found.edits) found = justified;
@@ -82,9 +86,60 @@ export function whoWrote(rows, { edge = null, sample = 60 } = {}) {
     tried.push(t);
   }
   const best = tried.toSorted((a, b) => b.placed - a.placed)[0], { modes } = best;
-  const found = best.exact >= 4 && best.exact >= .4 * best.rows;
+  const profile = WRITERS[best.writer], found = best.exact >= 4 && best.exact >= (profile.dpi === 1200 || profile.pdf !== 'word' ? .6 : .4) * best.rows;
   return { writer: found ? best.writer : null, share: best.rows ? best.exact / best.rows : 0, tried,
     mode: found && modes[14] !== modes[15] ? (modes[14] > modes[15] ? 14 : 15) : null };
+}
+
+// Where no writer lays the lines as they stand, the page may have been moved
+// or scaled a little after it was printed. Two things say so: its lines start
+// beside the places a ruler has, all by the same bit, and laid with room to
+// spare they drift evenly along the line. Seen in the archive: an affidavit
+// 1.0001 times itself (what 10,201 printer units shown on 10,200 would give)
+// and 53 pages a sixth of a pixel to the left.
+//   -> { writer, share, tried, mode, place } or null
+const ROOM = .06 * .75, LOOSE = .03 * .75;                // hundredths of a pixel, in points
+const spread = (list, n) => (list.length <= n ? list : list.filter((_, i) => Math.floor(i * n / list.length) !== Math.floor((i - 1) * n / list.length)));
+export function whoPrinted(pages, { edge = null, sample = 60 } = {}) {
+  const rows = pages.flat(), long = rows.filter(r => r.glyphs.length >= 12 && !(r.bars || []).length).map(recount);
+  if (long.length < 8) return null;
+  const from = most(long, r => r.glyphs[0].x)[0], off = from - Math.round(from / QUARTER) * QUARTER, few = spread(long, 24);
+  // the start is seen to a quarter pixel: the page may lie anywhere within it
+  const starts = Math.abs(off) < .6 ? [0, -.075, -.025, .025, .075].map(d => ({ scale: 1, shift: off + d })) : [{ scale: 1, shift: 0 }], tried = [];
+  for (const start of starts) for (const writer of Object.keys(WRITERS)) {
+    if (WRITERS[writer].pdf === 'word') continue;
+    const back = laidWithRoom(settle(few, start), writer, edge).length;
+    if (back >= .3 * few.length) tried.push({ start, writer, back });
+  }
+  let best = null;
+  for (const { start, writer } of tried.sort((a, b) => b.back - a.back).slice(0, 3)) {
+    let place = start, moved = 1;
+    for (let round = 0; round < 6 && place && moved > 2e-6; round++) {
+      const next = fitPlace(settle(spread(long, sample), place), writer, edge, place);
+      moved = next ? Math.abs(next.scale - place.scale) + Math.abs(next.shift - place.shift) / 612 : 0;
+      place = next;
+    }
+    if (!place) continue;
+    const found = whoWrote(settle(rows, place), { edge, sample, writers: [writer], slack: EIGHTH + LOOSE });
+    if (found.writer && (!best || found.share > best.share)) best = { ...found, place: { ...place, slack: LOOSE } };
+  }
+  return best;
+}
+const laidWithRoom = (rows, writer, edge) => rows.flatMap(row => [null, edge].map(end => explainRow(row, writer, { most: 0, end, slack: EIGHTH + ROOM })).find(f => f?.exact) ?? []);
+// The even drift of the lines that come back with some room, put on top of
+// the place they were settled by. null: too few come back. A line may have
+// taken a start one unit off and so hidden part of the drift: the scale is read
+// inside the lines only, the shift off the middle one of them.
+function fitPlace(rows, writer, edge, place) {
+  const back = laidWithRoom(rows, writer, edge), lines = [];
+  if (back.length < 4 || back.length < .3 * rows.length) return null;
+  for (const s of back.flatMap(f => f.stretches)) {
+    const pens = pensOf(s, WRITERS[writer]), points = s.seen.flatMap((x, i) => (x === undefined ? [] : [[pens[i], x]]));
+    lines.push({ points, mx: sum(points, p => p[0]) / points.length, my: sum(points, p => p[1]) / points.length });
+  }
+  const slope = sum(lines, l => sum(l.points, ([x, y]) => (x - l.mx) * (y - l.my))) / sum(lines, l => sum(l.points, ([x]) => (x - l.mx) ** 2));
+  if (!(Math.abs(slope - 1) < 1e-3)) return null;
+  return { scale: place.scale * slope, shift: place.shift + place.scale * median(lines.map(l => l.my - slope * l.mx)) };
 }
 
 // ── the page's own measures ──
@@ -94,8 +149,8 @@ const SEAMS = 4;                                          // in one line, once t
 
 // What a row says of itself: where it starts and ends, its label, its first
 // word. Starts are twips where a writer explains the row, else as seen.
-function measure(row, writer) {
-  const found = (writer && explainRow(row, writer, { most: SEAMS })) || { stretches: stretchesAsSeen(row) }, { stretches } = found;
+function measure(row, writer, slack = EIGHTH) {
+  const found = (writer && explainRow(row, writer, { most: SEAMS, slack })) || { stretches: stretchesAsSeen(row) }, { stretches } = found;
   const at = k => stretches[k].exact ? startTwips(stretches[k], writer) / 20 : row.glyphs.find(g => g.i === stretches[k].from).x;
   const first = row.glyphs[0], last = row.glyphs.at(-1), bars = row.bars || [];
   const m = { row, found, y: row.y, size: most(row.glyphs, g => g.run.sizePt)[0], left: at(0), label: null };
@@ -110,7 +165,7 @@ function measure(row, writer) {
     m.barText = true;
   } else if (second != null && LIST.test(row.text.slice(first.i, second).trim())) {
     // a gap the reader counted as two blanks: it is the label's tab
-    if (writer && row.tabAt == null && next?.from !== second) return measure({ ...row, tabAt: second }, writer);
+    if (writer && row.tabAt == null && next?.from !== second) return measure({ ...row, tabAt: second }, writer, slack);
     m.label = row.text.slice(first.i, second).trim();
     m.text = next?.from === second ? at(1) : row.glyphs.find(g => g.i === second).x;
   }
@@ -137,8 +192,17 @@ function stretchesAsSeen(row) {
     parts.splice(0, 1, { from: first, to: first + row.text.slice(first, second).trimEnd().length, after: null, exact: false }, { ...parts[0], from: second, after: 'tab' });
   return parts;
 }
-function measured(rows, writer) {
-  const all = rows.filter(r => r.glyphs.length).toSorted((a, b) => a.y - b.y).map(r => measure(recount(r), writer));
+function measured(rows, writer, slack, edge = null) {
+  const all = rows.filter(r => r.glyphs.length).toSorted((a, b) => a.y - b.y).map(r => measure(recount(r), writer, slack));
+  // A printed line comes back whole or not at all, a filled one only with the
+  // edge it fills: ask those with the edge the page seems to have.
+  if (writer && edge != null && WRITERS[writer].pdf !== 'word') for (const m of all) {
+    if (m.sure || Math.abs(m.end - edge) > 1.2) continue;
+    const found = explainRow(m.row, writer, { most: 0, end: edge, slack });
+    if (!found?.exact) continue;
+    m.sure = true;
+    if (!m.bar) { const left = startTwips(found.stretches[0], writer) / 20; if (m.start === m.left) m.start = left; m.left = left; }
+  }
   // A label nearly as wide as its hang leaves no gap to see. It is one where
   // the text after it starts where the page's other labels have theirs, or
   // where the line below starts.
@@ -147,7 +211,7 @@ function measured(rows, writer) {
     const g = m.row.glyphs, k = g.findIndex((q, j) => j && q.i > g[j - 1].i + 1), below = all[n + 1];
     if (m.label || k < 1 || !LIST.test(m.row.text.slice(g[0].i, g[k].i).trim())) return m;
     const hung = below && below.y - m.y < 40 && Math.abs(below.left - g[k].x) < .2 && g[k].x > m.left + 5;
-    return hung || hangs.some(x => Math.abs(x - g[k].x) < .3) ? measure({ ...m.row, tabAt: g[k].i }, writer) : m;
+    return hung || hangs.some(x => Math.abs(x - g[k].x) < .3) ? measure({ ...m.row, tabAt: g[k].i }, writer, slack) : m;
   });
 }
 function gapAfterLabel(row) {
@@ -192,9 +256,11 @@ const median = list => list.toSorted((a, b) => a - b)[list.length >> 1];
 // lines start, or the mirror of the right one about the lines that are centred.
 // Only lines that came back are asked, or without a writer the wholly read
 // ones: a page has more on it than Word's text (stamps, notes, numbers).
-export function marginsOf(pages, { writer = null, width: pageWidth = 612 } = {}) {
-  const all = pages.map(rows => measured(rows, writer)), column = columnOf(all, pageWidth);
-  return { ...column, spaced: apart(all, column.edge, column.pitch) };
+// place: where the pages sit (whoPrinted); the margins are then the ones the
+// writer had. edge: the right one as it looked before the writer was known.
+export function marginsOf(pages, { writer = null, width: pageWidth = 612, place = null, edge = null } = {}) {
+  const all = pages.map(rows => measured(settle(rows, place), writer, EIGHTH + (place?.slack ?? 0), edge)), column = columnOf(all, pageWidth);
+  return { ...column, spaced: apart(all, column.edge, column.pitch), ...(place ? { place } : {}) };
 }
 function columnOf(pages, pageWidth) {
   const every = pages.flat(), trusted = every.filter(m => m.sure), pairs = [], all = trusted.length >= 4 ? trusted : every, asked = new Set(all);
@@ -285,7 +351,7 @@ function apart(pages, edge, pitch) {
 const centred = (m, left, edges) => edges.find(e => e && Math.abs((m.left + m.end) / 2 - (left + e) / 2) < .35 && m.left > left + 1) ?? null;
 
 export function recoverPage(rows, { writer = null, margins = null, width: pageWidth = 612, height: pageHeight = 792 } = {}) {
-  const ms = measured(rows, writer);
+  const place = margins?.place ?? null, slack = EIGHTH + (place?.slack ?? 0), ms = measured(settle(rows, place), writer, slack, margins?.edge);
   if (!ms.length) return { writer, page: null, paragraphs: [], lines: 0, exact: 0, placed: 0, letters: 0 };
   const { left, edge, narrow, pitch, wraps, mode = null } = margins ?? columnOf([ms], pageWidth);
 
@@ -313,19 +379,21 @@ export function recoverPage(rows, { writer = null, margins = null, width: pageWi
     }
     if (goes) g.push(m); else groups.push([m]);
   }
-  const paragraphs = groups.map((g, n) => paragraphOf(g, { left, edge, narrow, writer, before: n ? groups[n - 1].at(-1) : null, pitch }));
+  const paragraphs = groups.map((g, n) => paragraphOf(g, { left, edge, narrow, writer, slack, before: n ? groups[n - 1].at(-1) : null, pitch }));
   const page = { width: pageWidth, height: pageHeight, left, right: round(pageWidth - edge), edge, wraps, mode };
-  for (const p of paragraphs) check(p, page, writer);
+  for (const p of paragraphs) check(p, page, writer, slack);
+  // back to where the page is seen
+  if (place) for (const p of paragraphs) for (const r of p.rows) if (r.pens) for (const [i, x] of r.pens) r.pens.set(i, place.shift + place.scale * x);
   return { writer, page, pitch, paragraphs,
     lines: sum(paragraphs, p => p.rows.length), exact: sum(paragraphs, p => p.rows.filter(r => r.exact).length),
     letters: sum(paragraphs, p => sum(p.rows, r => r.letters)), placed: sum(paragraphs, p => sum(p.rows, r => r.placed)) };
 }
 
-function paragraphOf(g, { left, edge, narrow, before, pitch, writer }) {
+function paragraphOf(g, { left, edge, narrow, before, pitch, writer, slack }) {
   const first = g[0], rest = g.slice(1), full = g.slice(0, -1);
   const body = rest.find(m => !m.bar)?.left ?? first.text ?? first.left;
   // too little to see, but the letters say so: only a filled line comes back
-  const fills = m => writer && !m.found.exact && explainRow(m.row, writer, { end: own, most: 1 })?.exact;
+  const fills = m => writer && !m.found.exact && explainRow(m.row, writer, { end: own, most: 1, slack })?.exact;
   // and a line that comes back unstretched and without a seam is not a filled one,
   // even where a few ragged lines end alike
   const plainly = m => writer && m.found.exact && !m.found.edits;
@@ -416,14 +484,14 @@ function stopsFor(p, page) {
 // Lay the recovered paragraph and hold it to the rows. Lines that need a
 // seam get one, and what does not come back is said to be as read. (Without
 // a grid, text after some list marks stands .005 pt left of its tab stop.)
-function check(p, page, writer) {
+function check(p, page, writer, slack) {
   p.writer = writer;
   // a justified line is explained by the edge it fills, rather than by seams
   // or a tab that happen to do as well
   if (writer && p.align === 'justify') for (const [k, r] of p.rows.entries()) {
     const odd = found => found.edits + 2 * found.stretches.filter((s, n) => n && s.after === 'tab').length;
     if (r.found.exact && (k === p.rows.length - 1 || !odd(r.found))) continue;
-    const filled = explainRow(r.row, writer, { end: page.edge - p.right, most: SEAMS, mode: page.mode, broken: r.blanks });
+    const filled = explainRow(r.row, writer, { end: page.edge - p.right, most: SEAMS, mode: page.mode, broken: r.blanks, slack });
     if (filled?.exact && (!r.found.exact || odd(filled) < odd(r.found))) r.found = filled;
   }
   p.runs = assemble(p, page);
@@ -433,14 +501,14 @@ function check(p, page, writer) {
   const lay = () => {
     p.runs = seams.length ? cutRuns(whole, seams) : whole;
     laid = layParagraph(p, column, writer ?? 'exact');
-    for (const r of p.rows) hold(r, writer && laid.lines?.find(l => l.from === r.offset), writer);
+    for (const r of p.rows) hold(r, writer && laid.lines?.find(l => l.from === r.offset), writer, slack);
   };
   lay();
   // Seams, from the top: where a row comes back only with a new piece of
   // text in it. A seam starts Word's count of 256 anew, so what the paragraph
   // cuts by itself is looked up again after each. Where the line starts is
   // known by now, to a printer unit.
-  if (WRITERS[writer]?.dpi) for (const [n, r] of p.rows.entries()) {
+  if (WRITERS[writer]?.dpi && WRITERS[writer].pdf === 'word') for (const [n, r] of p.rows.entries()) {
     if (r.exact) continue;
     const start = p.align === 'left' || p.align === 'justify' ? page.left + p.left + (n ? 0 : p.first) : null;
     const back = new Map([...r.map].map(([i, at]) => [at, i])), kept = [...seams];
@@ -457,18 +525,41 @@ function check(p, page, writer) {
     }
     if (!r.exact) { seams.splice(0, seams.length, ...best.seams); lay(); }
   }
+  // A printed file's line has no seams that could make it fit: one that lays by
+  // itself, from its start to the edge, is the writer's, whatever became of
+  // the paragraph around it (broken elsewhere for a word or a blank misread).
+  if (writer && WRITERS[writer].pdf !== 'word') for (const r of p.rows) {
+    if (r.exact) continue;
+    const alone = [null, page.edge - p.right].map(end => explainRow(r.row, writer, { most: 0, end, mode: page.mode, broken: r.blanks, slack })).find(f => f?.exact);
+    if (!alone) continue;
+    const pens = new Map();
+    for (const s of alone.stretches) pensOf(s, WRITERS[writer]).forEach((x, i) => pens.set(s.from + i, x));
+    Object.assign(r, { found: alone, exact: true, placed: r.letters, pens });
+  }
   p.breaks = laid.status === 'predicted' && laid.lines.length === p.rows.length && laid.lines.every((l, k) => l.from === p.rows[k].offset);
 }
 // A row against the line laid for it.
-function hold(r, line, writer) {
+function hold(r, line, writer, slack = EIGHTH) {
   const pens = new Map();
   if (line) for (const [i, at] of r.map) pens.set(i, line.pens[at - line.from]);
   const off = r.row.glyphs.filter(g => r.map.has(g.i)).map(g => Math.abs((pens.get(g.i) ?? Infinity) - g.x));
-  r.placed = off.filter(d => d <= EIGHTH + (WRITERS[writer]?.dpi ? 0 : .006)).length;
+  r.placed = off.filter(d => d <= slack + (WRITERS[writer]?.dpi ? 0 : .006)).length;
   r.letters = off.length;
   r.exact = r.placed === off.length;
   r.pens = r.exact ? pens : null;
 }
+// Which of these texts may stand under the only bar of a line (tryTexts), on
+// a document recoverDocument found the writer of. found: { writer, margins }.
+// run: the face of the hidden text; right: the paragraph's right indent;
+// blanks: how many the line was broken at. All in points, as the page is seen.
+//   -> { slack, offs, filled } or null
+export function tryBar(row, at, texts, { writer, margins }, { run, right = 0, blanks = 1 } = {}) {
+  const place = margins?.place ?? null, scale = place?.scale ?? 1;
+  if (!WRITERS[writer]?.dpi) return null;
+  const got = tryTexts(recount(settle([row], place)[0]), at, texts, writer, { run, edge: margins.edge - right, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks });
+  return got && { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) };
+}
+
 // Where a paragraph's runs are cut by their length alone.
 function ownCuts(runs) {
   const glyphs = runs.flatMap(run => [...run.text].map(c => ({ c, run, tab: c === '\t' })));
@@ -510,8 +601,9 @@ export function recoverDocument(pages, { lines = null } = {}) {
   const first = pages[0];
   const may = qualifies({ w: first?.w, h: first?.h, lines: lines ?? (first?.rows || []).map(r => ({ text: r.text, y: r.y })) });
   if (!may.ok) return { source: null, ...may, pages: [] };
-  const seen = marginsOf(pages.map(p => p.rows)), { writer, share, tried, mode: shared } = whoWrote(pages.flatMap(p => p.rows), { edge: seen.edge });
-  const margins = marginsOf(pages.map(p => p.rows), { writer });
+  const seen = marginsOf(pages.map(p => p.rows)), as = whoWrote(pages.flatMap(p => p.rows), { edge: seen.edge });
+  const { writer, share, tried, mode: shared, place = null } = as.writer ? as : whoPrinted(pages.map(p => p.rows), { edge: seen.edge }) ?? as;
+  const margins = marginsOf(pages.map(p => p.rows), { writer, place, edge: seen.edge });
   const all = mode => pages.map(p => p.w === 816 && p.h === 1056 ? recoverPage(p.rows, { writer, margins: { ...margins, mode } }) : null);
   // Since Word 2013 a justified line's blanks may shrink. Which way were
   // these lines filled, and else, which way were they broken? In doubt, the

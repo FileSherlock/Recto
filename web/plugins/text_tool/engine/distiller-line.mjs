@@ -123,21 +123,33 @@ function carry(previous, value) {
   return Math.abs(f(previous / 1000) - f(value / 1000)) < f(.0001) ? previous : value;
 }
 
-// Distiller takes a show 127 glyphs at a time, each part like a line of
-// its own. Long lines of small type get there. A last part of one glyph
-// goes back to no spacing.
-const longest = 127;
+// Distiller takes a show 127 bytes at a time, each part like a line of its
+// own. A last part of one glyph goes back to no spacing.
+//
+// How many letters that is hangs on the font. One of Windows XP or 7 comes
+// out as a simple font, a byte a letter: 127, and only long lines of small
+// type get there. Today's has too many glyphs for that and comes out as a
+// two-byte font: 63 letters, which nearly every full line of 12 pt passes.
+// There word spacing (Tw) does nothing, so a blank is a letter like any
+// other: it joins the groups and the vote, and where its line stretches it, it
+// gets a number of its own. Read off four documents of the archive that exist
+// as images only (LAWS 10): of 308 justified lines 265 come back whole so, line
+// by line, and 278 with the spacing the line before may have left; 53 with
+// 62 letters for 63, 47 with 64, 5 with 127, none with the blanks set apart.
+const LONGEST = { simple: 127, twoByte: 63 };
 
 // a includes the wrapping blank's design width. units contains only
 // the advances that position another glyph. Pass the last returned piece
 // as previous for the next line on the same page. Reset at each page.
-// a and units count printer units, ppem of them to the em.
-export function predictLine({ text, a, units, x = 1200, ppem = 200 }, previous = null) {
+// a and units count printer units, ppem of them to the em. twoByte: the font
+// went into the file with two bytes a letter.
+export function predictLine({ text, a, units, x = 1200, ppem = 200, twoByte = false }, previous = null) {
   if (!Number.isSafeInteger(x) || !(Number.isSafeInteger(ppem) && ppem > 0) || typeof text !== 'string' || !text.endsWith(' ') || !Array.isArray(a) || !Array.isArray(units) ||
       [...text].length !== a.length || units.length !== a.length - 1 || !units.length ||
       !a.every(v => Number.isFinite(v) && v > 0) || !units.every(v => Number.isSafeInteger(v) && v > 0) ||
       (previous != null && ![previous.tc, previous.tw].every(Number.isFinite))) throw Error('Invalid Distiller line or previous spacing');
-  const blanks = [...text].map(c => c === ' '), pieces = [];
+  const longest = twoByte ? LONGEST.twoByte : LONGEST.simple;
+  const blanks = [...text].map(c => !twoByte && c === ' '), pieces = [];
   let exhausted = 0;
   for (let from = 0; from < a.length; from += longest) {
     const to = Math.min(from + longest, a.length);
@@ -194,4 +206,27 @@ export function showAt(size, origin, glyphs, tc, tw, numbers) {
     if (numbers[i]) x = f(x - f(size * f(f(numbers[i]) / 1000)));
     return here;
   });
+}
+
+// A whole show on the page: where each of its letters stands, points.
+//   glyphs    { c, em, w }, the last one the blank the driver ends a line with
+//   units     what every glyph but the last advances, in 1/1200 inch
+//   origin    where the first one stands
+//   previous  the last piece of the show before it on the page: its spacing
+//             stays in force where this one's differs by a single step
+//   -> { pens, first, previous, exhausted }, the first and the last piece
+const UNIT = .06;
+export function distillPens(glyphs, units, origin, { ppem = 200, twoByte = false, previous = null } = {}) {
+  const { pieces, exhausted } = predictLine({
+    text: glyphs.map(g => g.c).join(''), a: glyphs.map(g => g.em * ppem),
+    units, x: Math.round(origin / UNIT), ppem, twoByte,
+  }, previous);
+  const pens = [];
+  let start = 0, device = 0;
+  for (const { n, tc, tw, numbers } of pieces) {
+    pens.push(...showAt(ppem * UNIT, origin + device * UNIT, glyphs.slice(start, start + n), tc, tw, numbers));
+    for (let k = start; k < start + n && k < units.length; k++) device += units[k];
+    start += n;
+  }
+  return { pens, first: pieces[0], previous: pieces.at(-1), exhausted };
 }

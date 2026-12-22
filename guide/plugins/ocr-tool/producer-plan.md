@@ -1,14 +1,15 @@
 # How the page images were made — plan for the next session
 
-Written 2026-12-20. **Step 2 was done on Windows the same day** — Word 365's
-rule is known exactly (`../recto-eval/probes/word/FINDINGS.md`,
-`../tol0/engine/word-layout.mjs`) and it is *not* the rule of the corpus's
-Word-like pages (22 of 128 stretches against 90 with exact advances). What is
-left of step 2 is the question it could not answer: which producer laid
-those. Steps 1, 3, 4 and 5 stand as written. The goal is accuracy: the better we know every step
-between a typed document and the page image in the corpus, the more of the
-hidden text's position survives. This is a plan, not a result; every step
-names how it is measured and when it is done.
+Written 2026-12-20. **Step 2 is done** (2026-12-22): Word 365's rule is known
+exactly, the affidavit was printed by Word at 1200 dpi through Adobe's Distiller, and
+eighteen of 15,000 random documents were printed one way or another
+(`../recto-eval/probes/word/`: `SOURCE.md`, `PRINTED.md`). The engine names the
+writer (`../tol0/engine/word-source.mjs`), and Recto measures bars by it. Steps
+1, 3, 4 and 5 stand as written; what the text below says about the affidavit is
+from before. The goal is accuracy: the better we know every step between a typed
+document and the page image in the corpus, the more of the hidden text's
+position survives. This is a plan, not a result; every step names how it is
+measured and when it is done.
 
 ## The chain, as far as it is known
 

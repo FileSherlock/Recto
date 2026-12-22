@@ -279,12 +279,24 @@ test('widths come from the page\'s own face when a reader offers them, else from
   assert.deepEqual(box.widthHow.reads, { Bob: spaced });
   assert.match(rmMeasureText(box), /justified/);
   assert.match(rmMeasureText(box), /also tried with a space between the name and the mark/);
-  // … and that the page's letters stand off any single layout: said where the names are explained
+  // … and that the page's letters stand off the font's own widths: said where the names are explained
   globalThis.ocrMeasureWidths = async (b, strings) => ({ widths: strings.map(s => HB[s]), face: 'times16', loosePens: true });
   box = mk();
   await calculateWidthsForRedaction(box.id);
   assert.equal(box.widthLoosePens, true); assert.equal(box.widthRule, null);
-  assert.match(rmMeasureText(box), /exported more than once/);
+  assert.match(rmMeasureText(box), /a printer's grid has moved it/);
+  // … and a name is given the half pixel its plain width may be off there, not the pens' three tenths
+  box.refineInfo = { exact: true, x: box.x, w: box.w, slack: 0.1, left: { kind: 'word' }, right: { kind: 'word' } };
+  assert.equal(fitRange(box).over, 0.5);
+  box.widthLoosePens = false; assert.ok(fitRange(box).over < 0.2);
+  // laid into a printed line, whose edges have no slack to tell: only the rounding
+  box.widthRule = 'Word, printed at 600 dpi'; delete box.refineInfo.slack; box.refineInfo.exact = false;
+  assert.equal(fitRange(box).over, 0.05); box.widthRule = null;
+  // a page a word processor laid: the reader names the writer, and that is what is said
+  globalThis.ocrMeasureWidths = async (b, strings) => ({ widths: strings.map(() => b.w), face: 'times16', rule: 'Word, printed through Adobe Distiller', offsets: strings.map(() => 0), slacks: strings.map(() => 0.2), readings: [], reads: strings.map(() => null) });
+  box = mk();
+  await calculateWidthsForRedaction(box.id);
+  assert.equal(box.widthLoosePens, false); assert.match(rmMeasureText(box), /laid into the line .*\(Word, printed through Adobe Distiller\)/);
   // No reader row → null → HarfBuzz stands. A throwing provider too.
   globalThis.ocrMeasureWidths = async () => null;
   box = mk();

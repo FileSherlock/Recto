@@ -280,7 +280,10 @@ A name fits when its measured width lies within the bar's **fit range**:
   open (`box.refineInfo.slack`), and for names measured in the page's own face
   that slack and 0.05 px for rounding is the tolerance (`penTolerance`): often
   ±0.1 px, up to ±0.3 between two lone marks. The bar's chip shows which
-  (`±0.1 px · pens` / `±0.3 px · pens` / `±3 px`).
+  (`±0.1 px · pens` / `±0.3 px · pens` / `±3 px`). Where a printer's grid moved the
+  page's letters (a document Word printed to a PDF), names are laid into the line
+  and allowed ±0.05 px on top of what the letters leave; a line that cannot be laid
+  gives ±0.5 px, since a plain width is off by up to that there.
   On a page laid in whole lines the reader does not measure a width at all: it
   lays each name into the bar's line, by the rule the page's producer laid it
   with, and a name fits when one start puts every letter on both sides of the
@@ -440,8 +443,9 @@ The *Name matching* panel, top to bottom:
     with what was tried beside each name and whether the line is justified — or
     widths added up from the page's own letters and why the line could not be
     used (among the reasons, said in so many words: the page's letters stand up
-    to a quarter pixel off any single layout, as on a page exported more than
-    once — `box.widthLoosePens`, the reader's `loosePens`) — or widths from the font file and why the page's letters could not;
+    to a quarter pixel off the font's own widths, as where a printer's grid has
+    moved them, and the line does not come back by a printer's rule either —
+    `box.widthLoosePens`, the reader's `loosePens`) — or widths from the font file and why the page's letters could not;
   - **Fits** (`rmRangeText`): how much wider and how much narrower a name may be.
 - **With no bar selected**, the document's bars by grade (`rmOverviewHtml`):
   how many of each and a button per bar (`p3 · 142 px`) that goes to its page and

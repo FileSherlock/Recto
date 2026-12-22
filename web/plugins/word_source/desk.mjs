@@ -8,8 +8,12 @@
 //        → { page, paragraphs, lines, exact } — a row keeps its place among the
 //          rows sent (index) and, when it came back letter for letter, pens:
 //          [[index in the row's text, x in points]]
+//   { type: 'try', row, at, texts, run, right?, blanks? } what may stand under
+//        a line's only bar? row as sent for 'page', at: its first glyph behind
+//        the bar, run: the hidden text's face → { slack, offs, filled } or
+//        null, points (engine/word-source.mjs, tryBar)
 //   { type: 'docx', document }                          → { bytes }
-export function openDesk({ recoverDocument, recoverPage, docx }) {
+export function openDesk({ recoverDocument, recoverPage, tryBar, docx }) {
   let found = null;
   return function answer(m) {
     if (m.type === 'look') {
@@ -26,6 +30,7 @@ export function openDesk({ recoverDocument, recoverPage, docx }) {
         rows: p.rows.map(q => ({ index: index.get(q.row.y + '|' + q.row.glyphs[0].x), letters: q.letters, placed: q.placed,
           pens: q.pens ? q.row.glyphs.map(g => [g.was ?? g.i, q.pens.get(g.i)]) : null })) })) };
     }
+    if (m.type === 'try') return found?.writer ? tryBar(m.row, m.at, m.texts, found, { run: m.run, right: m.right, blanks: m.blanks }) : null;
     if (m.type === 'docx') return { bytes: docx(m.document) };
     throw new Error(`unknown request: ${m.type}`);
   };

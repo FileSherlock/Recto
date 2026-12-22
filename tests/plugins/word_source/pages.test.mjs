@@ -192,6 +192,35 @@ test('a frame covers its lines in both layers, and no others', { skip }, () => {
   assert.ok(covered.every(b => b.lineId === 'p1l3'));
 });
 
+test('which texts fit a bar is asked of its line: the hidden words do, longer ones do not', { skip }, () => {
+  const doc = structuredClone(documents[0]);
+  let asked = 0, fitted = 0;
+  doc.pages[0].forEach((row, k) => {
+    // two words in the middle of an open line go under a bar
+    const at = [...row.text.matchAll(/(?<= )[A-Za-z]{3,} [A-Za-z]{3,}(?= )/g)][1];
+    if (!at || row.bars?.length || /\.{5}/.test(row.text) || new Set(row.runs.map(r => r[1])).size > 1) return;
+    const page = structuredClone(doc.pages[0]), own = page[k], from = own.at.findIndex(i => i >= at.index), to = own.at.findIndex(i => i >= at.index + at[0].length);
+    const [family, size] = own.runs[0][1].split('|');
+    own.bars = [[own.x[from] - 1, own.x[to] - 4]];
+    own.at.splice(from, to - from); own.x.splice(from, to - from);
+    const boxes = readPage(page), read = WP.rowsOf(boxes), answer = desk(), found = answer({ type: 'look', pages: [{ w: read.w, h: read.h, rows: read.rows }] });
+    if (!found.writer) return;
+    const bar = boxes.find(b => b.type === 'redaction' && b.y < own.y / PT && b.y + b.h > own.y / PT && Math.abs(b.ink.x0 - own.bars[0][0] / PT) < .01), beside = boxes.filter(b => b.lineId === `p1l${k}`);
+    const left = beside.findLast(b => b.x < bar.x), right = beside.find(b => b.x > bar.x), there = WP.rowAround(read, bar, left, right);
+    assert.ok(there && there.index === k && read.rows[k].glyphs[there.at].x > bar.x * PT, `row ${k}`);
+    assert.equal(WP.rowAround(read, bar, left, boxes.find(b => b.lineId && b.lineId !== left.lineId)), null);
+    const run = { family: WP.familyOf(family), bold: false, italic: false, sizePt: +size }, got = answer({ type: 'try', row: there.row, at: there.at, texts: [at[0], `${at[0]}ly`, `x${at[0]}`].map(t => ` ${t} `), run });
+    if (!got) return;
+    asked++;
+    fitted += Math.abs(got.offs[0]) <= got.slack + .04;
+    assert.ok(got.offs[1] > got.slack && got.offs[2] > got.slack, 'too wide');
+  });
+  assert.ok(asked >= 8 && fitted >= .9 * asked, `${fitted} of ${asked}`);
+  // a second bar in the row, or a letter nobody read: not asked
+  const boxes = readPage(doc.pages[0]), read = WP.rowsOf(boxes), k = read.rows.findIndex(r => r.bars.length === 0), box = read.refs[k][0].box;
+  assert.equal(WP.rowAround(read, { x: 0, w: 1 }, box, box), null);
+});
+
 test('the finding in words', { skip }, () => {
   const margins = { left: 72, edge: 522 };
   assert.match(WP.verdict({ source: 'word', writer: 'word', margins }, { lines: 40, exact: 39 }), /^Laid by Word \(modern\), margins 1″ and 1\.25″ · 39 of 40 lines match/);

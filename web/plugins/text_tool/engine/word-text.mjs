@@ -8,7 +8,7 @@
 // layParagraph is handed on, so that a text tool needs this file alone.
 import { layoutUnits, justifyUnits, wrapWords } from './word-layout.mjs';
 import { layParagraph, WRITERS } from './word-line.mjs';
-import { predictLine, showAt } from './distiller-line.mjs';
+import { distillPens } from './distiller-line.mjs';
 import { chars, directWrite, classic } from './word-tables.mjs';
 
 export { layParagraph, WRITERS };
@@ -31,21 +31,6 @@ export function directUnits(glyphs, column) {
     - Math.floor((deficit + i) / n));
   if (result.some(v => v <= 0)) throw Error('Unsupported compression');
   return result;
-}
-
-function distill(glyphs, units, origin, ppem, previous) {
-  const { pieces, exhausted } = predictLine({
-    text: glyphs.map(g => g.c).join(''), a: glyphs.map(g => g.em * ppem),
-    units, x: Math.round(origin / .06), ppem,
-  }, previous);
-  const pens = [];
-  let start = 0, device = 0;
-  for (const { n, tc, tw, numbers } of pieces) {
-    pens.push(...showAt(ppem * .06, origin + device * .06, glyphs.slice(start, start + n), tc, tw, numbers));
-    for (let k = start; k < start + n && k < units.length; k++) device += units[k];
-    start += n;
-  }
-  return { pens, previous: pieces.at(-1), exhausted };
 }
 
 const unsupported = reason => ({ status: 'unsupported', reason });
@@ -135,7 +120,7 @@ export function wordParagraph({
     const length = units.reduce((s, u) => s + u, 0) * unitPt;
     const slack = Number.isFinite(width) && !fill ? width - ind - length : 0;
     const x = origin + ind + (align.endsWith('center') ? slack / 2 : align.endsWith('right') || align === 'away-spine' ? slack : 0);
-    const { pens, previous: piece, exhausted } = distill(glyphs, units, x, ppem, previous);
+    const { pens, previous: piece, exhausted } = distillPens(glyphs, units, x, { ppem, previous });
     previous = piece;
     // From 2048 units (122.88 pt) on, Distiller's last digit differs now
     // and then from the measured table.

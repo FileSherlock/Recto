@@ -6,12 +6,14 @@
 //     than the page shows (box.laidCharX, text_tool draws it);
 //   - "Edit this page as Word text" puts the page's paragraphs over it as Frame
 //     text laid by the same rules: what is typed goes on as Word would have;
-//   - "Save as a Word file" writes the document, edits included, as .docx.
+//   - "Save as a Word file" writes the document, edits included, as .docx;
+//   - whoever measures a redaction bar may ask which texts leave the letters
+//     beside it where they are (WordSource.fitBar).
 // What boxes, rows and paragraphs become of each other is word-pages.js.
 (function () {
   const WP = globalThis.WordPages, $ = id => document.getElementById(id);
   const HOME = 'plugins/word_source/', SAMPLE = 12;       // pages a long document is judged by
-  const ws = { seq: 0, name: '', found: null, pages: new Map(), frames: [], busy: false, note: '' };
+  const ws = { seq: 0, name: '', found: null, pages: new Map(), frames: [], busy: false, note: '', looking: null };
   const live = seq => seq === ws.seq;
 
   // ── the engine ── in its worker, or here where there is none
@@ -52,7 +54,8 @@
   }
   const withText = () => [...new Set(utbState.boxes.filter(b => b.type === 'ocr' || b.type === 'embedded').map(b => b.page))].sort((a, b) => a - b);
 
-  async function look() {
+  const look = () => (ws.looking = lookAll());
+  async function lookAll() {
     const seq = ++ws.seq;
     ws.found = null;
     ws.pages.clear();
@@ -90,6 +93,25 @@
     if (n === state.currentPage || ws.pages.size % 25 === 0) sync();
   }
 
+  // ── a bar on a page of Word's ──
+
+  // Which of these texts may stand in a bar's place, blanks and all? Asked by
+  // laying the bar's line again with each. left, right: the read boxes beside
+  // it; run: { family, bold, italic, sizePt } of the hidden text.
+  //   → { writer, filled, slack, offs } — per text by how much the letter
+  //     furthest off is off, page px, + where the text is too wide; it fits up
+  //     to the slack; null for a text the face has no letters for — or null
+  //     where that is no line to ask (no writer known, another bar in it, a
+  //     letter not read, a line the writer's rule does not hold for)
+  async function fitBar(bar, texts, { left, right, run }) {
+    await ws.looking;
+    const seq = ws.seq, read = ws.found?.writer ? await rowsFor(bar.page) : null, at = read && WP.rowAround(read, bar, left, right);
+    if (!at || !live(seq)) return null;
+    const para = ws.pages.get(bar.page)?.paragraphs.find(p => p.rows.some(r => r.index === at.index));
+    const got = await ask({ type: 'try', row: at.row, at: at.at, texts, run: { ...run, family: WP.familyOf(run.family) }, right: para?.right ?? 0 });
+    return got && live(seq) ? { writer: WP.WRITER[ws.found.writer] || ws.found.writer, filled: got.filled, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) } : null;
+  }
+
   // ── the page as Word text ──
 
   // Frames the user has not deleted (or has brought back with Redo).
@@ -116,7 +138,7 @@
     const page = ws.pages.get(n);
     if (!page) return [];
     watchUndo();
-    const boxes = WP.storiesOf(page, ws.found.writer, n).flatMap((s, block) => {
+    const boxes = WP.storiesOf(page, ws.found.writer, n, ws.found.margins?.place).flatMap((s, block) => {
       if (s.apart) return [];
       const box = utbState.addBox(new UnifiedTextBox(s.box));
       ws.frames.push({ page: n, id: box.id, block, rows: s.rows.map(k => page.rows[k]) });
@@ -151,7 +173,7 @@
   async function documentBytes() {
     const pages = [...ws.pages].sort((a, b) => a[0] - b[0]).filter(([, p]) => p.paragraphs.length).map(([n, p]) => ({ page: p.page,
       // a page being edited goes in as it is edited
-      stories: WP.storiesOf(p, ws.found.writer, n).map((s, block) => { const f = framesOf(n).find(f => f.block === block); return f ? utbState.getBox(f.id) : s.box; }) }));
+      stories: WP.storiesOf(p, ws.found.writer, n, ws.found.margins?.place).map((s, block) => { const f = framesOf(n).find(f => f.block === block); return f ? utbState.getBox(f.id) : s.box; }) }));
     if (!pages.length) return null;
     window.commitStoryEdit?.();
     return (await ask({ type: 'docx', document: WP.docxOf(pages, ws.name.replace(/\.pdf$/i, '')) })).bytes;
@@ -222,5 +244,5 @@
     }, 1500);
   });
 
-  window.WordSource = { look, edit, back, documentBytes, state: ws };
+  window.WordSource = { look, edit, back, documentBytes, fitBar, state: ws };
 })();

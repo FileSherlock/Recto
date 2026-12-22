@@ -11,6 +11,6 @@ onmessage = async ({ data }) => {
       return;
     }
     const result = answer(data.message);
-    postMessage({ id: data.id, result }, result.bytes ? [result.bytes.buffer] : []);
+    postMessage({ id: data.id, result }, result?.bytes ? [result.bytes.buffer] : []);
   } catch (e) { postMessage({ id: data.id ?? null, error: String(e?.message || e) }); }
 };

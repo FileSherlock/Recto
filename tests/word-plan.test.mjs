@@ -80,3 +80,9 @@ test('a line ended by hand, and an empty one below it, keep their style', () => 
   assert.ok(lines[1].parts[0].a.italic);
   assert.deepEqual(WP.textRunsOf(para, lines[0], 72, advanceOf).map(r => r.text), ['ab']);
 });
+
+test('the panel offers every layout, and none the text tool does not have', async () => {
+  const { readFileSync } = await import('node:fs'), html = readFileSync(new URL('../web/plugins/text_tool/studio.html', import.meta.url), 'utf8');
+  const menu = /<select id="tt-layout"[^]*?<\/select>/.exec(html)[0], offered = [...menu.matchAll(/<option value="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(offered.filter(v => v !== 'harfbuzz').sort(), [...WP.LAYOUTS].sort());
+});

@@ -675,28 +675,36 @@ Asked of the pages and **not held**, so nobody asks again:
   Another producer, or another Word; no setting of Word 365 gives the
   affidavit's `m` of 0.773 em either.
 
-- *The corpus's Word-like pages follow Word's mechanism with other widths.*
-  Tried 2026-12-21 with Windows' classic and natural widths, the rounded
-  advance, 300 to 2400 units to the inch, with and without the PDF writer's
-  lag. The eight pages of the linear sets are laid exactly (99.6 % of their
-  long words alone, to the lattice) and every device layout is worse. The
-  affidavit's lines come back under none of them (3 of 29 at best).
-- *The affidavit is one exact layout put on a second grid.* Each long word laid
-  exactly, every glyph on one of twelve grids before the lattice, no tolerance
-  added: 77 % at best where no grid gives 76 %.
+- *The corpus's Word-like pages follow Word's mechanism with other widths.* The
+  eight pages of the linear sets do not: they are laid exactly (99.6 % of their
+  long words alone, to the lattice), and every device layout is worse.
 
-What the affidavit's pages are instead: an exact layout **shown less sharply
-than the lattice allows**. 81 to 91 % of a page's long words stand within ⅛ px
-of their own layout, 99 % within 3/16 px, all within ¼ px; the gaps of a line
-are alike. Its letters' own average advances lean towards the font's stored
-device widths for a smaller size (correlation 0.82 with the widths at 83 px to
-the em, none with those at 100). That is a page exported more than once: each
-producer after the first moved the glyphs a little. Such a page has no rule
-and gets none; `hvPageRule(page).loosePens()` says so (long words, the best way
-of advancing a word alone, how many within ⅛ and within ¼ px), and
-`ocrMeasureWidths` passes it on as `loosePens` for a matcher to say in words.
-Three such pages are known (two among the benchmark's 1,341); the startup
-document and every page with a rule are not flagged.
+**The affidavit does** (solved 2026-12-22, `../recto-eval/probes/word/PRINTED.md`):
+Word at 1200 dpi with Windows' classic widths, written by Adobe's Distiller with
+a two-byte font, on a page shown 1.0001 times its size; 205 of its 223 lines
+come back letter for letter. Tried the day before with the same widths but
+without Distiller's spacing, 3 of the first page's 29 did at best, and these notes
+called the page "exported more than once". What was seen then is true and is what a printer's grid looks
+like from here: 81 to 91 % of a page's long words within ⅛ px of the font's own
+advances, all within ¼.
+
+So a page without a rule is asked a second question. Where the `word_source`
+plugin is installed and knows the page's writer, `ocrMeasureWidths` has it lay the
+bar's line again with each text (`hvPrinterHole` → `WordSource.fitBar`), blanks,
+stretched lines and all, and gives the answer in the same form as a browser
+page's: `rule` (the writer in words), `offsets`, `slacks`, `readings`. The line is
+asked first whether that writer's rule holds for it, and where it does not, the
+widths are added up as before. On open lines with two known words hidden the
+words fit on 97.6 % of the lines that pass, and 0.64 % of names do; by widths to
+½ px 98.3 % and 1.06 %. Where the line cannot be laid, a matcher allows ±½ px
+instead of ±0.3. Together, on 146 bars painted between two readable words of such
+pages, the text under the bar is among the fits for 138 instead of 122, with as
+many other texts beside it (1.15 % for 1.18 %); 1,562 bars on ordinary pages
+come out as before, every one.
+
+`hvPageRule(page).loosePens()` still says of a page without a rule how its long
+words stand (within ⅛ and within ¼ px), and `ocrMeasureWidths` passes it on as
+`loosePens` where the line could not be laid either way, for a matcher to say.
 
 Two rules for measuring: no edit to the sources while a replay runs (the result is
 of neither version), and a rule found by looking at misses is confirmed on a sample
@@ -705,8 +713,7 @@ nobody looked at.
 **Open** (`../recto-eval`, `IMPROVEMENTS.md` 21, 25, 26): the second point from
 the alignment — a justified line ends at the column's edge, a line set flush right
 where its neighbours end, a centred line's middle is theirs — for a bar with text
-on one side only; which producer laid the corpus's Word-like pages (Word 365's own rule is known
-now and is not it).
+on one side only; the bars at the edge of a printed line, which need both sides now.
 
 ## Measuring it: the evaluation harness
 

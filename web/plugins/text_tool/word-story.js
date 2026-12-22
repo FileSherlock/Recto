@@ -93,7 +93,9 @@
     return report(box, messageOf(layout, frame, fixed, estimated, uncalibrated), paragraphs);
   }
 
-  const GRID = { word: 'Word spacing at 600 dpi.', classic: 'Classic letter widths at 600 dpi.', 'word-1200': 'Word spacing at 1200 dpi.', 'classic-1200': 'Classic letter widths at 1200 dpi.' };
+  const GRID = { word: 'Word spacing at 600 dpi.', classic: 'Classic letter widths at 600 dpi.', 'word-1200': 'Word spacing at 1200 dpi.', 'classic-1200': 'Classic letter widths at 1200 dpi.',
+    'classic-distiller': 'Classic letter widths at 1200 dpi, spaced by Distiller 63 letters at a time.', 'word-printed': 'Every letter on a 600 dpi printer’s grid.', 'classic-printed': 'Classic letter widths, every letter on a 600 dpi printer’s grid.',
+    'word-printed-1200': 'Every letter on a 1200 dpi printer’s grid.', 'word-printed-300': 'Every letter on a 300 dpi printer’s grid.' };
   function messageOf(layout, frame, fixed, estimated, uncalibrated) {
     if (layout === 'exact') return 'Word’s line breaks, letters by the font’s own widths.';
     if (layout !== 'distiller') return estimated ? 'Estimated widths for this font or size.' : GRID[layout];

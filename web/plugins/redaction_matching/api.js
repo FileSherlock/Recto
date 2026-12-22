@@ -1147,7 +1147,7 @@ async function measureNames(box, strings) {
         strings.forEach((c, i) => { if (r.widths[i] != null) widths[c] = spaced(c, r.widths[i]); });
         face = r.face || null;
         rule = r.rule || null;
-        // a page whose letters stand a little off any one layout: the reader says so (exported more than once, by the look of it)
+        // a page whose letters stand a little off the font's own widths: the reader says so (a printer's grid moved them, by the look of it)
         loosePens = !!r.loosePens;
         // how the reader laid them: the line justified, the readings it tried
         // beside each name, and by which a name fits where not by the first
@@ -1268,6 +1268,12 @@ const PEN_TOL_PX = 0.3;
 // tried and is not worth it: at 0.03 px as many other names fit (1.817 %
 // against 1.819 %), and three right ones in 774 are lost.
 const PEN_ROUNDING_PX = 0.05;
+// Where a printer's grid moved the page's letters and the line could not be
+// laid the printer's way (box.widthLoosePens), a text's plain width is itself
+// off by up to that much: on 893 open lines of 13 such documents with two known
+// words hidden, 88 of 100 are within a quarter pixel and 98 within a half
+// (recto-eval probes/word/PRINTED.md).
+const PEN_TOL_LOOSE_PX = 0.5;
 
 /** Are both of the bar's edges a refiner's pens, with nothing left to guess?
  *  Set on box.refineInfo; a bar moved or resized since is no longer exact. */
@@ -1283,13 +1289,18 @@ function exactAnchors(box) {
 function penExact(box) {
   const i = box.refineInfo;
   const pen = side => !!side && side.kind !== 'ink' && !side.partial;
-  return exactAnchors(box) || !!(i && box.widthRule && pen(i.left) && pen(i.right) && Number.isFinite(i.slack) && i.x === box.x && i.w === box.w);
+  return exactAnchors(box) || !!(i && box.widthRule && pen(i.left) && pen(i.right) && i.x === box.x && i.w === box.w);
 }
 
 /** What a pen-exact bar leaves a name: its anchors' slack when both were
- *  solved and the page's own face measured the names, else the lattice's. */
+ *  solved and the page's own face measured the names, else the lattice's.
+ *  Half a pixel where a printer's grid moved the letters and nothing more is known.
+ *  Where the names were laid into the line and the anchors have no slack to
+ *  tell (a page a word processor printed), a name's width already says by how
+ *  much it misses, and only the rounding is left. */
 function penTolerance(box) {
-  const slack = box.refineInfo?.slack;
+  if (box.widthLoosePens && !box.widthRule) return PEN_TOL_LOOSE_PX;
+  const slack = box.refineInfo?.slack ?? (box.widthRule ? 0 : null);
   return Number.isFinite(slack) && box.widthFace ? Math.min(PEN_TOL_PX, slack + PEN_ROUNDING_PX) : PEN_TOL_PX;
 }
 
@@ -1957,7 +1968,7 @@ function rmMeasureText(box) {
       + (how?.justified ? ' The line is justified: its spaces are wider than the font\'s, all alike, and a name\'s own spaces count as such.' : '')
       + (tried.length ? ` What stands beside the name is not certain, so each name is also tried ${tried.map(w => RM_READ_WHY[w] || w).join(', and ')}.` : '');
   }
-  if (box.widthFace && box.widthLoosePens) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}) and compared with the bar's width. The names cannot be laid into the line itself: on this page the letters stand up to a quarter of a pixel off any single layout, as on a page that was exported more than once. Its lines cannot be made again exactly, so a fit here says less than on a page laid once.`;
+  if (box.widthFace && box.widthLoosePens) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}) and compared with the bar's width. The names could not be laid into the line itself: on this page every letter stands up to a quarter of a pixel off the font's own widths, as where a printer's grid has moved it, and this line does not come back by any printer's rule known here. So a fit says less than on a line that can be laid again.`;
   if (box.widthFace) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}), advanced as its producer advanced them, and compared with the bar's width. The names could not be laid into the line itself: the page's lines do not follow one rule, or an edge is not a letter's.`;
   const f = box.shapedFace;
   return `Each name's width is measured in ${escAttr(f?.family || box.fontFamily || 'the bar\'s face')} from the font file${f?.substitute ? ' — a substitute for the face asked for' : ''} and compared with the bar's width. The page's own letters could not be used: the text beside the bar is not a line a reader has read.`;

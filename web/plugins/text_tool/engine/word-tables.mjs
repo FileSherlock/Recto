@@ -274,6 +274,18 @@ export const directWrite = {
 };
 // What classic Windows gives a printer at 1200 dpi, per size in pixels.
 // Written by recto-eval/tools/word-widths from the font files.
+// Windows' natural widths at 50 pixels to the em (12 pt for a 300 dpi
+// printer), where they are not the rounded advance: recto-eval's
+// probes/word/device-widths-resolutions.json, but for a regular x, which has
+// 24 there and 25 on the 53 pages in the archive that were laid so.
+export const naturalAt50 = {
+  "Times New Roman": {
+    regular: { "-": 16, "L": 30, "^": 24 },
+    bold: { "+": 29, "<": 29, "=": 29, ">": 29, "•": 17 },
+    italic: { "[": 20, "]": 20 },
+    bolditalic: { "+": 29, "<": 29, "=": 29, ">": 29, "^": 29, "~": 29 },
+  },
+};
 export const classic = {
   "Times New Roman": {
     regular: {

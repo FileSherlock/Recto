@@ -443,3 +443,36 @@ test('a page no rule lays, whose words stand within a quarter pixel of exact adv
   const wild = texts.map(t => { const l = laid(t, 100.2); l.ocr.entries.forEach((e, k) => { e.pen += (k % 3) * 0.5; }); return l; });
   assert.equal(page({ laws: { reg16: law(false) }, boxes: wild }).hvPageRule(1).loosePens().loose, false);
 });
+
+test('on a page no browser rule lays, the texts are laid into the bar\'s line by the page\'s own writer', { skip }, async () => {
+  const L = line('seen by ', { start: 100 }), Rr = line('again today', { start: 260 }), asked = [];
+  Object.assign(L, { id: 'l', y: 90, h: 16, w: 60, bold: false, italic: false }); Object.assign(Rr, { id: 'r', y: 90, h: 16, w: 90, bold: false, italic: false });
+  L.ocr.baseline = Rr.ocr.baseline = 103;
+  const bar = { id: 'b', type: 'redaction', page: 1, x: 160, w: 96, y: 89, h: 17, bold: false, italic: false };
+  const side = (token, more = {}) => ({ kind: 'word', reason: 'word', token, space: 4, spaces: 1, partial: false, ...more });
+  const ask = async (refine, answer, strings = ['One Name', 'Other', 'No\u2603']) => {
+    const ctx = page({ laws: {}, boxes: [L, Rr, bar] });
+    Object.assign(ctx, { ocrToolState: { sets: Object.values(SETS) }, pvPageInfo: () => null, pvSetsForBox: () => ({ primary: SETS.reg16, byName: new Map(Object.entries(SETS)) }), pvLacking: () => [], pvEnsureSets: async () => {}, pvFaceOfSet: () => true, pvSpaceAdv: () => 4 });
+    ctx.RedactionRefiner.neighboursFor = () => ({ source: 'ocr', spans: [L, Rr], left: { span: L, text: 'by', x0: 148, x1: 164 }, right: { span: Rr, text: 'again', x0: 260, x1: 300 } });
+    ctx.WordSource = answer && { fitBar: async (box, texts, o) => { asked.push({ texts, o }); return answer(texts); } };
+    bar.refineInfo = refine && { exact: true, source: 'ocr', x: bar.x, w: bar.w, left: side('by'), right: side('again'), ...refine };
+    return ctx.ocrMeasureWidths(bar, strings);
+  };
+  // every text goes with the blanks the refiner read beside it, and what comes back is how far off the line is
+  const got = await ask({}, texts => ({ writer: 'Word, printed at 600 dpi', filled: true, slack: 0.14, offs: texts.map(t => (t === ' One Name ' ? 0.1 : /\u2603/.test(t) ? null : -0.94)) }));
+  assert.deepEqual([...asked[0].texts], [' One Name ', ' Other ', ' No\u2603 ']);
+  assert.deepEqual([asked[0].o.left, asked[0].o.right, asked[0].o.run.family, asked[0].o.run.sizePt], [L, Rr, 'Face', 12]);
+  assert.equal(got.rule, 'Word, printed at 600 dpi'); assert.equal(got.justified, true);
+  near(got.widths[0], bar.w); near(got.widths[1], bar.w - 0.8); assert.equal(got.widths[2], null);
+  assert.ok(Math.abs(got.offsets[0]) <= got.slacks[0] && Math.abs(got.offsets[1]) > got.slacks[1]);
+  // a mark that touches the bar may stand spaced: both are asked, and the one that fits is said
+  const dash = await ask({ left: { kind: 'punct', reason: 'abuts', token: '-', space: 0, spaces: 0 } }, texts => ({ writer: 'w', filled: null, slack: 0.14, offs: texts.map(t => (t === ' One Name ' ? 0 : 3)) }), ['One Name']);
+  assert.deepEqual([...asked.at(-1).texts], ['One Name ', ' One Name ']);
+  assert.equal(dash.justified, false); near(dash.widths[0], bar.w); assert.deepEqual([...dash.reads[0].why], ['spaced-mark']);
+  // not asked: no such plugin, an edge that is ink, a bar moved since; and a line its writer's rule does not hold for keeps the width
+  const n = asked.length;
+  for (const [refine, answer] of [[{}, null], [{ right: { kind: 'ink' } }, () => assert.fail()], [{ x: 1 }, () => assert.fail()], [null, () => assert.fail()]]) assert.equal((await ask(refine, answer, []))?.rule, undefined);
+  assert.equal(asked.length, n);
+  assert.equal((await ask({}, () => null, [])).rule, undefined);
+  assert.equal(asked.length, n + 1);
+});

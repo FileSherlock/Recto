@@ -35,11 +35,29 @@ everything that compares with the page's pixels.
 - A page is Word's because its lines come back under one of the layouts, not
   because it looks like it. A wrong printer grid explains one or two lines in
   two hundred, the right one nearly all.
+- Word need not have saved the PDF itself. It may have printed to one: through a
+  driver that puts every letter on the printer's grid (300, 600 or 1200 dpi), or
+  through Adobe's Distiller, which spaces 63 letters at a time. The finding names
+  which. Such a page is also found when it was moved or scaled a little since; its
+  letters are then given where the page shows them.
 - Where no layout brings the letters back but margins and line breaks are
   Word's, the finding says so. The letters then stay as read, and the page can
   still be edited and saved, laid as today's Word would.
 
 On a page without a scan the PDF's own text is asked, on a scan the reader's lines.
+
+## For whoever measures a bar
+
+`WordSource.fitBar(bar, texts, { left, right, run })` says which texts may stand
+under a redaction bar on such a page: the bar's line is laid again with each,
+and a text fits if every letter beside the bar stays where it is. `left` and
+`right` are the read boxes beside the bar, `run` the hidden text's face; a text
+comes with the blanks around it. → `{ writer, filled, slack, offs }`, page pixels:
+per text by how much the letter furthest off is off (+ too wide), which is a fit
+up to the slack. Or null: no writer found, a second bar or an unread letter in
+the line, or a line the writer's rule does not hold for (asked first, with
+made-up letters as wide as the gap). The OCR tool asks it where a page has no
+browser's rule (`ocrMeasureWidths`).
 
 ## The files
 
@@ -48,7 +66,7 @@ On a page without a scan the PDF's own text is asked, on a scan the reader's lin
 | `word-pages.js` | Pure functions, no DOM (`WordPages`): boxes → rows for the engine, recovered lines → letter positions, a recovered page → Frame text, stories → the Word file's paragraphs |
 | `word-source.js` | The adapter: listens, asks, draws, the bar, undo, the download (`WordSource`) |
 | `desk.mjs`, `worker.mjs` | The engine behind one function that answers messages; the worker around it. Without Workers the page asks the same function directly |
-| `engine/` | `word-source.mjs`, `word-rows.mjs`, `word-line.mjs`, `word-layout.mjs`, `word-tables.mjs`, `word-docx.mjs`, verbatim from tol0 |
+| `engine/` | `word-source.mjs`, `word-rows.mjs`, `word-line.mjs`, `distiller-line.mjs`, `word-layout.mjs`, `word-tables.mjs`, `word-docx.mjs`, verbatim from tol0 |
 
 How Word lays a line, how a page is asked for it, and what was measured:
 recto-eval, `probes/word/SOURCE.md`.

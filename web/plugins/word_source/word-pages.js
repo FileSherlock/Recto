@@ -15,7 +15,7 @@
   // MuPDF's own faces stand in for Windows' where a PDF has none; a Word
   // document names the latter, and the widths are the same.
   const WINDOWS = { 'Nimbus Roman': 'Times New Roman', 'Nimbus Sans': 'Arial', 'Nimbus Mono PS': 'Courier New' };
-  const BLACK = c => !c || /^#0{3}(0{3})?$/i.test(c);
+  const BLACK = c => !c || /^#0{3}(0{3})?$/i.test(c), familyOf = name => WINDOWS[name] || name;
 
   // ── from the page ──
 
@@ -138,6 +138,19 @@
     return out;
   }
 
+  // ── a bar in its line ──
+
+  // The row a bar stands in, for the engine to lay again: the one that holds
+  // both boxes beside it, whole, with no other bar in it (what hides under a
+  // second one would move the letters of the first as well).
+  //   → { row, at, index } (at: the first glyph behind the bar) or null
+  function rowAround({ rows, refs }, bar, left, right) {
+    const index = refs.findIndex(parts => parts.some(p => p.box === left) && parts.some(p => p.box === right)), row = rows[index];
+    if (!row || row.whole === false || row.bars.length !== 1) return null;
+    const middle = (bar.x + bar.w / 2) * PT, at = row.glyphs.findIndex(g => g.x > middle);
+    return at > 0 && row.bars[0][0] < middle && row.bars[0][1] > middle ? { row, at, index } : null;
+  }
+
   // ── the page as Frame text ──
 
   const ALIGN = { left: 'left', center: 'center', right: 'right', justify: 'justify-left' };
@@ -157,8 +170,10 @@
   // wide as Word's text column, its first line on the page's.
   //   → [{ box: fields of a new text box, rows: the rows it stands for,
   //        baselines: px, of each paragraph's first line, apart }]
-  function storiesOf(page, writer, number) {
-    const { left, edge, mode } = page.page, blocks = [];
+  // place: where a printed page was put since (engine/word-source.mjs): the
+  // frame stands with the letters as they are seen.
+  function storiesOf(page, writer, number, place = null) {
+    const { left, edge, mode } = page.page, moved = place ? place.shift + (place.scale - 1) * left : 0, blocks = [];
     const apart = p => p.runs.some(r => r.text.includes('\u25a1')) || foreign(p, writer);
     for (const p of page.paragraphs) {
       if (!blocks.length || apart(p) || apart(blocks.at(-1)[0])) blocks.push([p]); else blocks.at(-1).push(p);
@@ -176,7 +191,7 @@
       });
       const top = list[0].y - lead, bottom = list.at(-1).y + .4 * lead;
       return { rows: list.flatMap(p => p.rows.map(r => r.index)), apart: apart(list[0]), baselines: list.map(p => p.y / PT), box: {
-        type: 'harfbuzz', page: number, textMode: 'frame', x: left / PT, y: top / PT, w: (edge - left) / PT, h: (bottom - top) / PT,
+        type: 'harfbuzz', page: number, textMode: 'frame', x: (left + moved) / PT, y: top / PT, w: (edge - left) / PT, h: (bottom - top) / PT,
         story: { paragraphs }, frame: { layout: writer || 'word', ...(mode && mode !== 15 && writer !== 'classic' ? { compat: mode } : {}), autoHeight: true, baseline: 'fixed', baselineMin: r4(lead) },
       } };
     });
@@ -236,7 +251,8 @@
 
   // ── in words ──
 
-  const WRITER = { word: 'Word (modern)', classic: 'an older Word', 'word-1200': 'Word for a 1200 dpi printer', 'classic-1200': 'an older Word for a 1200 dpi printer', exact: 'Word, by the font’s own widths' };
+  const WRITER = { word: 'Word (modern)', classic: 'an older Word', 'word-1200': 'Word for a 1200 dpi printer', 'classic-1200': 'an older Word for a 1200 dpi printer', exact: 'Word, by the font’s own widths',
+    'classic-distiller': 'Word, printed through Adobe Distiller', 'word-printed': 'Word, printed at 600 dpi', 'classic-printed': 'an older Word, printed at 600 dpi', 'word-printed-1200': 'Word, printed at 1200 dpi', 'word-printed-300': 'Word, printed at 300 dpi' };
   const inch = pt => `${+(pt / 72).toFixed(2)}″`;
   // What was found, for the bar. totals: the tally of the pages done.
   function verdict(found, totals = null) {
@@ -248,5 +264,5 @@
     return `Laid by ${WRITER[found.writer] || found.writer}, ${margins}${totals?.lines ? ` · ${totals.exact} of ${totals.lines} lines match letter for letter` : ''}`;
   }
 
-  globalThis.WordPages = { rowsOf, sourceOf, placesOf, tally, storiesOf, fitDown, coveredBy, paragraphsOf, docxOf, verdict };
+  globalThis.WordPages = { rowsOf, sourceOf, placesOf, tally, rowAround, familyOf, storiesOf, fitDown, coveredBy, paragraphsOf, docxOf, verdict, WRITER };
 })();

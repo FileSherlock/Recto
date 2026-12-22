@@ -8,7 +8,8 @@
 (function () {
   const SC = globalThis.StoryCore;
 
-  const WRITERS = ['word', 'classic', 'exact', 'word-1200', 'classic-1200'];
+  const WRITERS = ['word', 'classic', 'exact', 'word-1200', 'classic-1200',
+    'classic-distiller', 'word-printed', 'classic-printed', 'word-printed-1200', 'word-printed-300'];
   const LAYOUTS = [...WRITERS, 'distiller'];
   const isWord = layout => LAYOUTS.includes(layout);
 

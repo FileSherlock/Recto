@@ -422,10 +422,10 @@ async function ocrMeasureWidths(box, strings) {
   const space = await hvRowSpace(box, span, set, sx, nb.spans);
   const law = await hvLaw(box, span, set);
   const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
-  const hole = lone ? null : await hvHole(box, nb, set, law, sx);
-  const slack = hole ? box.refineInfo.slack / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null, reads = hole ? [] : null;
-  const widths = strings.map(s => {
-    const text = typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s);
+  const cased = strings.map(s => (typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s)));
+  const hole = lone ? null : await hvHole(box, nb, set, law, sx) || await hvPrinterHole(box, nb, set, cased);
+  const slack = hole ? (box.refineInfo.slack || 0) / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null, reads = hole ? [] : null;
+  const widths = cased.map(text => {
     if (hole) {
       // The bar's own width, and by how much the text misses the hole on the
       // scale of the bar's tolerance: what its two sides leave open with THIS
@@ -445,8 +445,9 @@ async function ocrMeasureWidths(box, strings) {
   // readings: what was tried beside each text (hvReadings), the refiner's own
   // first; reads: for each string the one it fits by, null where that is the
   // first. justified: the line's spaces are its own.
-  // a page without a rule whose letters stand a little off any one layout: exported more than once, by the look of it
-  const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && hvPageRule(box.page).loosePens().loose;
+  // a page without a rule whose letters stand a little off the font's own advances: moved by a printer's grid, by the look of it
+  // — or by the word of the plugin that knows whose page it is
+  const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && (hvPrinterKnown() || hvPageRule(box.page).loosePens().loose);
   return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(off ? { loosePens: true } : {}), ...(hole ? { rule: hole.rule, offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
 const hvReadingOut = c => ({ spaces: [c.l.gap, c.r.gap], before: c.l.pre || '', after: c.r.post || '', why: [c.l.why, c.r.why].filter(Boolean) });
@@ -493,12 +494,12 @@ function hvReadings(s, side) {
   if (s.unsure && side === 'right' && n >= 2) return [{ gap: n }, { gap: n - 1, post: ',', why: 'comma' }];
   return [{ gap: n }];
 }
+// a side whose neighbour's pens say where the text may stand: not the ink's edge, not a word the bar partly covers
+const hvPenSide = s => !!s && !s.partial && (s.kind === 'word' || s.kind === 'punct' || (s.kind === 'fragment' && !!s.hidden));
 async function hvHole(box, nb, set, law, sx) {
   const PR = typeof OCRProducerRule === 'undefined' ? null : OCRProducerRule, ri = box.refineInfo;
   if (!PR || !law || !nb.right || !ri || ri.source !== 'ocr' || ri.x !== box.x || ri.w !== box.w || !Number.isFinite(ri.slack)) return null;
-  // a side whose neighbour's pens say where the text may stand: not the ink's edge, not a word the bar partly covers
-  const pen = s => !!s && !s.partial && (s.kind === 'word' || s.kind === 'punct' || (s.kind === 'fragment' && !!s.hidden));
-  const spaced = s => s.kind === 'word' || (s.kind === 'punct' && s.space > 0);
+  const pen = hvPenSide, spaced = s => s.kind === 'word' || (s.kind === 'punct' && s.space > 0);
   // a bar that opens its line: its left side is the start the page's lines share (ocrStartColumn)
   const column = ri.left?.kind === 'column' ? { lo: (ri.left.edge - ri.left.slack) / sx, hi: (ri.left.edge + ri.left.slack) / sx } : null;
   if (!(column || (nb.left && pen(ri.left))) || !pen(ri.right)) return null;
@@ -560,6 +561,40 @@ async function hvHole(box, nb, set, law, sx) {
     return best;
   };
   test.rule = rule; test.justified = !!free; test.readings = readings;
+  return test;
+}
+// Did a printer's grid move this document's letters? (A layout without a grid
+// has them where the font does.)
+const hvPrinterKnown = () => { const w = window.WordSource?.state?.found?.writer; return !!w && w !== 'exact'; };
+// ── … on a page a word processor laid ──
+// Where no browser's rule brings the page's lines back, a word processor's may:
+// Word on a printer's grid, through whatever wrote the PDF. The plugin that
+// knows those (window.WordSource, where it is installed) lays the bar's line
+// again with each text, letters, blanks and all, and says by how much the
+// letter furthest off is off. The same answer as hvHole's, asked for all the
+// texts at once; null where the writer is not known or its rule does not hold
+// for this line, and then a width has to do. (On such a page the refiner has no
+// slack to give for its edges, and none is needed: the letters beside the bar
+// are held to their pens themselves.)
+async function hvPrinterHole(box, nb, set, texts) {
+  const ri = box.refineInfo, st = pvStyleOf(set);
+  if (typeof window.WordSource?.fitBar !== 'function' || !st || !nb.left || !nb.right || !ri || ri.source !== 'ocr' || ri.x !== box.x || ri.w !== box.w) return null;
+  if (!hvPenSide(ri.left) || !hvPenSide(ri.right)) return null;
+  const readings = hvReadings(ri.left, 'left').flatMap(l => hvReadings(ri.right, 'right').map(r => ({ l, r }))), all = [...new Set(texts.filter(Boolean))];
+  const stands = (t, { l, r }) => ' '.repeat(l.gap) + (l.pre || '') + t + (r.post || '') + ' '.repeat(r.gap);
+  const got = await window.WordSource.fitBar(box, all.flatMap(t => readings.map(c => stands(t, c))),
+    { left: nb.left.span, right: nb.right.span, run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
+  if (!got) return null;
+  const best = new Map(all.map((t, i) => {
+    let own = null;
+    readings.forEach((c, k) => {
+      const offset = got.offs[i * readings.length + k];
+      if (offset != null && !(own?.miss <= 0) && (!own || Math.abs(offset) - got.slack < own.miss)) own = { offset, slack: got.slack, miss: Math.abs(offset) - got.slack, reading: k ? c : null };
+    });
+    return [t, own];
+  }));
+  const test = text => best.get(text) || null;
+  test.rule = got.writer; test.justified = got.filled === true; test.readings = readings;
   return test;
 }
 
@@ -684,17 +719,14 @@ function hvPageRule(pageNum) {
   hvPageRules.set(pageNum, { doc: state.docHash, boxes: read.length, laws, says });
   return says;
 }
-// A page no rule lays may still be an exact layout, shown less sharply than
-// the lattice allows: its words' letters stand within a quarter of a pixel of
-// the font's own advances, but not within the eighth a pen is good for. That
-// is what a page exported more than once looks like — every producer after
-// the first put the glyphs on a grid of its own (the affidavit EFTA00018586:
-// 81 to 91 % of a page's long words within ⅛ px of their own layout, 99 %
-// within 3/16, all within ¼; two more such pages among 1,341, where a page
-// laid once gives 99.6 %). No single rule lays such a page again — the Word
-// mechanism at other widths and resolutions, and one more grid over an exact
-// layout, were tried (2026-12-21) — so a text cannot be laid into its lines;
-// it can be said. Asked only of a page that has no rule.
+// A page no rule lays may still have its letters near the font's own advances:
+// within a quarter of a pixel, but not within the eighth a pen is good for. So
+// it is where a printer's grid moved every letter by a bit: Word printed to a
+// PDF, through Distiller or a driver (hvPrinterHole; the affidavit EFTA00018586
+// is one, 81 to 91 % of a page's long words within ⅛ px of their own layout,
+// all within ¼, where a page laid once by a browser gives 99.6 %). Where that
+// line cannot be laid either, a width is added up, and this says why it says less.
+// Asked only of a page that has no rule.
 // → { words, by, tight, wide, loose }: long words (six letters, one set); how
 // many come back within ⅛ px and within ¼ px under the way of advancing that
 // brings most of them back to the lattice (a word alone: rounded or not,

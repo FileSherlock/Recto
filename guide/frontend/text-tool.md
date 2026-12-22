@@ -84,6 +84,12 @@ usual browser layout. Existing documents use that default.
   either of the two, laid out for a finer printer.
 - **Word, no printer grid** breaks lines as Word does and sets the letters
   by the font's own widths, as some converters of Word files do.
+- **Printed to a PDF** holds the layouts of files Word did not save itself.
+  **Word, 600 dpi** (and 1200, 300, **Older Word**) puts every letter on the
+  printer's grid, as a PDF printer does. **Word + Distiller, newer fonts** lays
+  text with classic widths at 1200 dpi and spaces it as Adobe's Distiller does
+  a font with two bytes a letter: 63 letters at a time, blanks like letters.
+  These were read off scanned documents and bring back their lines.
 - **Old Word + Distiller** uses a 1200 dpi grid and the letter widths
   classic Windows gives a printer there. It takes Times New Roman, Arial and
   Courier New in their four styles at 8, 9, 10, 10.5, 11, 12, 13 and 14 pt.

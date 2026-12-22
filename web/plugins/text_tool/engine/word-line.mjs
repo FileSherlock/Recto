@@ -34,19 +34,36 @@
 // and corrects once 3 thousandths of an em are owed. All of this was read
 // off Word's own exports: recto-eval, probes/word/SOURCE.md.
 import { devicePoints, layoutUnits, justifyUnits, pdfPens } from './word-layout.mjs';
-import { chars, directWrite, classic } from './word-tables.mjs';
+import { distillPens } from './distiller-line.mjs';
+import { chars, directWrite, classic, naturalAt50 } from './word-tables.mjs';
 
 // Who made the file. dpi: the printer grid the text was laid on. widths:
 // a letter's width on that grid, today's or the ones Windows gave before
 // ('classic'). mode: Word's compatibility mode for shrinking a line's
 // blanks. 'exact' has no grid: text laid by the font's stated widths, which
 // some converters of Word files do.
+//
+// pdf: how the device layout got into the file.
+//   'word'       Word's own "Save as PDF", in pieces (below)
+//   'placed'     printed to a PDF: a driver put every letter where the
+//                printer has it, and nothing is rounded after that
+//   'distiller'  printed through Adobe's Distiller in its two-byte form
+//                (distiller-line.mjs), which spaces a stretch of up to 63
+//                letters as one and so moves letters by what stands beside
+//                them
+// The last two are found in the archive, on pages that exist as images only
+// (LAWS 10). The device layout is the same rule in all of them.
 export const WRITERS = {
-  word: { dpi: 600, widths: 'natural', mode: 15, label: 'Word' },
-  classic: { dpi: 600, widths: 'classic', mode: 14, label: 'older Word' },
-  'word-1200': { dpi: 1200, widths: 'natural', mode: 15, label: 'Word, 1200 dpi printer' },
-  'classic-1200': { dpi: 1200, widths: 'classic', mode: 14, label: 'older Word, 1200 dpi printer' },
-  exact: { dpi: null, widths: null, mode: 15, label: 'Word layout, no printer grid' },
+  word: { dpi: 600, widths: 'natural', mode: 15, pdf: 'word', label: 'Word' },
+  classic: { dpi: 600, widths: 'classic', mode: 14, pdf: 'word', label: 'older Word' },
+  'word-1200': { dpi: 1200, widths: 'natural', mode: 15, pdf: 'word', label: 'Word, 1200 dpi printer' },
+  'classic-1200': { dpi: 1200, widths: 'classic', mode: 14, pdf: 'word', label: 'older Word, 1200 dpi printer' },
+  'classic-distiller': { dpi: 1200, widths: 'classic', mode: 15, pdf: 'distiller', label: 'Word through Adobe Distiller' },
+  'word-printed': { dpi: 600, widths: 'natural', mode: 15, pdf: 'placed', label: 'Word, printed at 600 dpi' },
+  'classic-printed': { dpi: 600, widths: 'classic', mode: 14, pdf: 'placed', label: 'older Word, printed at 600 dpi' },
+  'word-printed-1200': { dpi: 1200, widths: 'natural', mode: 15, pdf: 'placed', label: 'Word, printed at 1200 dpi' },
+  'word-printed-300': { dpi: 300, widths: 'natural', mode: 14, pdf: 'placed', label: 'Word, printed at 300 dpi' },
+  exact: { dpi: null, widths: null, mode: 15, pdf: 'word', label: 'Word layout, no printer grid' },
 };
 
 const DEFAULT_TAB = 36;
@@ -78,7 +95,8 @@ export function letter(c, run, writer) {
   if (!dpi) return { c, run, em, w: Math.round(em * 1000) };
   const unit = 72 / dpi, ppem = Math.round(run.sizePt / unit), i = chars.indexOf(c === '\u00a0' ? ' ' : c);
   const face = directWrite[run.family]?.[styleOf(run)];
-  const measured = face && i >= 0 && face[0][i] / face.em === em ? (widths === 'classic' ? classic[run.family]?.[styleOf(run)]?.[ppem] : face[ppem])?.[i] : null;
+  const known = face && i >= 0 && face[0][i] / face.em === em, coarse = ppem === 50 && widths === 'natural' ? naturalAt50[run.family]?.[styleOf(run)] : null;
+  const measured = !known ? null : widths === 'classic' ? classic[run.family]?.[styleOf(run)]?.[ppem]?.[i] : face[ppem]?.[i] ?? (coarse && (coarse[c] ?? Math.round(em * ppem)));
   return { c, run, em, ppem, a: em * run.sizePt / unit, b: measured ?? Math.round(em * ppem), w: statedWidth(em, c, run),
     ...(measured == null ? { estimated: true } : {}) };
 }
@@ -111,8 +129,8 @@ export function projector(dpi, { pageWidth = 612, pixels, millimetres } = {}) {
 
 // These stand in a piece of their own.
 const ALONE = new Set(['-', '\u2013', '\u2014', '\\', '\u00a0']);
-export const sameRun = (r, q) => r === q || (r.family === q.family && !r.bold === !q.bold && !r.italic === !q.italic &&
-  r.sizePt === q.sizePt && (r.edit ?? null) === (q.edit ?? null) && (r.gap ?? null) === (q.gap ?? null) && !r.underline === !q.underline && (r.color ?? null) === (q.color ?? null));
+export const sameLook = (r, q) => r === q || (r.family === q.family && !r.bold === !q.bold && !r.italic === !q.italic && r.sizePt === q.sizePt);
+export const sameRun = (r, q) => r === q || (sameLook(r, q) && (r.edit ?? null) === (q.edit ?? null) && (r.gap ?? null) === (q.gap ?? null) && !r.underline === !q.underline && (r.color ?? null) === (q.color ?? null));
 
 // Word cuts a run every 256 characters. The count starts with the run, at a
 // tab, after a blank that opens the run, and at every 512th character of
@@ -159,6 +177,35 @@ export function stretchPens(glyphs, units, u, dpi, project, pieces = null) {
     pieces?.push({ at: glyphs[start].at, x });
     pens.push(...piecePens(glyphs.slice(start, i), units.slice(start, i), x, dpi));
     for (; start < i; start++) u += units[start];
+  }
+  return pens;
+}
+
+// ── a file that was printed, not saved by Word ──
+
+// Where a printed file has a device unit: on the printer's grid itself.
+export const onGrid = dpi => u => u * 72 / dpi;
+export const projectorOf = ({ dpi, pdf }) => (pdf === 'word' ? projector(dpi) : onGrid(dpi));
+
+// A stretch from device unit u in a file that was printed. A change of style
+// is a show of its own to Distiller; the driver ends the line with a blank,
+// which is the wrapping one where there is one. state.previous: the piece
+// Distiller wrote last, in and out.
+export function printedPens(glyphs, units, u, { dpi, pdf }, state = {}) {
+  const at = onGrid(dpi), pens = [];
+  if (pdf === 'placed') { for (const s of units) { pens.push(at(u)); u += s; } return pens; }
+  for (let from = 0, i = 1; i <= glyphs.length; i++) {
+    if (i < glyphs.length && sameLook(glyphs[i].run, glyphs[from].run) && !glyphs[i].gap && !glyphs[i - 1].gap) continue;
+    const show = glyphs.slice(from, i), own = units.slice(from, i), last = show.at(-1);
+    // the last glyph's advance places nothing; mid-line it stands for the blank
+    if (i === glyphs.length && last.c !== ' ') show.push({ c: ' ', em: designWidth(' ', last.run) ?? .25, w: 0 }); else { own.pop(); show[show.length - 1] = { ...last, c: ' ' }; }
+    if (own.length && !last.gap) {
+      const laid = distillPens(show, own, at(u), { ppem: last.ppem, twoByte: true, previous: state.previous ?? null });
+      state.first ??= laid.first;
+      state.previous = laid.previous;
+      pens.push(...laid.pens.slice(0, i - from));
+    } else pens.push(at(u));
+    for (; from < i; from++) u += units[from];
   }
   return pens;
 }
@@ -271,7 +318,7 @@ export function layParagraph({ runs = [], align = 'left', left = 0, right = 0, f
   const breaks = breakLines(glyphs, { first: start, body, end, stops, margin, every, justify, mode });
   if (!breaks) return unsupported('A word is wider than the column.');
 
-  const project = dpi && projector(dpi), grid = dpi && gridOf(dpi), lines = [];
+  const project = dpi && projectorOf(profile), grid = dpi && gridOf(dpi), lines = [], state = {}, printed = profile.pdf !== 'word';
   for (const [n, { from, to }] of breaks.entries()) {
     // a line ended by hand goes on in the next, but is no wrapped one
     const hard = glyphs[to - 1].ends, line = glyphs.slice(from, hard ? to - 1 : to), wrapped = to < glyphs.length, x0 = n ? body : start;
@@ -317,7 +364,8 @@ export function layParagraph({ runs = [], align = 'left', left = 0, right = 0, f
       }
       if (units.some(v => v <= 0)) return unsupported('Spacing is too narrow for this printer grid.');
       if (stretch.tab) { pens.push(project(stretches[s - 1].u)); pieces.push({ at: stretch.tab.at, x: pens.at(-1) }); }
-      if (g.length) pens.push(...stretchPens(g, units, u, dpi, project, pieces));
+      if (g.length && printed) { pieces.push({ at: g[0].at, x: project(u) }); pens.push(...printedPens(g, units, u, profile, state)); }
+      else if (g.length) pens.push(...stretchPens(g, units, u, dpi, project, pieces));
       stretch.u = u + sum(units);
       stretch.end = project(stretch.u);
     }
