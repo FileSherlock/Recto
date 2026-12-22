@@ -31,7 +31,7 @@ The panel shows and sets the formatting of what is selected — any box — and 
 |---|---|
 | **Artistic or Frame text** (`box.textMode`) | Everything — the selection of the text being edited, else all of the box's text (`storyApplyChar` / `storyApplyPara` / `storyApplyFrame`, [Artistic and Frame Text](artistic-and-frame-text.md)). A plain typed `harfbuzz` box becomes Artistic text on its first change (`ensureStory`) |
 | **A box with one face** — an OCR line, embedded text, a redaction box's label | Its own fields (`utbPlainChar`, below): font family, size, style, **B I U S** (single lines), colour and opacity, pair kerning, tracking, space width, nudge; a redaction box also its match terms. Everything else is **locked** — greyed, a lock, the reason on hover; the Paragraph, Frame and Typography tabs say so once, at their top |
-| **Nothing** | The font family and size **new text** takes (`TextPanel.newText()`; fonts.js puts the document's face there, a change made here is the user's own default), and the match terms a new redaction box takes |
+| **Nothing** | The layout, font family and size **new text** takes (`TextPanel.newText()`; fonts.js puts the document's face there, a change made here is the user's own default), and the match terms a new redaction box takes |
 
 While Artistic or Frame text is edited the **keyboard stays with the text**: a button pressed in
 the panel or the tool column — **B**, a tab, **−/+**, a tool — never takes it (`story-edit.js`
@@ -51,6 +51,7 @@ renderer** draws the text (below), what it cannot draw.
 | Control | Story attribute | A box with one face |
 |---|---|---|
 | `#fabric-font-family` (filled from the catalogue by `fonts.js`), `#fabric-font-size` (pt), `#tt-ch-style`, `#tt-size-down` / `#tt-size-up` | `fontFamily`, `sizePt`, `bold`, `italic` | `box.fontFamily`, `box.sizePt` (points, stored and shown as they are), `box.bold`, `box.italic` |
+| **Lay text as** `#tt-layout` | `box.frame.layout` for the whole story, including Artistic text | locked |
 | **B I U S** `#fabric-bold`, `#fabric-italic`, `#fabric-underline`, `#fabric-strikethrough` | `bold`, `italic`, `underline`, `strike` (`single`) | `box.bold`, `box.italic`, `box.underline`, `box.strikethrough` |
 | `#tt-change-case` | rewrites the text (`storyChangeCase`) | locked |
 | Font Colour `#tt-ch-color` (+ `#tt-ch-color-on`), Opacity `#tt-ch-opacity` (%) | `color`, `opacity` | `box.color` (none: the type's colour), `box.opacity` |
@@ -64,6 +65,46 @@ renderer** draws the text (below), what it cannot draw.
 
 `#utb-delete-box` (beside the scope line) deletes the selected box (`utbDeleteBox`); Delete /
 Backspace do the same outside a text field.
+
+### Lay text as
+
+Choose a layout before creating text or select an existing Artistic or Frame
+box to change the whole story. Switching back to **HarfBuzz** restores the
+usual browser layout. Existing documents use that default.
+
+- **Word (modern)** uses the 600 dpi Save as PDF model. Recto checks the
+  loaded font's design widths against measured widths for Times New Roman,
+  Arial, Calibri, Cambria and Courier New. Other sizes or glyphs can use
+  estimated widths. The note under the menu says when that happens. A line
+  starts 0.024 pt right of the frame's edge, as in Word's files. Against
+  Word's own exports of test paragraphs in four faces at 8 to 14 pt every
+  paragraph breaks where Word breaks it and 1,350 of 1,440 lines have every
+  letter in Word's place; the rest are within 0.12 pt.
+- **Old Word + Distiller** uses 12 pt Times New Roman and a 1200 dpi grid.
+  Regular text starting 72 or 108 pt from the left has the best evidence.
+  Other starts and styles are estimates. Old Word's own line endings can
+  still differ by a printer unit.
+
+For a justified frame in the older mode, **Justify with** chooses how to
+spread the extra space across a line. **Design widths** (the default) uses
+the fractional font widths and corrects the printer positions as it goes.
+**Printer widths** starts from the whole printer units, gives the first
+spaces the remainder, then spreads any remaining deficit over the line.
+Both occur in older PDFs. This second rule estimates where to wrap.
+
+Both modes are experimental. Supply the matching TrueType files in the usual
+font catalogue. The browser loads the portable model and numeric tables on
+demand. It needs no installed office suite, PDF printer or operating-system
+font API. Try a top-aligned, single-column frame, one plain unkerned Latin
+style per paragraph, with default letter and word spacing. The menu explains
+when the entire box uses HarfBuzz, for example with tabs, mixed styles or
+complex scripts. The selected mode resumes when the text fits again.
+
+The models choose horizontal positions and wraps. Recto still sets baselines,
+paragraph spacing and overflow. `word-story.js` adapts the story to the engine
+in `text_tool/engine/`, synced from tol0. The preview keeps editable text nodes.
+PDF export uses the same pens, leaves text selectable and omits hidden frame
+overflow. The PDF instructions and vertical layout can differ from Word's.
 
 ### Pair kerning
 

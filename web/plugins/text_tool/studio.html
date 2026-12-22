@@ -51,6 +51,22 @@
         <button id="tt-size-down" class="icon-button tt-mini" title="Decrease font size (Ctrl+Shift+<)"><span class="material-symbols-outlined">text_decrease</span></button>
         <button id="tt-size-up" class="icon-button tt-mini" title="Increase font size (Ctrl+Shift+>)"><span class="material-symbols-outlined">text_increase</span></button>
       </div>
+      <div class="tt-row">
+        <label for="tt-layout">Lay text as</label>
+        <select id="tt-layout" class="toolbar-select tt-wide" aria-describedby="tt-layout-note" title="Sets the layout for the whole text box, or for new text when nothing is selected">
+          <option value="harfbuzz">HarfBuzz</option>
+          <option value="word">Word (modern)</option>
+          <option value="distiller">Old Word + Distiller</option>
+        </select>
+      </div>
+      <div class="tt-row hidden" id="tt-old-justify-row">
+        <label for="tt-old-justify">Justify with</label>
+        <select id="tt-old-justify" class="toolbar-select tt-wide">
+          <option value="design">Design widths</option>
+          <option value="printer">Printer widths</option>
+        </select>
+      </div>
+      <div id="tt-layout-note" class="hidden" role="status"></div>
       <div class="tt-row tt-toggles">
         <button id="fabric-bold" class="tt-tog" data-toggle="char:bold" title="Bold (Ctrl+B)"><b>B</b></button>
         <button id="fabric-italic" class="tt-tog" data-toggle="char:italic" title="Italic (Ctrl+I)"><i>I</i></button>

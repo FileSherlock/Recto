@@ -168,6 +168,8 @@
   // new Affinity frame has them all at zero: one column, no insets, Top,
   // Default initial advance, no column rule.
   const FRAME_DEFAULTS = {
+    layout: 'harfbuzz',       // whole story, including Artistic text
+    printerJustification: false, // old Word's alternate distribution of spaces
     // General
     fill: null,               // CSS colour of the frame
     stroke: null,             // CSS colour of its outline

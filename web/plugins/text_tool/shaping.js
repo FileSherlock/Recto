@@ -348,7 +348,19 @@
       return { family, bold, italic, ...rec.metrics };
     }
 
-    return { widths, fontMetrics, faceMetrics, resolve };
+    // The Word model positions unshaped glyphs. Only use the requested
+    // face, and only when the PDF writer can embed the same TrueType file.
+    async function wordFace(request) {
+      const file = resolve(request.family, request.bold, request.italic);
+      if (!file || !/\.ttf$/i.test(file) || faceOf(file, request).substitute) return null;
+      const { font, upem } = await face(file);
+      return c => {
+        const gid = font.glyph(c.codePointAt(0));
+        return gid ? font.glyphHAdvance(gid) / upem : null;
+      };
+    }
+
+    return { widths, fontMetrics, faceMetrics, wordFace, resolve };
   }
 
   globalThis.ShapingCore = { createShaper, parseKernTable, CHARS };
@@ -382,6 +394,7 @@
   window.Shaping = {
     widths: async request => (await ready()).widths(request),
     fontMetrics: async request => (await ready()).fontMetrics(request),
+    wordFace: async request => (await ready()).wordFace(request),
     faceMetrics: async request => (await ready()).faceMetrics(request),
   };
 })();

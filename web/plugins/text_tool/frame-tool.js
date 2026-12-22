@@ -184,7 +184,7 @@
         textMode: 'frame',
         // Affinity's default fill is black (a plain typed box keeps Recto's orange)
         story: SC.fromText('', { fontFamily: family, bold, italic, sizePt, color: '#000000' }),
-        frame: {},
+        frame: fresh.layout && fresh.layout !== 'harfbuzz' ? { layout: fresh.layout } : {},
       }));
       window.storySync?.(box);
       renderBox(box);

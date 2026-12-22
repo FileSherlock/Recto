@@ -230,16 +230,27 @@ function encodeHexGlyphs(muFont, text) {
 }
 
 // Emit PDF commands for upright horizontal text at MuPDF page-space (x, baselineY).
-function pdfTextCmd({ resName, muFont, text, x, baselineY, sizePt, rgb = [0, 0, 0], letterSpacingEm = 0, underline = false, strikethrough = false, invT }) {
+function pdfTextCmd({ resName, muFont, text, x, baselineY, pens, sizePt, rgb = [0, 0, 0], letterSpacingEm = 0, underline = false, strikethrough = false, invT }) {
   if (!text) return '';
   const tm = concat([1, 0, 0, -1, x, baselineY], invT);
   const [r, g, b] = rgb.map(v => num(clamp(v, 0, 1)));
   const tc = letterSpacingEm ? `${num(letterSpacingEm * sizePt)} Tc ` : '';
-  const hex = encodeHexGlyphs(muFont, text);
-  let cmd = `q ${r} ${g} ${b} rg BT ${ tc }/${resName} ${num(sizePt)} Tf ${tm.map(num).join(' ')} Tm <${hex}> Tj ET`;
+  let show;
+  if (pens) {
+    // Absolute text matrices preserve the planned pens independently of
+    // rounding in the embedded font's PDF width table. Text stays selectable.
+    const chars = [...text];
+    if (pens.length !== chars.length || !pens.every(Number.isFinite)) throw Error('Invalid glyph positions');
+    show = chars.map((c, i) => {
+      const m = concat([1, 0, 0, -1, pens[i], baselineY], invT);
+      return m.map(num).join(' ') + ' Tm <' + encodeHexGlyphs(muFont, c) + '> Tj';
+    }).join(' ');
+  } else show = tm.map(num).join(' ') + ' Tm <' + encodeHexGlyphs(muFont, text) + '> Tj';
+  let cmd = `q ${r} ${g} ${b} rg BT ${tc}/${resName} ${num(sizePt)} Tf ${show} ET`;
 
   if (underline || strikethrough) {
-    const w = measureTextPt(muFont, text, sizePt, letterSpacingEm);
+    const w = pens ? pens.at(-1) - x + measureTextPt(muFont, [...text].at(-1), sizePt)
+      : measureTextPt(muFont, text, sizePt, letterSpacingEm);
     const lw = Math.max(0.5, sizePt * 0.06);
     cmd += ` ${r} ${g} ${b} RG ${num(lw)} w`;
     if (underline) {
@@ -582,7 +593,7 @@ export async function editPdf({
           const rgb = parseCssColor(ln.color || box.color, [0, 0, 0]);
           streamOut += pdfTextCmd({
             resName, muFont, text: ln.text,
-            x: ln.x, baselineY: ln.baselineY, sizePt, rgb,
+            x: ln.x, baselineY: ln.baselineY, pens: ln.pens, sizePt, rgb,
             letterSpacingEm: ln.letterSpacing ?? box.letterSpacing ?? 0,
             underline: !!(ln.underline ?? box.underline),
             strikethrough: !!(ln.strikethrough ?? box.strikethrough),

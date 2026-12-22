@@ -74,7 +74,7 @@
       if (pos.o === o0 + len && !atEnd) atEnd = { node, offset: len, lf };
       if (pos.o === o0 && !atStart) atStart = { node, offset: 0 };
     }
-    if (atEnd && !(atStart && (/\n$/.test(atEnd.lf.textContent) || atEnd.lf.closest('.tt-drop') || atEnd.lf.classList.contains('tt-tab'))))
+    if (atEnd && !(atStart && (/\n$/.test(atEnd.lf.textContent) || atEnd.lf.closest('.tt-drop') || atEnd.lf.matches('.tt-tab, .tt-wrap-space'))))
       return { node: atEnd.node, offset: atEnd.offset };
     if (atStart) return atStart;
     return { node: pe, offset: 0 };
@@ -150,7 +150,12 @@
     const s = session;
     const e = from.pop();
     if (!e) return;
-    to.push({ story: SC.clone(s.box.story), sel: s.sel });
+    const back = { story: SC.clone(s.box.story), sel: s.sel };
+    if (e.layout) {
+      back.layout = layoutSettings(s.box);
+      s.box.frame = SC.clean({ ...s.box.frame, ...e.layout }, SC.FRAME_DEFAULTS);
+    }
+    to.push(back);
     s.box.story = e.story;
     s.sel = e.sel;
     s.lastKind = null;
@@ -577,9 +582,20 @@
     window.utbUndo?.commit(step, label);
     notify();
   }
+  function layoutSettings(box) {
+    const { layout, printerJustification } = SC.frameOf(box.frame);
+    return { layout, printerJustification };
+  }
   function storyApplyFrame(box, patch, key = null) {
-    if (!box?.textMode) return;
+    if (!box?.textMode && !(box?.type === 'harfbuzz' && patch.layout)) return;
     const step = session?.box === box ? null : window.utbUndo?.capture([box]);
+    window.ensureStory?.(box);
+    if (session?.box === box && ('layout' in patch || 'printerJustification' in patch)) {
+      session.undo.push({ story: SC.clone(box.story), sel: session.sel, layout: layoutSettings(box) });
+      if (session.undo.length > 300) session.undo.shift();
+      session.redo.length = 0;
+      session.lastKind = null;
+    }
     box.frame = SC.clean({ ...SC.frameOf(box.frame), ...patch }, SC.FRAME_DEFAULTS);
     window.renderBox?.(box);
     if (step) window.utbUndo?.commit(step, 'text frame', key);

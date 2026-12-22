@@ -412,7 +412,13 @@
         // Read laid-out lines from story SVG / DOM when present, else split lines
         const group = document.querySelector(`.utb-group[data-id="${box.id}"]`);
         const storySpans = group ? [...group.querySelectorAll('.tt-story-line')] : [];
-        if (storySpans.length) {
+        const wordLines = await window.storyWordLines?.(box);
+        if (wordLines) {
+          for (const { xs, baselineY, ...ln } of wordLines) {
+            const pens = xs.map(mp.x);
+            lines.push({ ...ln, x: pens[0], pens, baselineY: mp.y(baselineY) });
+          }
+        } else if (storySpans.length) {
           storySpans.forEach((lnEl, idx) => {
             const t = lnEl.textContent || '';
             if (!t) return;

@@ -205,9 +205,40 @@
     };
   }
 
+  // Round cumulative pens once to the browser's 1/64 px inline grid.
+  // Rounding each advance separately drifts on long lines. Keep a real
+  // text node and model offset even for a separator at a soft break.
+  function wordLines(pe, plan, pa, fm, ctx) {
+    const { a, lines, origin } = plan;
+    pe.style.textIndent = '0';
+    pe.style.textAlign = pe.style.textAlignLast = 'left';
+    if (!lines.length) pe.appendChild(el('br', 'tt-ph'));
+    for (const line of lines) {
+      const run = el('span', 'tt-run tt-word-line');
+      const css = SC.runCSS({ ...a, autoKern: false, sizePt: line.sizePt }, pa, fm, ctx);
+      run.style.cssText = SC.styleText(css);
+      const px = x => Math.round((x - origin) * ctx.pxPerPt * 64) / 64;
+      run.style.marginLeft = px(line.pens[0]) + 'px';
+      const probe = el('span', 'tt-probe');
+      probe.contentEditable = 'false';
+      run.appendChild(probe);
+      for (let i = 0; i < line.text.length; i++) {
+        const lf = leaf(line.text[i], line.offset + i);
+        const soft = line.wrapped && i === line.text.length - 1;
+        if (soft) lf.classList.add('tt-wrap-space');
+        lf.style.width = (soft ? 0 : px(line.pens[i + 1] ?? line.right) - px(line.pens[i])) + 'px';
+        run.appendChild(lf);
+      }
+      run.wordLine = { line, a };
+      pe.appendChild(run);
+    }
+  }
+
   // The paragraphs of a story as elements.
   function buildParagraphs(box, flow, ctx) {
     const story = box.story;
+    const word = WordStory.plan(box, ctx.pxPerPt);
+    flow.classList.toggle('tt-word', !!word);
     const markers = SC.listMarkers(story);
     let prev = null;
     story.paragraphs.forEach((para, p) => {
@@ -224,6 +255,12 @@
         css['--tt-marker-y'] = css['padding-top'] || '0px';
       }
       pe.style.cssText = SC.styleText(css);
+      if (word) {
+        wordLines(pe, word[p], pa, fm, ctx);
+        flow.appendChild(pe);
+        prev = pa;
+        return;
+      }
       const customTabs = !!pa.tabs?.length;
 
       // a drop cap: the first characters in a float of their own
@@ -367,7 +404,7 @@
     if (!pe) return 0;
     const probe = el('span', 'tt-probe');
     probe.setAttribute('contenteditable', 'false');
-    pe.insertBefore(probe, pe.firstChild);
+    (pe.querySelector('.tt-word-line') || pe).prepend(probe);
     const k = unitOf(flow);
     const y = (probe.getBoundingClientRect().top - flow.getBoundingClientRect().top) / k;
     probe.remove();
@@ -441,7 +478,7 @@
     box._pixelIds = [];
     if (typeof window.utbPixelRender !== 'function') return;
     const give_up = () => { forgetPieces(box, before); };
-    if (utbState.editingId === box.id) return give_up();
+    if (utbState.editingId === box.id || g.querySelector('.tt-word')) return give_up();
     // A renderer that says it draws nothing now (utbPixelRenderOn → null)
     // declines every piece: measuring each character for it cost 700 ms per
     // render of an 8k-character story, and a drag renders twice per move.
@@ -645,7 +682,7 @@
     if (!pe) return null;
     const probe = el('span', 'tt-probe');
     probe.setAttribute('contenteditable', 'false');
-    pe.insertBefore(probe, pe.firstChild);
+    (pe.querySelector('.tt-word-line') || pe).prepend(probe);
     const q = probe.getBoundingClientRect();
     probe.remove();
     return { x: map.docX(q.left), baseline: map.docY(q.top) };
@@ -679,6 +716,57 @@
   // the face's own space of a run's attributes, in px (0.25 em while its
   // metrics load — what the renderer uses meanwhile)
   window.storySpacePx = attrs => { const a = SC.charOf(attrs); return SC.scaledMetrics(metricsOf(a, null), a.sizePt * GEO.docPxPerPt()).space; };
+
+  // Pages can be unmounted when saved. Lay out a private copy with the
+  // same frame, line breaks and baseline rules. The DOM supplies vertical
+  // positions only. Never round the engine's horizontal pens through CSS.
+  window.storyWordLines = async box => {
+    if (!box?.story || !WordStory.enabled(box)) return null;
+    const px = GEO.docPxPerPt();
+    await WordStory.ready(box);
+    const faces = new Map();
+    for (const p of box.story.paragraphs) {
+      const a = SC.charOf(p.runs[0].attrs);
+      faces.set(faceKey(a), a);
+    }
+    await Promise.all([...faces].map(async ([key, a]) => {
+      if (!metrics.has(key)) {
+        const m = await Shaping.faceMetrics({ family: a.fontFamily, bold: a.bold, italic: a.italic }).catch(() => null);
+        metrics.set(key, m);
+      }
+      const style = (a.italic ? 'italic ' : '') + (a.bold ? 'bold ' : '');
+      await document.fonts.load(style + a.sizePt * px + 'px ' + JSON.stringify(a.fontFamily)).catch(() => {});
+    }));
+    const copy = { ...box }, svg = document.createElementNS(SVG_NS, 'svg');
+    const g = document.createElementNS(SVG_NS, 'g');
+    svg.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;pointer-events:none';
+    svg.appendChild(g);
+    document.body.appendChild(svg);
+    try {
+      layoutStoryBox(g, copy);
+      const map = flowMap(g, copy);
+      if (!map?.flow.classList.contains('tt-word')) return null;
+      // Overflow occupies a hidden CSS column. The edge of the visible
+      // column ends at the inside edge of the right inset.
+      const right = copy.textMode === 'frame' && SC.frameOf(copy.frame).hideOverflow
+        ? map.flow.getBoundingClientRect().right : Infinity;
+      const rows = [];
+      for (const run of map.flow.querySelectorAll('.tt-word-line')) {
+        const { line, a } = run.wordLine;
+        const anchor = run.querySelector('.tt-probe').getBoundingClientRect();
+        if (anchor.left >= right) continue;
+        const count = line.text.length - (line.wrapped ? 1 : 0);
+        if (!count) continue;
+        rows.push({
+          text: line.text.slice(0, count), xs: line.pens.slice(0, count).map(x => x * px),
+          baselineY: map.docY(anchor.top), sizePt: line.sizePt,
+          family: a.fontFamily, bold: a.bold, italic: a.italic,
+          color: a.color, underline: a.underline !== 'none', strikethrough: a.strike !== 'none',
+        });
+      }
+      return rows;
+    } finally { svg.remove(); }
+  };
 
   function renderStoryBox(g, box) {
     if (!box.story) return;

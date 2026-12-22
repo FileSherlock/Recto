@@ -124,7 +124,7 @@
   // What new text takes: the font and size shown while nothing is selected.
   // fonts.js puts the document's face here (the declared or detected one);
   // a change made with nothing selected is the user's own default.
-  const newText = { fontFamily: $('fabric-font-family')?.value || 'Times New Roman', sizePt: parseFloat($('fabric-font-size')?.value) || 12 };
+  const newText = { layout: 'harfbuzz', fontFamily: $('fabric-font-family')?.value || 'Times New Roman', sizePt: parseFloat($('fabric-font-size')?.value) || 12 };
   function setNewText(fontFamily, sizePt) {
     if (fontFamily) newText.fontFamily = fontFamily;
     if (sizePt > 0) newText.sizePt = Math.round(sizePt * 100) / 100;
@@ -135,6 +135,36 @@
   function chooseNewText(fontFamily, sizePt) {
     if (typeof window.FontCatalog?.select === 'function') window.FontCatalog.select(fontFamily, sizePt);
     else setNewText(fontFamily, sizePt);
+  }
+
+  // The layout is shared by the whole story, including its wrapped lines.
+  $('tt-layout')?.addEventListener('change', e => {
+    const t = target(), layout = e.target.value;
+    if (!t) newText.layout = layout;
+    else if (t.story) window.storyApplyFrame(t.box, { layout });
+    sync();
+    window.storyFocus?.();
+  });
+  $('tt-old-justify')?.addEventListener('change', e => {
+    const t = target();
+    if (t?.box.textMode === 'frame') window.storyApplyFrame(t.box, { printerJustification: e.target.value === 'printer' });
+    sync();
+    window.storyFocus?.();
+  });
+  function syncLayout(t) {
+    const menu = $('tt-layout'), note = $('tt-layout-note');
+    if (!menu) return;
+    menu.disabled = !!t && !t.story;
+    menu.value = t ? SC.frameOf(t.box.frame).layout : newText.layout;
+    const justified = menu.value === 'distiller' && t?.box.textMode === 'frame'
+      && t.box.story?.paragraphs.some(p => p.attrs.align?.startsWith('justify'));
+    $('tt-old-justify-row').classList.toggle('hidden', !justified);
+    $('tt-old-justify').value = t?.box.frame?.printerJustification ? 'printer' : 'design';
+    const info = menu.disabled ? 'Available for Artistic and Frame text.'
+      : menu.value === 'harfbuzz' ? ''
+      : window.WordStory.note(t?.box, menu.value);
+    note.textContent = info;
+    note.classList.toggle('hidden', !info);
   }
 
   function states(t) {
@@ -349,6 +379,7 @@
   function sync() {
     if (!isOpen()) return;
     const t = target();
+    syncLayout(t);
     const scope = $('tt-studio-scope');
     panel.classList.toggle('tt-idle', !t);
     if (scope) {
@@ -418,11 +449,13 @@
     const mixed = cs.mixed.includes('autoKern');
     const choice = cs.attrs.autoKern;                        // true / false / null (as the page)
     const page = pageKernOf(t, cs.attrs);
-    const drawn = typeof choice === 'boolean' ? choice : SC.resolveKern(cs.attrs, page).autoKern;
+    const word = t && choice == null && window.WordStory.active(t.box);
+    const drawn = word ? false : typeof choice === 'boolean' ? choice : SC.resolveKern(cs.attrs, page).autoKern;
     cb.checked = !mixed && drawn;
     cb.indeterminate = mixed;
     let text = '', tip = '';
     if (!t) { text = 'as the page'; tip = 'New text kerns as the page it is typed on: as its producer did, where a reader learned it — else not at all, as Word sets text.'; }
+    else if (word) { text = 'off for Word'; tip = 'Word uses the measured unkerned widths. Turning on pair kerning restores HarfBuzz.'; }
     else if (mixed) { text = 'mixed'; tip = 'Some of the selected text kerns, some does not.'; }
     else if (choice == null) {
       text = page === undefined ? 'unread page: off' : `as the page: ${page ? 'on' : 'off'}`;

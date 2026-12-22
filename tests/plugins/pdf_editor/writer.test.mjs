@@ -268,3 +268,27 @@ test('Base-14 PDF fonts (Times, Helvetica, Courier on vector.pdf) map cleanly to
   assert.ok(out.byteLength > 500);
   assert.match(pageText(out, 0), /REDACTED/);
 });
+
+test('authored lines keep explicit glyph positions and selectable text after subsetting', { skip }, async () => {
+  const { editPdf } = await import(pathToFileURL(WRITER_PATH).href);
+  const pens = [72, 81.306, 89.9628];
+  const out = await editPdf({
+    mupdf, bytes: makeUnredactedWithLink(), fontCatalogue, loadFontBytes,
+    operations: { addedBoxes: [{
+      page: 1, family: 'Times New Roman', rect: [72, 360, 150, 395],
+      lines: [{ text: 'mAm', x: 72, pens, sizePt: 12, baselineY: 380 }],
+    }] },
+  });
+  const doc = new mupdf.PDFDocument(out), page = doc.loadPage(0);
+  const st = page.toStructuredText('preserve-whitespace');
+  try {
+    assert.match(st.asText(), /mAm/);
+    const xs = [];
+    st.walk({ onChar(c, origin, font) {
+      font.destroy();
+      if (Math.abs(origin[1] - 380) < .001) xs.push(origin[0]);
+    } });
+    assert.equal(xs.length, pens.length);
+    xs.forEach((x, i) => assert.ok(Math.abs(x - pens[i]) < .001, x + ' vs ' + pens[i]));
+  } finally { st.destroy(); page.destroy(); doc.destroy(); }
+});

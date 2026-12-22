@@ -122,7 +122,7 @@
       // the paragraph's desired word spacing: typed words land on the page's.
       // Measured in the face as the text will draw it — kerning as the page
       // (story-render.js), no ligatures (a new story's)
-      if (near.pieces?.length) {
+      if (near.pieces?.length && (!fresh.layout || fresh.layout === 'harfbuzz')) {
         const a = SC.charOf({ fontFamily: family, bold, italic, sizePt });
         const kerning = SC.resolveKern(a, window.storyPageKern?.({ type: 'harfbuzz', page: pageNum }, a)).autoKern;
         const ws = await window.utbLineWordSpacing?.(near, { fontFamily: family, bold, italic, sizePt, kerning, ligatures: a.ot_liga });
@@ -145,7 +145,7 @@
       type: 'harfbuzz', page: pageNum, text: '', x, y: baseline - GEO.docPtToPx(sizePt), w: 8, h: GEO.docPtToPx(sizePt),
       fontFamily: family, bold, italic, sizePt, kerning: true,
       // Affinity's default fill is black
-      textMode: 'artistic', story: SC.fromText('', { fontFamily: family, bold, italic, sizePt, color: '#000000' }, para), frame: {},
+      textMode: 'artistic', story: SC.fromText('', { fontFamily: family, bold, italic, sizePt, color: '#000000' }, para), frame: fresh.layout && fresh.layout !== 'harfbuzz' ? { layout: fresh.layout } : {},
     }));
     box._keepBaseline = baseline;
     box._minW = dragW;
@@ -231,7 +231,8 @@
         box.textMode = 'frame';
       } else {
         box.textMode = 'artistic';
-        box.frame = {};
+        const { layout, printerJustification } = SC.frameOf(box.frame);
+        box.frame = SC.clean({ layout, printerJustification }, SC.FRAME_DEFAULTS);
       }
       box._baselineOffset = null;          // Artistic text measures its first baseline afresh
       renderBox(box);

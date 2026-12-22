@@ -16,6 +16,7 @@
     "unified-text-box.js",
     "undo.js",
     "svg-renderer.js",
+    "word-story.js",
     "story-render.js",
     "drag-resize.js",
     "ruler.js",

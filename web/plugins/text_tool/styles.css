@@ -561,3 +561,8 @@ body.hide-embedded-text .utb-group[data-type="embedded"] { display: none; }
 /* a story a pixel renderer drew (story-render.js pixelPass): its pieces' images
    show, its HTML keeps the layout and is not painted */
 .utb-group.utb-pixel-mode .tt-story-fo { visibility: hidden; }
+
+/* A Word line has already been broken and spaced in page points. */
+.tt-word-line { display: block; white-space: pre; break-inside: avoid; }
+.tt-word-line .tt-leaf { display: inline-block; white-space: pre; text-decoration: inherit; }
+#tt-layout-note { font-size: 12px; line-height: 1.4; margin: 4px 0 6px; }
