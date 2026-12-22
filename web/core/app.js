@@ -11,43 +11,69 @@
       // Right-panel toggles (e.g. the candidates "tools sidebar") are wired by
       // the plugins that own those panels — the core knows of no right panel.
 
-      if (els.toolAddBoxBtn) {
-        els.toolAddBoxBtn.addEventListener('click', () => {
-          if (state.activeTool === 'add-box') {
-            state.activeTool = null;
-            els.toolAddBoxBtn.classList.remove('active');
-            els.viewer.style.cursor = 'default';
-          } else {
-            state.activeTool = 'add-box';
-            els.toolAddBoxBtn.classList.add('active');
-            els.viewer.style.cursor = 'crosshair';
-          }
-        });
-      }
-      
-      // Subtoolbars are mutually-exclusive tabs in the options-bar row; null =
-      // default (text options bar). A plugin contributes a toggle button + an
-      // element with class "options-bar"; it registers the button via
-      // registerSubtoolbar so openSubtoolbar can deactivate it generically —
-      // the core never names a specific plugin here.
+      // ── Tools: one at a time ──────────────────────────────────
+      // One switch for whatever the user has in hand. A tool is a button, and
+      // may have a contextual bar (an element with class "options-bar") and a
+      // cursor over the page; `onChange(on)` tells its plugin it was taken up
+      // or put down. Taking one up — or opening any contextual bar — puts the
+      // one before down, whichever plugins they belong to: two tools never
+      // answer the same press on the page, and no bar outlives its tool.
+      // The core never names a plugin's tool here.
+      const _tools = new Map();          // id → { button, bar, cursor, onChange, onPage }
       const _subtoolbarButtons = [];
+
+      function switchTo(id, bar, button) {
+        const previous = state.activeTool;
+        state.activeTool = id;
+        document.querySelectorAll('#unified-options-bar-container .options-bar')
+          .forEach(b => b.classList.toggle('hidden', b !== bar));
+        _subtoolbarButtons.forEach(b => b.classList.toggle('active', b === button));
+        els.viewer.style.cursor = _tools.get(id)?.cursor || 'default';
+        window.relayoutRibbon?.();
+        if (previous === id) return;
+        _tools.get(previous)?.onChange?.(false);
+        _tools.get(id)?.onChange?.(true);
+        PDFHooks.emit('tool:changed', { tool: id, previous, onPage: !!_tools.get(id)?.onPage });
+      }
+
+      // A toggle whose bar is no tool of its own: the button is put out when
+      // something else is taken up; its plugin opens the bar on click.
       window.registerSubtoolbar = function (button) {
         if (button && !_subtoolbarButtons.includes(button)) _subtoolbarButtons.push(button);
       };
 
-      // Exposed as window.openSubtoolbar so plugin scripts can call it on click.
+      // `onPage`: every press on the page is this tool's (a selection or an
+      // edit left over from another one would answer the keyboard meanwhile).
+      window.registerTool = function (id, { button = null, bar = null, cursor = '', onChange = null, onPage = false } = {}) {
+        _tools.set(id, { button, bar, cursor, onChange, onPage });
+        window.registerSubtoolbar(button);
+        button?.addEventListener('click', () => window.setActiveTool(state.activeTool === id ? null : id));
+      };
+
+      window.setActiveTool = function (id) {
+        if (id === state.activeTool) return;
+        const tool = _tools.get(id);
+        if (tool) switchTo(id, tool.bar, tool.button);
+        else if (state.activeTool) switchTo(null, null, null);   // no tool in hand: another bar stays open
+      };
+
       // Only `.options-bar` (contextual) bars are switched; a plugin's
       // `.ribbon-bar` is persistent and is never hidden here.
       window.openSubtoolbar = function openSubtoolbar(barToShow, btnToActivate) {
-        document.querySelectorAll('#unified-options-bar-container .options-bar')
-          .forEach(bar => bar.classList.add('hidden'));
-        _subtoolbarButtons.forEach(btn => btn.classList.remove('active'));
-        if (barToShow) {
-          barToShow.classList.remove('hidden');
-          btnToActivate?.classList.add('active');
-        }
-        window.relayoutRibbon?.();
+        const owner = barToShow ? [..._tools].find(([, t]) => t.bar === barToShow)?.[0] : null;
+        switchTo(owner ?? null, barToShow || null, barToShow ? btnToActivate : null);
       };
+
+      // Escape puts the tool down — on the window, after every plugin's own
+      // use of the key (a drag, an edit, a selection: they preventDefault)
+      window.addEventListener('keydown', e => {
+        if (e.key !== 'Escape' || e.defaultPrevented || !state.activeTool) return;
+        const t = e.target;
+        if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
+        window.setActiveTool(null);
+      });
+
+      if (els.toolAddBoxBtn) window.registerTool('add-box', { button: els.toolAddBoxBtn, cursor: 'crosshair' });
 
       // Set initial state — no contextual bar open
       openSubtoolbar(null, null);
@@ -77,6 +103,7 @@
       // the page — a control, or anything a plugin marks [data-page-ui] (a
       // ruler, a popover) — is used when pressed, never placed on.
       els.viewer.addEventListener('mousedown', async (e) => {
+        if (state.activeTool !== 'add-box' || e.button !== 0) return;
         const pageEl = e.target.closest('.page-container');
         if (!pageEl) return;
         if (e.target.closest('[data-page-ui], button, input, select, textarea, label, a[href]')) return;
@@ -103,14 +130,8 @@
           pxY = (e.clientY - rect.top) / scale;
         }
 
-        if (state.activeTool === 'add-box') {
-          if (typeof handleManualAddBox === 'function') {
-            handleManualAddBox(pageNum, pxX, pxY);
-          }
-          state.activeTool = null;
-          els.viewer.style.cursor = 'default';
-          document.getElementById('tool-add-box')?.classList.remove('active');
-        }
+        if (typeof handleManualAddBox === 'function') handleManualAddBox(pageNum, pxX, pxY);
+        window.setActiveTool(null);
       });
 
       // Ctrl+Wheel Zoom
@@ -313,6 +334,7 @@
     if (open) { fill(); panel.classList.remove('hidden'); }
   });
   document.getElementById('tool-customise-close')?.addEventListener('click', () => panel?.classList.add('hidden'));
+  closesByItself(panel, customiseBtn);
   document.getElementById('tool-customise-reset')?.addEventListener('click', () => {
     try { localStorage.removeItem(KEY); } catch { /* nothing to remove */ }
     prefs = { order: [], hidden: [] };
@@ -390,6 +412,22 @@
   schedule();
 })();
 
+// ── Floating panels ────────────────────────────────────────
+// A floating panel goes when the user turns to something else: a press outside
+// it (its own button apart — that one toggles it) or Escape.
+function closesByItself(panel, btn) {
+  if (!panel) return;
+  const open = () => !panel.classList.contains('hidden');
+  document.addEventListener('mousedown', e => {
+    if (open() && !panel.contains(e.target) && !btn?.contains(e.target)) panel.classList.add('hidden');
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !open()) return;
+    e.preventDefault();          // the tool in hand waits for the next one
+    panel.classList.add('hidden');
+  });
+}
+
 // ── The Settings panel ─────────────────────────────────────
 // One panel, a section per plugin (its `settings` fragment). Without any
 // section there is nothing to open, and the button goes — also when a plugin
@@ -421,10 +459,5 @@ function closePanels() {
     btn.classList.toggle('active', open);
   });
   document.getElementById('settings-close')?.addEventListener('click', () => { panel.classList.add('hidden'); btn.classList.remove('active'); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !panel.classList.contains('hidden')) { panel.classList.add('hidden'); btn.classList.remove('active'); } });
-  document.addEventListener('mousedown', e => {
-    if (panel.classList.contains('hidden') || panel.contains(e.target) || btn.contains(e.target)) return;
-    panel.classList.add('hidden');
-    btn.classList.remove('active');
-  }, true);
+  closesByItself(panel, btn);
 })();

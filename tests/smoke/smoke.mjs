@@ -132,6 +132,41 @@ async function main() {
       }, [...SWITCHES, ...steps.flatMap(step => step.switches || [])]);
       note.push(`${clicked} clicks`);
 
+      // one tool at a time: from every tool or options bar to every other, only
+      // the last one pressed is lit, in hand, and has its bar open
+      if (d === documents[0]) {
+        const { pairs, wrong } = await page.evaluate(() => {
+          const lit = b => b.classList.contains('active');
+          const bars = () => [...document.querySelectorAll('.options-bar:not(.hidden)')].map(b => b.id).join(' ');
+          const now = () => `${state.activeTool}|${bars()}`;
+          // the switched buttons, found by what a press does; and what each shows alone
+          const alone = new Map();
+          for (const b of document.querySelectorAll('#tool-column-items button[id], #tool-column-overflow button[id]')) {
+            if (b.disabled) continue;
+            openSubtoolbar(null, null);
+            // a panel's toggle, Save, undo: none of these is a tool
+            if (!/^(tool-|toggle-|tt-|ia-)/.test(b.id)) continue;
+            b.click();
+            if (now() !== 'null|') alone.set(b, now());
+            else b.click();
+          }
+          const wrong = [];
+          let pairs = 0;
+          for (const a of alone.keys()) for (const b of alone.keys()) {
+            if (a === b) continue;
+            openSubtoolbar(null, null);
+            a.click(); b.click(); pairs++;
+            const on = [...alone.keys()].filter(lit).map(x => x.id).join(' ');
+            if (on !== b.id || now() !== alone.get(b)) wrong.push(`${a.id} then ${b.id}: lit ${on}, ${now()}`);
+          }
+          openSubtoolbar(null, null);
+          if (now() !== 'null|') wrong.push(`nothing in hand: ${now()}`);
+          return { pairs, wrong };
+        });
+        problems.push(...wrong.map(w => `tools: ${w}`));
+        note.push(`${pairs} tool switches`);
+      }
+
       for (const step of steps) await step.exercise?.(page, d, note);
 
       // the next page, where there is one

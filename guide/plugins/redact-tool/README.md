@@ -12,4 +12,5 @@ Marks words (single click) or regions (drag) for true PDF content-stream redacti
 | `web/plugins/redact_tool/toolbar_button.html` | `#toggle-redact-tool` and pending count badge `#rt-badge` |
 | `web/plugins/redact_tool/options_bar.html` | Contextual `#redact-options-bar` (`Line end`, `"REDACTED"`, `Random`, `Apply`, `Clear`) |
 
+- A core tool (`redact`): another tool taken up puts it down, marks stay. Escape ends a drag, then lets the selected mark go, then puts the tool down; Delete removes the selected mark.
 - **Requires core (`PDFHooks`, `state`)**; uses `text_tool`'s `utbState` when present for character-exact word snapping, and `pdf_editor`'s `window.PDFEditor` (guarded) to apply and save redactions into the PDF.

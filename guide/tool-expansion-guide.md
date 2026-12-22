@@ -333,6 +333,22 @@ Put your tool script in `scripts_after_app` and wire the toggle **at module scop
 
 `openSubtoolbar` hides every element with class `options-bar` and deactivates every registered toggle, then shows the one you pass. Because it operates by class + registry, **no core edit is required** — that is the whole point of the pattern.
 
+#### A tool the user takes in hand
+
+When the button is a *tool* — it changes what a press on the page does, or owns more than its bar — register it instead with `registerTool`; the core then wires the click, the lit button, the bar and the cursor, and puts down whichever tool was in hand before:
+
+```js
+window.registerTool?.('my-tool', {
+  button: btn,
+  bar,                    // optional: its .options-bar
+  cursor: 'crosshair',    // optional: over the page
+  onPage: true,           // every press on the page is this tool's: text edits end, nothing stays selected
+  onChange(on) { … },     // taken up / put down — close here whatever else the tool opened
+});
+```
+
+There is one tool in hand at a time, across all plugins (`state.activeTool`; `window.setActiveTool(id | null)` switches it from code, nothing else may write it). Opening any contextual bar puts it down too. Escape puts it down unless the plugin used the key itself and called `preventDefault()`. Every switch emits `tool:changed`. Never keep a list of "other tools" in a plugin.
+
 That's it. No changes to the template, the build, or `app.js` — the manifest scan and the hook bus handle everything. Reload the page served by `node tools/serve.mjs` and the button is there.
 
 ---

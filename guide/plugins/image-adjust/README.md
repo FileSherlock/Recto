@@ -22,7 +22,7 @@ reading the page's own pixels.
     reveal highlights). A preset replaces the stack;
   - **Curves…** (`#ia-open-panel`) opens the panel; **Bypass** (`#ia-bypass`) shows the page
     without the adjustments; **Reset** (`#ia-reset`) removes them all.
-- **The Adjustments panel** (`#ia-panel`, floating — drag it by its title):
+- **The Adjustments panel** (`#ia-panel`, floating — drag it by its title; it closes when another tool is taken up):
   - the **stack** (`#ia-stack`), applied top to bottom like adjustment layers over the page —
     on/off, order, remove; **Add adjustment…** (`#ia-add`);
   - the **editor** (`#ia-editor`) of the selected adjustment, with its **Opacity**:

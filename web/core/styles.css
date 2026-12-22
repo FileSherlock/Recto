@@ -564,7 +564,11 @@ html {
   background-color: #292a2d;
   border-bottom: 1px solid rgba(0, 0, 0, 0.2);
   z-index: 90;
-  padding: 6px 8px 6px 0;
+  /* one height whatever bar is open, or none: the page under it never moves */
+  box-sizing: border-box;
+  height: 58px;
+  flex-shrink: 0;
+  padding: 0 8px 0 0;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
@@ -863,18 +867,18 @@ body, html {
 /* ── Sub-toolbars (options bars) ──────────────────────────────── */
 .options-bar {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 16px; min-height: 44px;
+  padding: 0 16px; min-height: 44px;
   background: #292a2d; color: #e8eaed; font-size: 13px;
-  border-bottom: 1px solid rgba(0,0,0,0.2);
-  flex-shrink: 0; overflow-x: auto;
+  flex-shrink: 0;
 }
 .options-bar.hidden { display: none; }
 
 .options-group {
   display: flex; flex-direction: column;
-  justify-content: center; gap: 3px; padding: 2px 0;
+  justify-content: center; gap: 2px; padding: 0;
 }
 .options-group-header {
+  line-height: 12px;
   font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em;
   color: #9aa0a6; font-weight: 700; user-select: none;
 }

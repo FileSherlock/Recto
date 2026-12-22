@@ -7,6 +7,7 @@
 
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  const TOOL = 'pdf-edit';
 
   const peState = {
     editMode: false,
@@ -318,6 +319,12 @@
       }
       if (state?.currentPage) syncDeletedMasksOnPage(state.currentPage);
     }
+    const hint = document.querySelector('.pe-hint');
+    if (hint && peState.editMode) {
+      const text = typeof utbState !== 'undefined' && utbState.boxes.some(b => b.type === 'embedded' && b.page === state.currentPage);
+      const says = text ? 'Click text to edit · Del to erase' : 'No PDF text on this page to edit';
+      if (hint.textContent !== says) hint.textContent = says;
+    }
     const n = countPendingChanges();
     const badge = document.getElementById('pe-dirty-badge');
     if (badge) {
@@ -572,24 +579,11 @@
 
   // ── Mode toggling & DOM observers ───────────────────────────────────────
 
+  // Taken up and put down by the core, one tool at a time. The page's own text
+  // is there to click whatever its layer's switch says (styles.css).
   function setEditMode(on) {
-    peState.editMode = !!on;
-    document.body.classList.toggle('pe-edit-mode', peState.editMode);
-    const btn = document.getElementById('toggle-pe-edit');
-    const bar = document.getElementById('pe-options-bar');
-    if (peState.editMode) {
-      // Ensure embedded text spans are visible to be clicked
-      if (document.body.classList.contains('hide-embedded-text')) {
-        document.body.classList.remove('hide-embedded-text');
-        document.getElementById('toggle-embedded-text')?.classList.add('active');
-      }
-      if (typeof openSubtoolbar === 'function') openSubtoolbar(bar, btn);
-      else { bar?.classList.remove('hidden'); btn?.classList.add('active'); }
-    } else if (btn?.classList.contains('active') || !bar?.classList.contains('hidden')) {
-      if (typeof openSubtoolbar === 'function') openSubtoolbar(null, null);
-      else { bar?.classList.add('hidden'); btn?.classList.remove('active'); }
-    }
-    refreshAllVisuals();
+    if (on) window.setActiveTool?.(TOOL);
+    else if (peState.editMode) window.setActiveTool?.(null);
   }
 
   let obsQueued = false;
@@ -608,22 +602,16 @@
     const bar = document.getElementById('pe-options-bar');
     if (!editBtn || !saveBtn) return;
 
-    if (typeof registerSubtoolbar === 'function') registerSubtoolbar(editBtn);
-
-    editBtn.addEventListener('click', () => {
-      const next = !editBtn.classList.contains('active');
-      setEditMode(next);
+    window.registerTool?.(TOOL, {
+      button: editBtn,
+      bar,
+      onPage: true,
+      onChange(on) {
+        peState.editMode = on;
+        document.body.classList.toggle('pe-edit-mode', on);
+        refreshAllVisuals();
+      },
     });
-    // Sync editMode if another subtoolbar steals focus
-    if (bar) {
-      new MutationObserver(() => {
-        const active = !bar.classList.contains('hidden');
-        if (peState.editMode !== active) {
-          peState.editMode = active;
-          document.body.classList.toggle('pe-edit-mode', active);
-        }
-      }).observe(bar, { attributes: true, attributeFilter: ['class'] });
-    }
 
     saveBtn.addEventListener('click', () => savePdfDownload());
     document.getElementById('pe-bar-save-btn')?.addEventListener('click', () => savePdfDownload());
@@ -646,11 +634,17 @@
       if (!box || utbState.editingId === box.id) return;
       snapshotEmbeddedBoxes();
       const orig = peState.originals.get(box.id);
-      if (orig && !box.color) box.color = orig.inkHex || '#000000';
       if (typeof window.enterInlineEdit === 'function') window.enterInlineEdit(box);
+      // typed in the page's ink on its paper — on the field only: a colour set
+      // on the box would be an edit, and a line only looked at written anew
+      const field = group.querySelector('.utb-edit-input');
+      if (field) {
+        field.style.background = orig?.paperHex || '#ffffff';
+        if (!box.color) field.style.color = orig?.inkHex || '#000000';
+      }
     });
 
-    // Global keyboard shortcuts: Ctrl+S → Save PDF, Delete → erase selected embedded span, Escape → exit Edit mode
+    // Global keyboard shortcuts: Ctrl+S → Save PDF, Delete → erase selected embedded span
     document.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 's' || e.key === 'S')) {
         if (state.numPages > 0 && Doc.info) {
@@ -661,10 +655,6 @@
       }
       const inField = e.target.matches?.('input, textarea, select, [contenteditable="true"]');
       if (inField) return;
-      if (e.key === 'Escape' && peState.editMode && (!window.utbState || !utbState.editingId)) {
-        setEditMode(false);
-        return;
-      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && typeof utbState !== 'undefined' && utbState.selectedId && !utbState.editingId) {
         const box = utbState.getBox(utbState.selectedId);
         if (box && box.type === 'embedded' && typeof window.utbDeleteBox === 'function') {

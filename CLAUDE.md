@@ -130,8 +130,11 @@ Use the named constants; never re-derive `0.75`, `133`, `816`, etc.
   Plugin state lives in the plugin; plugins look up their own DOM with `document.getElementById(...)` using optional
   chaining (`?.`) so removal never throws.
 - Toggle visibility only via the `.hidden` class (CSS transitions key on it), never `display:` directly.
-- Subtoolbar plugins register their toggle with `window.registerSubtoolbar(btn)` and open/close via
-  `window.openSubtoolbar(bar, btn)` — one options bar visible at a time. Right-panel plugins are fully self-owned: the
+- One tool in hand at a time, across all plugins: a tool registers with `window.registerTool(id, { button, bar, cursor,
+  onPage, onChange })` and the core switches (`setActiveTool`, `state.activeTool`, never written elsewhere): the last
+  one is put down with its bar and cursor, Escape puts it down, `tool:changed` says so. A toggle whose bar is no tool
+  registers with `window.registerSubtoolbar(btn)` and opens/closes via `window.openSubtoolbar(bar, btn)` — one options
+  bar visible at a time, and opening one puts the tool down. Right-panel plugins are fully self-owned: the
   plugin's `sidebar` fragment supplies its own container element, the plugin ships its own CSS and toggle wiring, and
   the core hosts no right panel — there is no core touchpoint. Side panels share the right side one at a time by a bus
   convention: a panel shown emits `sidepanel:shown` `{ id }` and every other `[data-side-panel]` hides itself.

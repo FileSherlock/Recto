@@ -10,6 +10,7 @@
 
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  const TOOL = 'redact';
   const PUNCT_TRIM = /^[,.;:!?()[\]{}«»„“”'"]+$/;
 
   const rtState = {
@@ -295,18 +296,17 @@
     return { x: (clientX - r.left) / z, y: (clientY - r.top) / z };
   }
 
+  let cancelDrag = null;   // ends the drag under way without a mark
+
   function setArmed(on) {
-    rtState.armed = !!on;
-    document.body.classList.toggle('rt-armed', rtState.armed);
-    const btn = document.getElementById('toggle-redact-tool');
-    const bar = document.getElementById('redact-options-bar');
-    if (rtState.armed) {
-      if (typeof openSubtoolbar === 'function') openSubtoolbar(bar, btn);
-      else { bar?.classList.remove('hidden'); btn?.classList.add('active'); }
-    } else if (btn?.classList.contains('active') || !bar?.classList.contains('hidden')) {
-      if (typeof openSubtoolbar === 'function') openSubtoolbar(null, null);
-      else { bar?.classList.add('hidden'); btn?.classList.remove('active'); }
-    }
+    if (on) window.setActiveTool?.(TOOL);
+    else if (rtState.armed) window.setActiveTool?.(null);
+  }
+
+  function selectMark(id) {
+    if (rtState.selectedId === id) return;
+    rtState.selectedId = id;
+    syncUiAndRender();
   }
 
   (function wireRedactTool() {
@@ -314,17 +314,21 @@
     const bar = document.getElementById('redact-options-bar');
     if (!btn || !bar) return;
 
-    if (typeof registerSubtoolbar === 'function') registerSubtoolbar(btn);
+    window.registerTool?.(TOOL, {
+      button: btn,
+      bar,
+      onPage: true,
+      onChange(on) {
+        rtState.armed = on;
+        document.body.classList.toggle('rt-armed', on);
+        if (!on) { cancelDrag?.(); selectMark(null); }
+      },
+    });
 
-    btn.addEventListener('click', () => setArmed(!btn.classList.contains('active')));
-
-    new MutationObserver(() => {
-      const open = !bar.classList.contains('hidden');
-      if (rtState.armed !== open) {
-        rtState.armed = open;
-        document.body.classList.toggle('rt-armed', open);
-      }
-    }).observe(bar, { attributes: true, attributeFilter: ['class'] });
+    // a press anywhere but on a mark or this tool's bar lets the mark go
+    document.addEventListener('mousedown', e => {
+      if (rtState.selectedId && !e.target.closest('.rt-mark-group, #unified-options-bar-container')) selectMark(null);
+    }, true);
 
     bar.querySelectorAll('.rt-mode-btn').forEach(mBtn => {
       mBtn.addEventListener('click', () => {
@@ -382,9 +386,19 @@
           d.rectEl.setAttribute('height', Math.abs(d.y1 - d.y0));
         };
 
-        const onUp = () => {
+        const stop = () => {
           window.removeEventListener('mousemove', onMove);
           window.removeEventListener('mouseup', onUp);
+          cancelDrag = null;
+        };
+        cancelDrag = () => {
+          stop();
+          rtState.dragging = null;
+          rectEl.remove();
+          renderPageMarks(pageNum);
+        };
+        const onUp = () => {
+          stop();
           const d = rtState.dragging;
           rtState.dragging = null;
           if (!d) return;
@@ -413,11 +427,14 @@
 
     document.addEventListener('keydown', e => {
       if (e.target.matches?.('input, textarea, select, [contenteditable="true"]')) return;
-      if (e.key === 'Escape' && rtState.armed) {
-        setArmed(false);
+      // Escape ends the drag, then lets the mark go; then the core puts the tool down
+      if (e.key === 'Escape' && (cancelDrag || rtState.selectedId)) {
+        e.preventDefault();
+        if (cancelDrag) cancelDrag();
+        else selectMark(null);
         return;
       }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && rtState.selectedId && rtState.armed) {
+      if ((e.key === 'Delete' || e.key === 'Backspace') && rtState.selectedId) {
         e.preventDefault();
         removeMark(rtState.selectedId);
       }

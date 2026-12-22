@@ -35,13 +35,16 @@ plugins' `order` values. The user reorders and hides tools in the **Customise to
 `recto.toolColumn`); a hidden tool moves into `#tool-column-overflow`, the **More tools**
 popover (`tool-column-more`), and keeps working there.
 
+One tool is in hand at a time (`registerTool` / `setActiveTool`, `core/app.js`): taking one up, or
+opening an options bar, puts the one before down with its bar; so does a second click or Escape.
+
 | Label / tooltip | id | Template (owner) | Wired in |
 |---|---|---|---|
 | Toggle Embedded Text | `toggle-embedded-text` | `embedded_text_viewer/toolbar_button.html` | `embedded_text_viewer/etv-fetch.js` (guarded `?.`) — toggles body class `hide-embedded-text` (the CSS rule keys on it in `text_tool/styles.css`). embedded_text_viewer contributes no bar; this toggle is its only UI |
 | Toggle WebGL Mask | `toggle-webgl` | `webgl_mask/toolbar_button.html` | `webgl_mask/webgl-mask.js` — Reveal on/off, opens `#webgl-options-bar` |
 | Artistic Text Tool (click to type; drag sets the size; corners scale) | `tt-art-text-btn` | `text_tool/toolbar_button.html` | `text_tool/artistic-tool.js` — stays armed; a click on a line of the page takes its face, size, baseline and space, and a tab stop where it goes on after a tab (a list label's: type the label, Tab, the text); a press on a story box edits it (`drag-resize.js`); a press on the ruler's marker or a nudge's slider is theirs, not the page's |
 | Frame Text Tool (drag a frame; arrows while dragging: a grid of frames) | `tt-frame-text-btn` | `text_tool/toolbar_button.html` | `text_tool/frame-tool.js` — stays armed; a press on a story box edits it (`drag-resize.js`); a press on the ruler's marker or a nudge's slider is theirs, not the page's |
-| Add Redaction Box (click on page) | `tool-add-box` | `text_tool/toolbar_button.html` | arm the tool: `core/app.js`; placement: `handleManualAddBox` (`text_tool/text-tool.js`) |
+| Add Redaction Box (click on page) | `tool-add-box` | `text_tool/toolbar_button.html` | the tool: `core/app.js`; placement: `handleManualAddBox` (`text_tool/text-tool.js`) |
 | Undo / Redo (Ctrl+Z, Ctrl+Shift+Z) | `tt-undo`, `tt-redo` | `text_tool/toolbar_button.html` | `text_tool/undo.js` — the tooltip names the step; a text being edited is left first (its edit is the step Undo takes back) |
 | Text panel — font, spacing, kerning, paragraph, frame, typography and display | `tt-studio-btn` | `text_tool/toolbar_button.html` | `text_tool/text-studio.js` — shows / hides the docked `#tt-studio` |
 | Customise tools… | `tool-column-customise` | `core/index.template.html` | `core/app.js` |
@@ -58,7 +61,8 @@ With no section left the Settings button is hidden.
 
 The core hosts this row (`index.html`); plugins inject bars into it. A
 `.ribbon-bar` is persistent; an `.options-bar` is contextual — one visible at a
-time, coordinated by `openSubtoolbar` in `core/app.js`. The row never scrolls:
+time, coordinated by `openSubtoolbar` in `core/app.js`. The row keeps
+one height whatever bar is open, so the page under it never moves, and it never scrolls:
 groups that do not fit move under **More options** (`ribbon-more` →
 `#ribbon-overflow`, `core/app.js`) and come back when there is room.
 

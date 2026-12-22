@@ -18,7 +18,7 @@ const state = {
   docHash: null,          // SHA-256 of the document bytes (Doc.open) —
                           // stable identity plugins key per-document caches off
 
-  activeTool: null, // 'add-box' or null
+  activeTool: null, // the tool in hand (registerTool's id) or null — set by setActiveTool (app.js) only
 };
 
 const els = {

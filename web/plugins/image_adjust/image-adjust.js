@@ -158,13 +158,10 @@
   $('ia-bypass')?.addEventListener('click', () => { bypass = !bypass; apply({ keep: true }); });
   $('ia-reset')?.addEventListener('click', () => { stack = []; selected = null; bypass = false; apply(); renderPanel(); });
 
-  // the tool column button opens the bar, as every contextual bar opens
+  // the tool column button opens the bar; put down for another tool, the
+  // floating panel (and a picker waiting for a press on the page) goes with it
   const toggleBtn = $('ia-toggle'), bar = $('ia-options-bar');
-  window.registerSubtoolbar?.(toggleBtn);
-  toggleBtn.addEventListener('click', () => {
-    if (bar?.classList.contains('hidden')) window.openSubtoolbar?.(bar, toggleBtn);
-    else window.openSubtoolbar?.(null, null);
-  });
+  window.registerTool?.('image-adjust', { button: toggleBtn, bar, onChange: on => { if (!on) openPanel(false); } });
 
   // Ctrl+I inverts, as Affinity's Invert does — not in a field or a text being edited
   document.addEventListener('keydown', e => {

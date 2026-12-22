@@ -24,7 +24,7 @@ const state = {
   currentFile: null,      // the File the user opened; stays null for the startup document
   docHash: null,          // SHA-256 of the document bytes (from Doc.open)
 
-  activeTool: null,       // 'add-box', 'text' or null
+  activeTool: null,       // the tool in hand (its registerTool id) or null; only setActiveTool writes it
 };
 ```
 

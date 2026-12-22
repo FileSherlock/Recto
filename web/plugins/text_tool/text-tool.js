@@ -102,3 +102,18 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   window.utbDeleteBox(utbState.selectedId);
 });
+
+// ── Another plugin's tool takes the page ──────────────────────
+// Every press on the page is that tool's now: a text still being edited is
+// kept as typed, and nothing stays selected — Delete would take it out.
+PDFHooks.on('tool:changed', ({ onPage } = {}) => {
+  if (!onPage) return;
+  if (typeof commitInlineEdit === 'function') commitInlineEdit();
+  window.commitStoryEdit?.();
+  if (typeof exitMicroTypo === 'function') exitMicroTypo();
+  if (!utbState.selectedId) return;
+  utbState.selectedId = null;
+  deselectAllInSVG();
+  window.syncToolbarToSelection?.();
+  if (typeof renderCandidates === 'function') renderCandidates();
+});

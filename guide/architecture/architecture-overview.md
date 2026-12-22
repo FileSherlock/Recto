@@ -393,10 +393,11 @@ fields, which sit inert when the plugin is gone. See [Unified Text Box](./unifie
 | `text:read` | any plugin that read the text of pages from their pixels and has put its lines on them as boxes | `{ source, pages }` (`source`: the boxes' type) | (available for plugins that work on the read lines) |
 | `document:source` | any plugin that asked what program laid the document's lines | `{ source, writer, why }` | (available for plugins whose measuring depends on it) |
 | `producer:learned` | any plugin that worked out how a page's producer laid its text (rounding, kerning) | `{ page }` | (available for plugins that measured text on that page before) |
+| `tool:changed` | `app.js` (`setActiveTool`, `openSubtoolbar`) | `{ tool, previous, onPage }` | `text_tool` (ends edits, drops the selection when another plugin's tool takes the page) |
 | `zoom:changed` | `ui-events.js` (`updateCSSZoom`) | `{ zoom }` | (available for plugins that need zoom-aware redraws) |
 
 `file` is the `File` the user opened and `null` for the startup document (`isDefault` is then
 `true`). `pdfFonts` are the document's declared BaseFont names, most used first; `sizePt` is
 the sampled body size (see [Scale & Size Detection](./scale-and-size-detection.md)).
 
-The core never calls a plugin function by name and owns no plugin DOM — two exceptions, both guarded: `pdf-viewer.js` resets and redraws text_tool's boxes when a document is shown or closed (`utbState.reset`, `clearAllSVGLayers`, `renderAllTextLayers`), and the Add Box tool in `app.js` places its box through text_tool's `handleManualAddBox`. Plugins that contribute a subtoolbar register their toggle button with `window.registerSubtoolbar(button)` so the generic `openSubtoolbar` can manage it without naming the plugin.
+The core never calls a plugin function by name and owns no plugin DOM — two exceptions, both guarded: `pdf-viewer.js` resets and redraws text_tool's boxes when a document is shown or closed (`utbState.reset`, `clearAllSVGLayers`, `renderAllTextLayers`), and the Add Box tool in `app.js` places its box through text_tool's `handleManualAddBox`. Plugins that contribute a subtoolbar register their toggle button with `window.registerSubtoolbar(button)` so the generic `openSubtoolbar` can manage it without naming the plugin; tools the user takes in hand register with `window.registerTool`, and the core keeps exactly one of them active.

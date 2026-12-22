@@ -27,32 +27,19 @@
   const btn = document.getElementById('tt-art-text-btn');
   if (!SC) return;
 
-  const OTHER_TOOLS = ['tool-add-box', 'tt-frame-text-btn'];
   const armed = () => state.activeTool === 'art-text';
-  function arm(on) {
-    if (on) {
-      state.activeTool = 'art-text';
-      for (const id of OTHER_TOOLS) document.getElementById(id)?.classList.remove('active');
-      els.viewer.style.cursor = 'text';
-    } else if (armed()) {
-      state.activeTool = null;
-      els.viewer.style.cursor = 'default';
-    }
-    btn?.classList.toggle('active', armed());
-  }
-  btn?.addEventListener('click', () => arm(!armed()));
-  for (const id of OTHER_TOOLS) document.getElementById(id)?.addEventListener('click', () => btn?.classList.remove('active'));
+  window.registerTool?.('art-text', { button: btn, cursor: 'text' });
+
+  // Escape deselects; with nothing selected the core puts the tool down
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || !armed() || utbState.editingId) return;
     const t = e.target;
     if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
-    if (utbState.selectedId) {
-      utbState.selectedId = null;
-      deselectAllInSVG();
-      window.syncToolbarToSelection?.();
-      return;
-    }
-    arm(false);
+    if (!utbState.selectedId) return;
+    e.preventDefault();
+    utbState.selectedId = null;
+    deselectAllInSVG();
+    window.syncToolbarToSelection?.();
   });
 
   const toDoc = (svg, e) => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };

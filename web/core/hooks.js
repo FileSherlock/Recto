@@ -30,6 +30,8 @@
    'sidepanel:shown' ({ id })                       — emitted by a plugin whose side panel (a [data-side-panel]
                       element in #main-content) was just shown; every other side panel hides itself: the right
                       side shows one at a time
+   'tool:changed'    ({ tool, previous, onPage })   — another tool was taken up, or the one in hand put down (tool ===
+                      null); onPage: every press on the page is the new tool's
    'zoom:changed'    ({ zoom })                       — the viewer zoom factor changed
 
    Handlers may be async; emit() awaits them in registration order and

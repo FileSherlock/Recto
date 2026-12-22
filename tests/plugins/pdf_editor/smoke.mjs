@@ -4,6 +4,28 @@ export async function exercise(page, doc, note) {
   if (doc.name !== 'vector') return;
   if (!await page.$('#pe-save-btn')) return;
 
+  // a line opened in Edit mode and left as it was is no change, and the page
+  // stays where it is; put down, the mode leaves the text layer's switch alone
+  const looked = await page.evaluate(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const layer = () => document.body.classList.contains('hide-embedded-text');
+    const top = () => Math.round(document.getElementById('viewer-container').getBoundingClientRect().top);
+    const line = utbState.boxes.find(b => b.page === 1 && b.type === 'embedded' && b.text.length > 4);
+    if (!line) return null;
+    const before = { layer: layer(), top: top() };
+    window.PDFEditor.setEditMode(true);
+    document.querySelector(`.utb-group[data-id="${line.id}"] .utb-text`).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await wait(100);
+    const opened = utbState.editingId === line.id, moved = top() - before.top;
+    commitInlineEdit();
+    await wait(100);
+    const changed = !!document.querySelector(`.utb-group[data-id="${line.id}"][data-pe-edited]`);
+    window.PDFEditor.setEditMode(false);
+    return { opened, moved, changed, layerKept: layer() === before.layer, tool: state.activeTool };
+  });
+  if (looked && (!looked.opened || looked.moved || looked.changed || !looked.layerKept || looked.tool))
+    throw new Error(`pdf_editor: looking at a line: ${JSON.stringify(looked)}`);
+
   const check = await page.evaluate(async () => {
     const emb = typeof utbState !== 'undefined'
       ? utbState.boxes.find(b => b.page === 1 && b.type === 'embedded' && b.text.length > 4)

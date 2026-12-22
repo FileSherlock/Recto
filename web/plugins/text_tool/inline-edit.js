@@ -36,8 +36,6 @@
     fo.classList.add('utb-inline-edit');
     fo.setAttribute('x', box.x);
     fo.setAttribute('y', box.y);
-    // Make the foreignObject wider than the box so text can extend
-    fo.setAttribute('width', Math.max(box.w * 2, 300));
     fo.setAttribute('height', box.h);
 
     // Inner <input> styled to match the span
@@ -61,9 +59,18 @@
     fo.appendChild(input);
     group.appendChild(fo);
 
-    // Focus and select all text
+    // As wide as the text, growing as it is typed: it covers no more of the
+    // page than it must
+    const fit = () => {
+      fo.setAttribute('width', box.w + 8);
+      if (input.scrollWidth > input.clientWidth) fo.setAttribute('width', input.scrollWidth + pxSize);
+    };
+    fit();
+    input.addEventListener('input', fit);
+
+    // Focus and select all text; the page stays where it is
     requestAnimationFrame(() => {
-      input.focus();
+      input.focus({ preventScroll: true });
       input.select();
     });
 
@@ -221,6 +228,7 @@
   // Escape key → cancel edit
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && utbState.editingId) {
+      e.preventDefault();          // the tool in hand waits for the next one
       cancelInlineEdit();
     }
   });

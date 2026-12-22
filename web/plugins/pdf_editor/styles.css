@@ -54,6 +54,11 @@ body.hide-embedded-text .utb-group[data-pe-edited="1"] {
   display: inline !important;
 }
 
+/* Edit mode is about the PDF's own text: its lines can be clicked even while
+   the layer is switched off, and the read layer over them is out of the way. */
+body.pe-edit-mode .utb-group[data-type="embedded"] { display: inline !important; }
+body.pe-edit-mode .utb-group[data-type="ocr"] { display: none; }
+
 /* In Edit mode, hide noisy duplicate blue overlay fill on unedited spans so the
    crisp PDF raster shows cleanly until hovered or edited. */
 body.pe-edit-mode .utb-group[data-type="embedded"]:not([data-pe-edited="1"]):not(.editing) .utb-text {

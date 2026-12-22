@@ -273,6 +273,7 @@ core.
 | `page:rendered` | `{ pageContainer, pageNum }` | By `goToPage()`, after the page container (with its `<img>`) entered the DOM. Draw per-page overlays |
 | `pages:refresh` | — | By `goToPage()`, right after `page:rendered`. Re-sync per-page overlays |
 | `document:loaded` | `{ file, isDefault, pdfFonts, sizePt }` | By `announceDocument()`, once the open has finished. `file` is `null` and `isDefault` `true` for the startup document; `pdfFonts` and `sizePt` are `Doc.open()`'s `pdfFonts` and `suggestedSize` |
+| `tool:changed` | `{ tool, previous, onPage }` | By `app.js` whenever another tool is taken up or the one in hand is put down (`tool` is then `null`). `onPage`: every press on the page is the new tool's — `text_tool` ends its edits and drops its selection |
 | `zoom:changed` | `{ zoom }` | By `updateCSSZoom()` whenever the zoom factor is applied |
 | `typography:detected` | `{ fontFamily, sizePt, source }` | By a **plugin** that measured the page's face from its pixels. `text_tool` makes that face and size the default for new boxes |
 | `text:read` | `{ source, pages }` | By a **plugin** that read the text of these pages from their pixels, once its lines are on them as boxes of type `source`. After every read, a stored one's replay included |
