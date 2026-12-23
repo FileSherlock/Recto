@@ -71,6 +71,7 @@ function etvNormalize(spans) {
 
   spans.forEach(span => {
     const pt = span.sizePt;
+    span.statedPt = pt;                  // what the file says, before it is snapped
     span.sizePt = Math.abs(pt - documentBasePt) <= 1.0 ? documentBasePt : Math.round(pt);
 
     const f = typeof normUtbFont === 'function' ? normUtbFont(span.font) : (span.font || 'Times New Roman');

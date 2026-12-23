@@ -19,7 +19,7 @@
 // by an older Word 190 come back, 2 with a grid one per cent off
 // (recto-eval, probes/word/SOURCE.md). That is what makes it a test.
 import { justifyUnits, layoutUnits } from './word-layout.mjs';
-import { WRITERS, countRuns, designWidth, gridOf, letter, mark, piecePens, printedPens, projectorOf, startsPiece, stretchPens, toUnits } from './word-line.mjs';
+import { WRITERS, countRuns, designWidth, gridOf, joinLetters, letter, mark, placeUnits, piecePens, printedPens, projectorOf, startsPiece, stretchPens, toUnits } from './word-line.mjs';
 
 export const EIGHTH = (.125 + .01) * .75;                 // pixels at 96 dpi, in points
 const projects = new Map();
@@ -68,7 +68,10 @@ export function recount(row) {
     const m = Math.round(wide / unit);
     if (m >= 1 && m !== n && m < 6 && Math.abs(wide - m * unit) < .16) change.set(k, m - n);
   }
-  if (!change.size) return row;
+  return change.size ? respaced(row, change) : row;
+}
+// The row with so many blanks more, or fewer, before its k-th letter.
+function respaced(row, change) {
   let text = '', shift = 0;
   const glyphs = row.glyphs.map((g, k) => {
     const before = k ? row.text.slice(row.glyphs[k - 1].i + 1, g.i) : row.text.slice(0, g.i), d = change.get(k) ?? 0;
@@ -79,6 +82,19 @@ export function recount(row) {
   });
   return { ...row, text: text + row.text.slice(row.glyphs.at(-1).i + 1), glyphs };
 }
+// The same for a line that is known to be filled. With few words on it, before
+// a break made by hand, its gaps look like tabs: here the narrowest is a blank,
+// and the others are counted by it. null: nothing to count.
+export function evened(row) {
+  const g = row.glyphs, gaps = g.flatMap((b, k) => (k && b.i > g[k - 1].i + 1 ? [{ k, n: b.i - g[k - 1].i - 1, wide: b.x - g[k - 1].x - (designWidth(g[k - 1].c, g[k - 1].run) ?? .5) * g[k - 1].run.sizePt }] : []));
+  const unit = Math.min(...gaps.map(q => q.wide));
+  if (!gaps.length || !(unit > .5) || row.bars?.length || /\.{4}/.test(row.text)) return null;
+  const change = new Map(gaps.flatMap(({ k, n, wide }) => (Math.round(wide / unit) === n ? [] : [[k, Math.round(wide / unit) - n]])));
+  return change.size ? { ...respaced(row, change), tabAt: undefined } : null;
+}
+// Does the line end in a word cut at its dash? One that stands alone, a blank
+// before it, has one behind it too.
+export const cutAtDash = ({ glyphs: g }) => g.length > 1 && /[-\u2013\u2014]/.test(g.at(-1).c) && g.at(-2).i === g.at(-1).i - 1;
 
 // The run every character of text[from, to) belongs to. Between two styles
 // a blank may be of either: of the letter before it, or (`ahead`) of the next.
@@ -96,16 +112,17 @@ export function runsOf(row, from, to, ahead = false) {
 // The glyphs of text[from, to) as a writer has them, or null when a letter's
 // width is not known. The last one's need not be: a list mark may be of a
 // face nobody measured.
-export function lettersOf(row, from, to, writer, { ahead = false, cuts = null } = {}) {
+export function lettersOf(row, from, to, writer, { ahead = false, cuts = null, apart = false } = {}) {
   const out = [];
   for (const [k, run] of runsOf(row, from, to, ahead).entries()) {
     const c = row.text[from + k], g = letter(c, run, writer) ?? (from + k === to - 1 ? mark(c, run, writer) : null);
     if (!g || g.b <= 0) return null;
     out.push({ ...g, at: from + k });
   }
-  countRuns(out);
-  if (cuts) for (const g of out) { g.count = 1; g.block = cuts.has(g.at); }   // the paragraph has counted them
-  return out;
+  const set = apart ? out : joinLetters(out, writer);
+  countRuns(set);
+  if (cuts) for (const g of set) { g.count = 1; g.block = cuts.has(g.at); }   // the paragraph has counted them
+  return set;
 }
 
 // The fewest extra piece starts that put every seen letter on its pen, as a
@@ -135,7 +152,7 @@ export function findEdits(glyphs, units, seen, u, dpi, most = 2, slack = EIGHTH)
         if (!done.has(to)) { done.add(to); layer.push([to, edits]); }
       }
       for (let k = i + 1; k <= Math.min(good, n - 1); k++)
-        if (!done.has(k)) { done.add(k); next.push([k, [...edits, k]]); }
+        if (!done.has(k) && !glyphs[k].part) { done.add(k); next.push([k, [...edits, k]]); }
     }
     layer = next;
   }
@@ -163,7 +180,7 @@ export function settleEdits(glyphs, units, seen, u, dpi, edits) {
   };
   for (let e = 0; e < settled.length; e++) {
     const lo = (settled[e - 1] ?? 0) + 1, hi = settled[e + 1] ?? glyphs.length, fits = [];
-    for (let k = lo; k < hi; k++) if (k === settled[e] || holds(settled.with(e, k))) fits.push(k);
+    for (let k = lo; k < hi; k++) if (k === settled[e] || (!glyphs[k].part && holds(settled.with(e, k)))) fits.push(k);
     settled[e] = fits.find(k => glyphs[k].c !== ' ' && glyphs[k - 1].c === ' ') ?? fits.find(k => glyphs[k].c === ' ') ?? settled[e];
   }
   return settled;
@@ -185,7 +202,8 @@ function textsOf(row, parts, writer, { ahead, cuts, opens, closes }) {
     const glyphs = lettersOf(row, from, to, writer, { ahead, cuts });
     if (!glyphs) return null;
     const seen = [];
-    for (const g of row.glyphs) if (g.i >= from && g.i < to) seen[g.i - from] = g.x;
+    // (of a ligature the page shows where it starts)
+    for (const g of row.glyphs) if (g.i >= from && g.i < to && !glyphs[g.i - from].part) seen[g.i - from] = g.x;
     texts.push({ from, to, lead: 0, trail: 0, glyphs, seen, letters: seen.filter(x => x !== undefined).length, blank: blankOf(glyphs.at(-1).run) });
   }
   const put = (t, side) => {
@@ -212,7 +230,7 @@ function textsOf(row, parts, writer, { ahead, cuts, opens, closes }) {
 function place(t, units, profile, { starts = null, most = 2, slack = EIGHTH } = {}) {
   const { dpi } = profile, unit = 72 / dpi, project = projectOf(profile), x = t.seen[t.lead], before = t.lead ? units[0] : 0;
   let best = null;
-  if (units.some(v => !(v > 0))) return null;                       // squeezed to nothing: no printer did that
+  if (units.some((v, i) => !(v > 0) && !t.glyphs[i].part)) return null;   // squeezed to nothing: no printer did that
   for (let u = Math.round(x / unit) - 2; u <= Math.round(x / unit) + 2; u++) {
     if (Math.abs(project(u) - x) > slack || (starts && !starts.includes(u))) continue;
     const edits = profile.pdf === 'word' ? findEdits(t.glyphs, units, t.seen, u - before, dpi, best ? best.edits.length : most, slack)
@@ -243,7 +261,7 @@ export function explainParts(row, parts, writer, options = {}) {
   const other = styles.size > 1 ? partsWith(row, parts, writer, options, true) : null;
   return other?.every(s => s.exact) ? other.map(s => ({ ...s, ahead: true })) : found;
 }
-function partsWith(row, parts, writer, { end = null, starts = null, most = 2, mode = null, cuts = null, broken = 1, opens = false, closes = false, slack = EIGHTH }, ahead) {
+function partsWith(row, parts, writer, { end = null, starts = null, most = 2, mode = null, cuts = null, broken = 1, opens = false, closes = false, slack = EIGHTH, margin = 0 }, ahead) {
   const texts = textsOf(row, parts, writer, { ahead, cuts, opens, closes });
   if (!texts) return null;
   const profile = WRITERS[writer], { dpi } = profile;
@@ -253,7 +271,7 @@ function partsWith(row, parts, writer, { end = null, starts = null, most = 2, mo
   const split = units => { let at = 0; return texts.map(t => units.slice(at, at += t.glyphs.length)); };
   // bars between two parts take what is left, in whole units; frac: what each is wider
   const bars = (placed, frac, fresh) => placed.map((s, k) => (k ? { ...s, bar: { size: Math.max(0, s.begins - placed[k - 1].ends + frac) * unit, lead: texts[k].lead, trail: texts[k - 1].trail, ...(fresh ? { fresh } : {}) } } : s));
-  if (end != null) return justifiedParts(texts, whole, split, bars, { end, unit, profile, mode, starts, most, broken, opens, closes, slack }) ?? texts.map(unread);
+  if (end != null) return justifiedParts(texts, whole, split, bars, { end, unit, profile, mode, starts, most, broken, opens, closes, slack, margin }) ?? texts.map(unread);
   const laid = split(layoutUnits(whole, gridOf(dpi)).s), placed = texts.map((t, k) => place(t, laid[k], profile, { starts: k ? null : starts, most, slack }));
   if (texts.length === 1) return [placed[0] ?? unread(texts[0])];
   if (placed.every(Boolean)) return bars(placed, .25, false);
@@ -264,11 +282,11 @@ function partsWith(row, parts, writer, { end = null, starts = null, most = 2, mo
 // A justified line: every blank is stretched alike, and what the bars take
 // is not known to better than the ink. Try the room they may take around
 // what the blanks between the words say.
-function justifiedParts(texts, whole, split, bars, { end, unit, profile, mode, starts, most, broken, opens, closes, slack }) {
+function justifiedParts(texts, whole, split, bars, { end, unit, profile, mode, starts, most, broken, opens, closes, slack, margin }) {
   const { dpi } = profile, x = texts[0].seen[texts[0].lead], shown = closes ? whole.length : lastShown(whole);
   if (!whole.slice(0, shown).some(g => g.c === ' ')) return null;
   // the blanks the line was broken at still count, and may move the last letters
-  const tail = !closes && !/[-\u2013\u2014]/.test(whole.at(-1).c) ? [...whole, ...Array(broken).fill({ ...whole.at(-1), ...texts.at(-1).blank })] : whole;
+  const tail = !closes && !(/[-\u2013\u2014]/.test(whole.at(-1).c) && whole.at(-2)?.c !== ' ') ? [...whole, ...Array(broken).fill({ ...whole.at(-1), ...texts.at(-1).blank })] : whole;
   const near = [-2, -1, 0, 1, 2].map(d => Math.round(x / unit) + d);
   // A printed line holds from its neighbour's unit nearly as often, a unit
   // more in its blanks: the start a hand would set first, then the nearest.
@@ -289,8 +307,16 @@ function justifiedParts(texts, whole, split, bars, { end, unit, profile, mode, s
         // the blank behind the bar is stretched like the others
         const wide = texts[0].lead ? [0, 1, -1, 2, -2].map(d => Math.round(texts[0].glyphs[0].a + share) + d) : [0];
         for (const w of wide) {
-          const units = lay(end / unit - u + w - frac), s = units && (!texts[0].lead || units[0] === w) && place(texts[0], units, profile, { starts: [u], most, slack });
-          if (s) return [opens ? { ...s, frac, blank: w } : s];
+          // Word measures the column from where the line starts, to a twip,
+          // and two or three twips come to one unit
+          const tried = new Set();
+          for (const from of texts[0].lead ? [u * unit] : twipsOf(u, dpi, margin)) {
+            const units = lay((end - from) / unit + w - frac), key = units?.join();
+            if (!units || tried.has(key)) continue;
+            tried.add(key);
+            const s = (!texts[0].lead || units[0] === w) && place(texts[0], units, profile, { starts: [u], most, slack });
+            if (s) return [opens ? { ...s, frac, blank: w } : s];
+          }
         }
       }
       continue;
@@ -369,7 +395,7 @@ const SURE = .02 * .75;                                   // room beyond a clean
 // the page says to a quarter of a pixel, so every twentieth of a point in there
 // gets a dozen rows. The same gap always gets the same ones.
 const EVERYDAY = 'eeeeetttaaaooiiinnnssshhrrddlluucmfwypgb';
-function fillers(room, unit, of, size, lead, trail) {
+function fillers(room, unit, of, size, lead, trail, whole = null) {
   const some = [...EVERYDAY].map(of).filter(Boolean), blank = of(' '), reach = .2 + unit / 2, bins = new Map();
   let seed = 20261222;
   const roll = n => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16) % n;
@@ -378,41 +404,52 @@ function fillers(room, unit, of, size, lead, trail) {
     let x = (lead + trail) * size(blank);
     while (x < room - reach) { const g = row.length > 1 && row.at(-1) !== blank && !roll(6) ? blank : some[roll(some.length)]; row.push(g); x += size(g); }
     if (x > room + reach) continue;
+    const made = trail ? [...row, blank] : row;
+    // (kerned, a row comes out a little narrower than its letters)
+    if (whole && Math.abs((x = whole(made)) - room) > reach) continue;
     const bin = Math.round((x - room) * 20), list = bins.get(bin) ?? bins.set(bin, []).get(bin);
-    if (list.length < 12) list.push(trail ? [...row, blank] : row);
+    if (list.length < 12) list.push(made);
   }
   return [...bins].sort((p, q) => Math.abs(p[0]) - Math.abs(q[0])).flatMap(([, rows]) => rows);
 }
-export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, mode = null, slack = EIGHTH, broken = 1 }) {
+export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, margin = 0, mode = null, slack = EIGHTH, broken = 1 }) {
   const profile = WRITERS[writer], { dpi } = profile, left = row.glyphs.slice(0, at), right = row.glyphs.slice(at), unit = dpi ? 72 / dpi : 0;
   if (!(left.length || right.length) || (!left.length && start == null) || (!right.length && edge == null) || row.whole === false) return null;
   const side = list => {
     if (!list.length) return { glyphs: [], seen: [] };
-    const from = list[0].i, glyphs = lettersOf(row, from, list.at(-1).i + 1, writer), seen = [];
+    const from = list[0].i, glyphs = lettersOf(row, from, list.at(-1).i + 1, writer, { apart: true }), seen = [];
     for (const g of list) seen[g.i - from] = g.x;
     return glyphs && { glyphs, seen };
   };
   const a = side(left), b = side(right), blank = letter(' ', run, writer), known = new Map();
   if (!a || !b || !blank) return null;
   const of = c => { if (!known.has(c)) { const g = letter(c, run, writer); known.set(c, g && !(g.b <= 0) ? { ...g, at: null, count: 1 } : null); } return known.get(c); };
+  // letters side by side are kerned with the hidden ones too, so the line is
+  // joined whole; own: the width of a text under the bar, with what it does to
+  // the letters on either side
+  const kerned = !!(run.kern || run.ligature), join = list => (kerned ? joinLetters(list, writer) : list);
+  const ownWide = (own, wide) => { if (!kerned) return sumOf(own.map(wide)); const p = a.glyphs.at(-1), n = b.glyphs[0], all = [...(p ? [p] : []), ...own, ...(n ? [n] : [])]; return sumOf(join(all).map(wide)) - (p ? wide(p) : 0) - (n ? wide(n) : 0); };
   const size = g => g.em * g.run.sizePt, project = dpi && projectOf(profile), grid = dpi && { ...gridOf(dpi), mode: mode ?? profile.mode };
   const last = a.glyphs.at(-1), final = b.glyphs.at(-1), begins = last ? a.seen.at(-1) + size(last) : start, room = (final ? b.seen[0] : edge) - begins, from = left.length ? a.seen[0] : start;
-  const units = !dpi ? [] : !left.length ? [toUnits(start, dpi)] : [0, -1, 1, -2, 2, -3, 3].map(d => Math.round(from / unit) + d).filter(u => Math.abs(project(u) - from) <= slack);
+  const units = !dpi ? [] : !left.length ? [placeUnits(dpi, margin, start - margin)] : [0, -1, 1, -2, 2, -3, 3].map(d => Math.round(from / unit) + d).filter(u => Math.abs(project(u) - from) <= slack);
   if ((dpi && !units.length) || !(room > 0)) return null;
+  // (a filled line's column is measured from where it starts, not from the unit it stands on)
+  const exact = new Map(units.map(u => [u, left.length ? twipsOf(u, dpi, margin)[0] : start]));
   const furthest = (pens, seen) => { let off = 0; for (let i = 0; i < pens.length; i++) if (seen[i] !== undefined && Math.abs(pens[i] - seen[i]) > Math.abs(off)) off = pens[i] - seen[i]; return off; };
   const worst = (glyphs, seen, s, u, state) => furthest(profile.pdf === 'word' ? stretchPens(glyphs, s, u, dpi, project) : printedPens(glyphs, s, u, profile, state), seen);
   // the line with these glyphs in the gap, from the start that suits it best;
   // null where it cannot be laid
   const lay = (own, filled) => {
-    const glyphs = [...a.glyphs, ...own, ...b.glyphs], seen = [...a.seen];
+    const glyphs = join([...a.glyphs, ...own, ...b.glyphs]), seen = [...a.seen];
     b.seen.forEach((x, i) => { seen[a.glyphs.length + own.length + i] = x; });
+    if (kerned) glyphs.forEach((g, i) => { if (g.part) seen[i] = undefined; });
     if (!dpi) return layPlain(glyphs, seen, filled);
     let best = null;
     for (const u of units) {
       let s;
-      try { s = filled ? justifyUnits([...glyphs, ...Array(broken).fill(blank)], edge / unit - u, { ...grid, end: glyphs.length }).s.slice(0, glyphs.length) : layoutUnits(glyphs, grid).s; } catch { continue; }
+      try { s = filled ? justifyUnits([...glyphs, ...Array(broken).fill(blank)], (edge - exact.get(u)) / unit, { ...grid, end: glyphs.length }).s.slice(0, glyphs.length) : layoutUnits(glyphs, grid).s; } catch { continue; }
       if (s.length < glyphs.length) s.push(glyphs.at(-1).b);
-      if (s.some(v => !(v > 0))) continue;
+      if (s.some((v, i) => !(v > 0) && !glyphs[i].part)) continue;
       const state = {}, tries = [worst(glyphs, seen, s, u, state)];
       if (profile.pdf === 'distiller' && state.first && Math.abs(tries[0]) > slack) for (const step of [-.1, .1]) tries.push(worst(glyphs, seen, s, u, { previous: { tc: state.first.tc + step, tw: 0, n: 2 } }));
       for (const t of tries) if (best == null || Math.abs(t) < Math.abs(best)) best = t;
@@ -428,13 +465,16 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
     for (let k = 0; k < 24; k++) { const p = lo + (hi - lo) / 3, q = hi - (hi - lo) / 3; if (Math.abs(off(p)) < Math.abs(off(q))) hi = q; else lo = p; }
     return off((lo + hi) / 2);
   };
-  const more = [a, b].flatMap(({ glyphs, seen }) => glyphs.flatMap((g, i) => (g.c === ' ' && seen[i - 1] != null && seen[i + 1] != null ? [seen[i + 1] - seen[i - 1] - size(glyphs[i - 1]) - size(g)] : []))).sort((p, q) => p - q);
+  // (measured against the letters as they are set: kerned, a line is some points
+  // narrower than its letters)
+  const set = [a, b].map(({ glyphs, seen }) => ({ glyphs: join(glyphs), seen }));
+  const more = set.flatMap(({ glyphs, seen }) => glyphs.flatMap((g, i) => (g.c === ' ' && seen[i - 1] != null && seen[i + 1] != null && !glyphs[i - 1].part ? [seen[i + 1] - seen[i - 1] - size(glyphs[i - 1]) - size(g)] : []))).sort((p, q) => p - q);
   // what every blank of a filled line is wider. Beside a bar that closes the
   // line that decides how wide the gap is: all of the line's blanks together
   // say it best
-  const inner = a.glyphs.filter(g => g.c === ' ').length, wider = !final && inner ? (a.seen.at(-1) - a.seen[0] - sumOf(a.glyphs.slice(0, -1).map(size))) / inner : more[more.length >> 1] ?? 0;
+  const inner = a.glyphs.filter(g => g.c === ' ').length, end = set[0].glyphs.findLastIndex(g => !g.part), wider = !final && inner ? (a.seen[end] - a.seen[0] - sumOf(set[0].glyphs.slice(0, end).map(size))) / inner : more[more.length >> 1] ?? 0;
   const share = filled => (filled ? wider : 0), stretched = filled => g => size(g) + (g.c === ' ' ? share(filled) : 0);
-  const holds = filled => fillers(room, unit, of, stretched(filled), left.length ? 1 : 0, final ? 1 : 0).some(own => { const off = lay(own, filled); return off != null && Math.abs(off) <= slack + SURE; });
+  const holds = filled => fillers(room, unit, of, stretched(filled), left.length ? 1 : 0, final ? 1 : 0, kerned && (own => ownWide(own, stretched(filled)))).some(own => { const off = lay(own, filled); return off != null && Math.abs(off) <= slack + SURE; });
   const reaches = final && edge != null && Math.abs(right.at(-1).x + size(final) - edge) < 1.2;
   // a line whose blanks are as the font has them is not filled, whatever its
   // paragraph says: the grid alone moves a line's end by less than half a point
@@ -447,7 +487,7 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
     const blanks = own.filter(g => g.c === ' ').length;
     let best = null;
     for (const filled of ways) {
-      const wide = sumOf(own.map(stretched(filled))) - room;
+      const wide = ownWide(own, stretched(filled)) - room;
       // further off than any grid moves a letter: nothing to lay
       const far = Math.abs(wide) > 3 * unit + .3 + (filled ? .15 * blanks + .3 : 0), laid = far ? null : lay(own, filled);
       // (a text too wide for the end of a line pushes the letters before it back)
@@ -467,12 +507,16 @@ function drift(at, profile) {
   return Math.abs(off / n);
 }
 
+// No grid: the stated width of a letter, and what it is kerned by.
+const plainWidth = g => (g.w / 1000 + (g.kerned ?? 0)) * g.run.sizePt;
+
 // No grid: where the letters of a line stand that starts at x, and, where end
 // is given, is filled up to it.
 export function plainPens(glyphs, x, end = null) {
-  const own = glyphs.map(g => g.w * g.run.sizePt / 1000), blanks = glyphs.filter(g => g.c === ' ').length;
+  const own = glyphs.map(plainWidth), blanks = glyphs.filter(g => g.c === ' ').length;
   const share = end != null && blanks ? (end - x - sumOf(own)) / blanks : 0;
-  return own.map((w, i) => { const at = x; x += w + (glyphs[i].c === ' ' ? share : 0); return at; });
+  let head = x;
+  return own.map((w, i) => { if (!glyphs[i].part) head = x; x += w + (glyphs[i].c === ' ' ? share : 0); return head; });
 }
 
 // No grid: stated widths from a start that may lie anywhere, and on a
@@ -482,7 +526,7 @@ function exactStretch(glyphs, seen, letters, { from, to, justified }) {
   for (let i = 0, x = 0, n = 0; i < glyphs.length; i++) {
     place.push(x);
     count.push(n);
-    x += glyphs[i].w * glyphs[i].run.sizePt / 1000;
+    x += plainWidth(glyphs[i]);
     if (glyphs[i].c === ' ') n++;
   }
   const window = share => {
@@ -507,7 +551,7 @@ function exactStretch(glyphs, seen, letters, { from, to, justified }) {
   }
   return w.room < 0 ? { from, to, letters, exact: false }
     : { from, to, letters, x: (w.lo + w.hi) / 2, lo: w.lo, hi: w.hi, share: w.share, edits: [], glyphs, seen, exact: true,
-      length: place.at(-1) + w.share * count.at(-1) + glyphs.at(-1).w * glyphs.at(-1).run.sizePt / 1000 };
+      length: place.at(-1) + w.share * count.at(-1) + plainWidth(glyphs.at(-1)) };
 }
 
 // Where a row falls apart: at a bar, at a gap wider than blanks make it, and
@@ -535,15 +579,16 @@ export function stretchesOf(row, wide = 3) {
 
 // The whole row. Where a stretch does not come back in one, its widest gap
 // may be a tab the reader counted as a blank or two: try it cut there.
-// start: where the line starts, points, when its paragraph says so. broken:
-// the blanks a filled line was broken at.
-export function explainRow(row, writer, { end = null, start = null, most = 2, mode = null, cuts = null, broken = 1, slack = EIGHTH } = {}) {
+// start: the printer unit the line starts at, when its paragraph says so.
+// margin: the page's, points, once it is known: an indent counts from there.
+// broken: the blanks a filled line was broken at.
+export function explainRow(row, writer, { end = null, start = null, margin = 0, most = 2, mode = null, cuts = null, broken = 1, slack = EIGHTH } = {}) {
   const parts = stretchesOf(row), groups = [], stretches = [], bars = row.bars || [];
   for (const [from, to, after] of parts) if (after === 'bar') groups.at(-1).parts.push([from, to]); else groups.push({ after, parts: [[from, to]] });
   const opens = bars.some(([x0]) => x0 < row.glyphs[0].x), closes = bars.some(([, x1]) => x1 > row.glyphs.at(-1).x);
   for (const [n, group] of groups.entries()) {
-    const last = n === groups.length - 1, options = { most, mode, cuts, broken, slack, end: last ? end : null, opens: !n && opens, closes: last && closes,
-      starts: !n && start != null && !opens && WRITERS[writer].dpi ? [toUnits(start, WRITERS[writer].dpi)] : null };
+    const last = n === groups.length - 1, options = { most, mode, cuts, broken, slack, margin, end: last ? end : null, opens: !n && opens, closes: last && closes,
+      starts: !n && start != null && !opens && WRITERS[writer].dpi ? [start] : null };
     let found = explainParts(row, group.parts, writer, options);
     if (!found) return null;
     if (group.parts.length === 1 && !found[0].exact && !(last && end != null)) {
@@ -578,17 +623,31 @@ export const settle = (rows, place) => (!place ? rows : rows.map(r => ({ ...r, g
 // A place in twips, Word's own unit: the likeliest a hand would type, among
 // those that come to the same printer unit, or without a grid to within the
 // little that is not known.
-const STEPS = [360, 180, 72, 36, 20, 10, 5, 2, 1];
-export function likelyTwips(x, writer, slack = 0) {
-  const { dpi } = WRITERS[writer], u = dpi && Math.round(x * dpi / 72);
+// Rulers count in inches or in centimetres: a quarter and an eighth of an inch,
+// half and a quarter of a centimetre (283.46 and 141.73 twips), a millimetre.
+const CM = 1440 / 2.54;
+export const STEPS = [360, CM / 2, 180, CM / 4, 72, CM / 10, 36, 20, 10, 5, 2, 1];
+export const onStep = (twips, step) => Math.round(Math.round(twips / step) * step);
+// from: where the ruler starts, points: people set an indent from the margin,
+// and a first line's (inner) from the paragraph's own.
+export const likelyTwips = (x, writer, slack = 0, from = 0, inner = 0) => likelyAt(x, WRITERS[writer].dpi, slack, from, inner);
+function likelyAt(x, dpi, slack = 0, from = 0, inner = 0) {
+  const u = dpi && Math.round(x * dpi / 72), ruler = from + inner;
   for (const step of STEPS) {
-    const near = Math.round(x * 20 / step) * step;
-    if (dpi ? toUnits(near / 20, dpi) === u : Math.abs(near / 20 - x) <= slack + 1e-6) return near;
+    const near = onStep((x - ruler) * 20, step);
+    if (dpi ? placeUnits(dpi, from, inner, near / 20) === u : Math.abs(ruler + near / 20 - x) <= slack + 1e-6) return near;
   }
-  return Math.round(x * 20);
+  return Math.round((x - ruler) * 20);
 }
-const likelyStep = (x, dpi) => STEPS.find(step => toUnits(Math.round(x * 20 / step) * step / 20, dpi) === Math.round(x * dpi / 72)) ?? 0;
-export const startTwips = (stretch, writer) => likelyTwips(stretch.x, writer, WRITERS[writer].dpi ? 0 : (stretch.hi - stretch.lo) / 2);
+// The places a line may start at that come to this unit, the likeliest first,
+// points. With an indent they reach up to a unit either way.
+function twipsOf(u, dpi, margin = 0) {
+  const m = Math.round(margin * 20), list = [], per = 1440 / dpi, first = m + likelyAt(u * 72 / dpi, dpi, 0, m / 20), on = t => placeUnits(dpi, m / 20, (t - m) / 20) === u;
+  for (let t = Math.floor((u - 1) * per); t <= Math.ceil((u + 1) * per); t++) if (t !== first && on(t)) list.push(t / 20);
+  return on(first) ? [first / 20, ...list] : list.length ? list : [u * 72 / dpi];
+}
+const likelyStep = (x, dpi) => STEPS.find(step => toUnits(onStep(x * 20, step) / 20, dpi) === Math.round(x * dpi / 72)) ?? 0;
+export const startTwips = (stretch, writer, from = 0) => likelyTwips(stretch.x, writer, WRITERS[writer].dpi ? 0 : (stretch.hi - stretch.lo) / 2, from);
 
 // ── from a read page ──
 

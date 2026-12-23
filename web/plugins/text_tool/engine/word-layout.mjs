@@ -13,7 +13,11 @@ export const referenceScale = unitsPerPoint * 0.12;
 // letter seen was further off than 4.5, so what happens there is not known.
 // even: a letter whose end is put on the nearest unit, without starting the
 // count again (the last one before a picture in the line).
-export function layoutUnits(glyphs, { limit = 1024, tolerance = 1.5, scale = referenceScale, deviceCuts = false } = {}) {
+// part: a letter drawn by the ligature before it. It keeps its place in the
+// list and takes no room; the ligature is laid as the one glyph it is.
+export function layoutUnits(glyphs, options = {}) {
+  if (glyphs.some(g => g.part)) return aroundParts(glyphs, solid => layoutUnits(solid, options));
+  const { limit = 1024, tolerance = 1.5, scale = referenceScale, deviceCuts = false } = options;
   const s = [], cuts = [];
   for (let i = 0; i < glyphs.length;) {
     let j = i, width = 0, reference = 0, pen = 0;
@@ -42,13 +46,30 @@ export function layoutUnits(glyphs, { limit = 1024, tolerance = 1.5, scale = ref
   return { s, cuts };
 }
 
+function aroundParts(glyphs, lay) {
+  const at = glyphs.flatMap((g, i) => (g.part ? [] : [i])), { s, cuts, ...rest } = lay(at.map(i => glyphs[i])), all = glyphs.map(() => 0);
+  s.forEach((v, k) => { all[at[k]] = v; });
+  return { ...rest, s: all, cuts: cuts.map(k => at[k] ?? glyphs.length) };
+}
+
 // A half-point size times an advance in 2048ths of an em is an integer
 // number of 1/4096 points. Older modes give the remainder to the first
 // spaces. Mode 15 truncates each cumulative share (even when shrinking).
+// Where the blanks of a line differ in width (mixed sizes, a kerned blank), it
+// shares by width as long as each grows by half its own at most, and what is
+// left beyond that alike.
 // Inputs are unscaled 1/600 inch units. Include the trailing blank if present.
 // The returned advances end at the last printable glyph, or at options.end
 // where a picture behind the last blank ends the line.
 export function justifyUnits(glyphs, column, options = {}) {
+  if (glyphs.some(g => g.part)) {
+    const end = options.end == null ? null : glyphs.slice(0, options.end).filter(g => !g.part).length;
+    const laid = aroundParts(glyphs, solid => justifyUnits(solid, column, { ...options, end }));
+    let shown = options.end ?? glyphs.length;
+    while (options.end == null && shown && glyphs[shown - 1].c === ' ') shown--;
+    laid.s.length = shown;
+    return laid;
+  }
   const scale = options.scale ?? referenceScale;
   let end = options.end ?? glyphs.length;
   while (options.end == null && end && glyphs[end - 1].c === ' ') end--;
@@ -59,12 +80,13 @@ export function justifyUnits(glyphs, column, options = {}) {
   const width = Math.round(column * grid);
   const slack = width - Math.round(body.reduce((sum, g) => sum + g.a, 0) * grid);
   const share = Math.trunc(slack / spaces), remainder = slack % spaces;
+  const blank = body.find(g => g.c === ' ').a, byWidth = body.every(g => g.c !== ' ' || g.a === blank) ? null : sharesByWidth(body, slack, spaces, grid);
   let index = 0, distributed = 0;
   const adjusted = glyphs.map((g, i) => {
     if (i >= end || g.c !== ' ') return g;
     index++;
     const increment = (options.mode ?? 15) >= 15
-      ? Math.trunc(slack * index / spaces) - distributed
+      ? (byWidth ? byWidth[index - 1] : Math.trunc(slack * index / spaces)) - distributed
       : share + (index <= Math.abs(remainder) ? Math.sign(remainder) : 0);
     distributed += increment;
     const extra = increment / grid;
@@ -82,13 +104,40 @@ export function justifyUnits(glyphs, column, options = {}) {
   return { s, cuts: cuts.filter(i => i <= end), extra: slack / spaces / grid, delta };
 }
 
+// What the first blank of a line grows by, the first two, and so on, where
+// they are not all of one width.
+function sharesByWidth(body, slack, spaces, grid) {
+  const wide = body.filter(g => g.c === ' ').map(g => Math.round(g.a * grid)), full = wide.reduce((sum, w) => sum + w, 0);
+  const byWidth = Math.min(slack, wide.reduce((sum, w) => sum + Math.round(w / 2), 0)), alike = slack - byWidth;
+  let passed = 0;
+  return wide.map((w, k) => Math.trunc((byWidth * (passed += w) * spaces + alike * (k + 1) * full) / (full * spaces)));
+}
+
+// Does a justified line take the next word by shrinking its blanks? Since
+// Word 2013 (mode 15) it may. In 1/4096 pt, Word's own unit, whole numbers:
+//   need    what the line lacks with the word
+//   spare   what it has left without it
+//   blanks  the widths of the blanks it would have with the word: those
+//           before it, the ones it follows on included
+//   inner   how many of them stay inside the line without it
+// A blank gives up to a quarter of its width. What of that would be used is
+// held against half of what the blanks would be stretched without the word,
+// both in whole thousandths; a tie takes the word. Read off 260 columns set one
+// twip apart around the tipping point and 140 made so that every other reading
+// of the rule (exact, other steps, other roundings, counting the blanks rather
+// than their widths) gives another answer on some: none is wrong
+// (recto-eval, probes/word/BREAKS.md).
+export function takesWord(need, spare, blanks, inner) {
+  const most = blanks.reduce((sum, w) => sum + Math.round(w / 4), 0), half = blanks.slice(0, inner).reduce((sum, w) => sum + Math.round(w / 2), 0);
+  if (!(need <= most) || !most) return false;
+  return !half || Math.floor(1000 * need / most) <= Math.floor(1000 * spare / half);
+}
+
 // Break an unkerned, single-style justified paragraph. All widths are
-// design widths in the same units (no device conversion or TJ lag).
-// Mode 15 can take the next word when each blank shrinks by at most
-// one quarter, and that costs less than half the stretch per blank
-// needed to leave the word out. Cross products avoid a
-// division at the decision. A long unbreakable word is outside the model.
-export function wrapWords(widths, space, bodyColumn, { mode = 15, firstColumn = bodyColumn } = {}) {
+// design widths in the same units (no device conversion or TJ lag). point: how
+// many of them make a point, for takesWord's whole numbers; left out, nothing
+// is rounded. A long unbreakable word is outside the model.
+export function wrapWords(widths, space, bodyColumn, { mode = 15, firstColumn = bodyColumn, point = null } = {}) {
   if (![firstColumn, bodyColumn, space, ...widths].every(v => Number.isFinite(v) && v > 0))
     throw Error('Expected positive finite widths');
   const lines = [];
@@ -100,9 +149,8 @@ export function wrapWords(widths, space, bodyColumn, { mode = 15, firstColumn = 
       used += space + widths[end++];
     const blanks = end - start - 1;
     if (mode >= 15 && end < widths.length) {
-      const spare = column - used, need = space + widths[end] - spare;
-      if (4 * need <= space * (blanks + 1) && 2 * need * blanks < spare * (blanks + 1))
-        used += space + widths[end++];
+      const spare = column - used, need = space + widths[end] - spare, fine = v => Math.round(v * (point ? 4096 / point : 2 ** 24 / space));
+      if (takesWord(fine(need), fine(spare), Array(blanks + 1).fill(fine(space)), blanks)) used += space + widths[end++];
     }
     lines.push({ start, end, compressed: used > column });
     start = end;

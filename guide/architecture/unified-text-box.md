@@ -59,6 +59,10 @@ a `<foreignObject>` of its group; it is never pixel-rendered and has no `baseCha
 Double-click edits it in place (`story-edit.js`). Artistic text sizes `box.w` / `box.h` to its
 text; a frame keeps them and reflows. See [Artistic and Frame Text](../frontend/artistic-and-frame-text.md).
 
+A box read from a PDF's own text also has `statedPt`: the size the file states, before `sizePt`
+was snapped to the sizes of the document. Word writes 10.56 for 10.5 pt, and whoever lays the
+text again needs to know that. It is null on every other box.
+
 ## Rendering Pipeline
 
 ```

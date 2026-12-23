@@ -350,14 +350,46 @@
 
     // The Word model positions unshaped glyphs. Only use the requested
     // face, and only when the PDF writer can embed the same TrueType file.
+    //   → advance(c), a letter's width in ems, with what the face says of
+    //     letters side by side, as Word reads it, ems too:
+    //       advance.kern(a, b)        what b stands further from a than a is wide
+    //       advance.openKern(a, b)    the same where ligatures are on as well
+    //       advance.ligature(text, i) { n, em }: n letters from i on are one
+    //                                 glyph; null: they are not
+    //     a, b: one letter each, or the letters of a ligature.
+    // With kerning alone Word takes the pairs HarfBuzz takes. With ligatures on
+    // it goes by OpenType: a face whose GPOS kerns any script at all is then
+    // kerned by GPOS only, so Tahoma, which kerns Arabic there and Latin in the
+    // old table, is not (measured on Word 365's files, 9 faces).
     async function wordFace(request) {
       const file = resolve(request.family, request.bold, request.italic);
       if (!file || !/\.ttf$/i.test(file) || faceOf(file, request).substitute) return null;
-      const { font, upem } = await face(file);
-      return c => {
-        const gid = font.glyph(c.codePointAt(0));
-        return gid ? font.glyphHAdvance(gid) / upem : null;
-      };
+      const rec = await face(file), { font, upem } = rec;
+      if (!rec.word) {
+        const total = (text, options) => { const { glyphs } = shape(rec, text, options); return { n: glyphs.length, units: glyphs.reduce((sum, g) => sum + g.advance, 0) }; };
+        const kept = (map, key, make) => { if (!map.has(key)) map.set(key, make()); return map.get(key); };
+        const pairs = new Map(), openPairs = new Map(), joined = new Map();
+        const advance = c => {
+          const gid = font.glyph(c.codePointAt(0));
+          return gid ? font.glyphHAdvance(gid) / upem : null;
+        };
+        const between = (a, b, plain) => {
+          const on = total(a + b, { kern: true, plain }), off = total(a + b, { kern: false, plain });
+          return on.n === off.n ? (on.units - off.units) / upem : 0;
+        };
+        const openKerned = !rec.kernTable.length || rec.hbFace.getTableScriptTags('GPOS').every((_, i) => !rec.hbFace.getLanguageFeatureTags('GPOS', i, 0xFFFF).includes('kern'));
+        advance.kern = (a, b) => kept(pairs, `${a}|${b}`, () => between(a, b, true));
+        advance.openKern = (a, b) => kept(openPairs, `${a}|${b}`, () => (openKerned || gposKerns(rec.hbFace, 'latn') ? between(a, b, false) : 0));
+        const glyphOf = letters => kept(joined, letters, () => { const g = total(letters, { kern: false }); return g.n === 1 ? g.units / upem : null; });
+        advance.ligature = (text, i) => {
+          const [a, b, c] = [text[i], text[i + 1], text[i + 2]];
+          if (!b || !/\p{L}/u.test(a) || !/\p{L}/u.test(b)) return null;
+          const two = glyphOf(a + b), three = c && (two != null || a + b === 'ff') ? glyphOf(a + b + c) : null;
+          return three != null ? { n: 3, em: three } : two != null ? { n: 2, em: two } : null;
+        };
+        rec.word = advance;
+      }
+      return rec.word;
     }
 
     return { widths, fontMetrics, faceMetrics, wordFace, resolve };

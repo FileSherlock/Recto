@@ -138,6 +138,9 @@
     keepTogether: false,
     preventWidows: false,
     preventOrphans: false,
+    // Lines the paragraph is known to have (texts), for the Word layouts: one
+    // that stands at a line's start, whole, ends where it is known to end
+    knownLines: null,
     // Tab stops
     defaultTabs: 36,          // pt between the default tab stops
     tabs: [],                 // [{ pos: pt, align: TAB_ALIGNS, leader: '' }]

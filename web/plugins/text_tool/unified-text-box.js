@@ -59,6 +59,9 @@ class UnifiedTextBox {
     // to image px exactly once, at SVG render time (GEO.docPtToPx in
     // svg-renderer.js). There is no separate px field.
     this.sizePt = data.sizePt || 12;
+    // The size the PDF states for its own text, where sizePt was snapped to
+    // the document's (10.56 for 10.5 pt written by Word); null otherwise.
+    this.statedPt = data.statedPt || null;
     this.bold = data.bold || false;
     this.italic = data.italic || false;
     this.underline = data.underline || false;
@@ -209,6 +212,7 @@ function spanToUnified(span) {
     x: span.x, y: span.y, w: span.w, h: span.h,
     fontFamily: normUtbFont(font) || 'Times New Roman',
     sizePt: span.sizePt || span.fontSize || 12,
+    statedPt: span.statedPt || null,
     bold: isBold,
     italic: isItalic,
     letterSpacing: parseFloat(span.letterSpacing) || 0,

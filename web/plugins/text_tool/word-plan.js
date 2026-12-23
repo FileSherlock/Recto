@@ -16,14 +16,17 @@
   // What of a run these layouts know: its face, its look, and where it came from.
   const BASIC = new Set(['fontFamily', 'sizePt', 'bold', 'italic', 'color', 'opacity',
     'underline', 'strike', 'leadingOverride', 'autoKern', 'lang', 'seam', 'gap']);
+  // Word's own new documents are kerned and use the font's standard ligatures;
+  // its layouts do both, old Word through Distiller neither.
+  const LIGATURES = new Set(['ot_liga', 'ot_clig']);
   // Letters that join, stack or run from the right are the shaper's business.
   const SHAPED = /[\u0300-\u036f\u0590-\u08ff\u0900-\u0dff\u200c-\u200f\ud800-\udfff\ufb1d-\ufdff\ufe00-\ufe0f\ufe70-\ufefc]/;
 
   // Why the layout cannot lay this paragraph, or null.
   function refusal(para, layout) {
-    const pa = SC.paraOf(para.attrs);
-    if (para.runs.some(r => SC.charOf(r.attrs).autoKern || Object.keys(r.attrs).some(k => !BASIC.has(k))))
-      return 'Use plain, unkerned text.';
+    const pa = SC.paraOf(para.attrs), old = layout === 'distiller', known = k => BASIC.has(k) || (!old && LIGATURES.has(k));
+    if (para.runs.some(r => (old && SC.charOf(r.attrs).autoKern) || Object.keys(r.attrs).some(k => !known(k))))
+      return old ? 'Use plain, unkerned text.' : 'Use plain text.';
     if (pa.list !== 'none' || pa.hyphenate || pa.dropLines || pa.wordSpacing !== 100 || pa.letterSpacing)
       return 'Use default spacing without lists, drop caps or hyphenation.';
     if (layout === 'distiller') return para.runs.length > 1 ? 'Use one plain, unkerned style per paragraph.' : null;
@@ -39,16 +42,19 @@
   }
 
   // A paragraph for layParagraph. advanceOf(attributes) → the width of a
-  // character in ems, by the face itself. A story's tab stops count from the
-  // paragraph's left edge, Word's from the margin.
+  // character in ems, by the face itself, with what the face says of letters
+  // side by side (shaping.js, wordFace). A character it lacks is drawn by
+  // another face: half an em. A story's tab stops count from the paragraph's
+  // left edge, Word's from the margin.
   function paragraphOf(para, advanceOf) {
     const pa = SC.paraOf(para.attrs);
     return {
-      align: pa.align, left: pa.leftIndent, right: pa.rightIndent, first: pa.firstIndent,
+      align: pa.align, known: pa.knownLines, left: pa.leftIndent, right: pa.rightIndent, first: pa.firstIndent,
       tabs: (pa.tabs || []).map(t => ({ at: t.pos + pa.leftIndent, align: t.align || 'left' })),
       runs: para.runs.filter(r => r.text).map(r => {
-        const a = SC.charOf(r.attrs);
-        return { text: r.text, family: a.fontFamily, bold: !!a.bold, italic: !!a.italic, sizePt: a.sizePt, advance: advanceOf(a),
+        const a = SC.charOf(r.attrs), face = advanceOf(a);
+        return { text: r.text, family: a.fontFamily, bold: !!a.bold, italic: !!a.italic, sizePt: a.sizePt, advance: face && (c => face(c) ?? .5),
+          ...(a.autoKern && face?.kern ? { kern: a.ot_liga ? face.openKern : face.kern } : {}), ...(a.ot_liga && face?.ligature ? { ligature: face.ligature } : {}),
           underline: a.underline !== 'none', color: a.color, ...(a.seam ? { edit: a.seam } : {}), ...(a.gap != null ? { gap: a.gap } : {}) };
       }),
     };
@@ -58,9 +64,10 @@
   // to the inch, 11.04 pt.
   const writtenSize = (sizePt, dpi) => (dpi ? Math.round(sizePt * dpi / 72) * 72 / dpi : sizePt);
 
-  // The lines as they are drawn: { text, offset, pens, right, wrapped, parts },
-  // parts: { from, to, a, sizePt } within the line, one per run on it.
-  // wrapped: the last character is the blank or hyphen the line broke at.
+  // The lines as they are drawn: { text, offset, pens, right, wrapped, parts,
+  // ligatures }, parts: { from, to, a, sizePt } within the line, one per run on
+  // it. wrapped: the last character is the blank or hyphen the line broke at.
+  // ligatures: [[from, to]] within the line, letters the font draws as one.
   function linesOf(para, laid, dpi) {
     const text = SC.paraText(para), runs = [];
     let at = 0;
@@ -69,7 +76,7 @@
       const parts = runs.filter(r => r.from < line.to && r.to > line.from)
         .map(r => ({ from: Math.max(r.from, line.from) - line.from, to: Math.min(r.to, line.to) - line.from, a: r.a, sizePt: writtenSize(r.a.sizePt, dpi) }));
       if (!parts.length) { const { a } = runs.at(-1); parts.push({ from: 0, to: 0, a, sizePt: writtenSize(a.sizePt, dpi) }); }
-      return { text: text.slice(line.from, line.to), offset: line.from, pens: line.pens, right: line.right, wrapped: line.wrapped, parts };
+      return { text: text.slice(line.from, line.to), offset: line.from, pens: line.pens, right: line.right, wrapped: line.wrapped, parts, ligatures: line.ligatures || [] };
     });
   }
 

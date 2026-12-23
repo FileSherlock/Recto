@@ -42,6 +42,16 @@
   }
   const ask = async message => (await engine())(message);
 
+  // What the page's fonts say of the letters side by side in these rows (or
+  // texts, [{ text, run }]), for the worker. Only asked where the plain widths
+  // leave lines open: the font files are not small.
+  async function facesOf(rows, texts = []) {
+    if (typeof Shaping === 'undefined' || !Shaping.wordFace) return null;
+    const all = [...WP.textsOf(rows), ...texts], known = new Map();
+    for (const { run } of all) { const key = [run.family, run.bold, run.italic].join('|'); if (!known.has(key)) known.set(key, await Shaping.wordFace({ family: run.family, bold: !!run.bold, italic: !!run.italic }).catch(() => null)); }
+    return WP.pairsOf(all, run => known.get([run.family, run.bold, run.italic].join('|')));
+  }
+
   // ── looking ──
 
   // One page as the engine's rows, or null: no text on it (yet).
@@ -58,6 +68,7 @@
   async function lookAll() {
     const seq = ++ws.seq;
     ws.found = null;
+    ws.fonts = false;
     ws.pages.clear();
     if (typeof utbState === 'undefined' || !state.numPages) return sync();
     const numbers = withText(), sample = numbers.length <= SAMPLE ? numbers : Array.from({ length: SAMPLE }, (_, k) => numbers[Math.floor(k * numbers.length / SAMPLE)]);
@@ -67,8 +78,17 @@
       const read = new Map();
       for (const n of sample) { const r = await rowsFor(n); if (!live(seq)) return; if (r?.rows.length) read.set(n, r); }
       if (!read.size) return;
-      const found = await ask({ type: 'look', pages: [...read.values()].map(({ w, h, rows }) => ({ w, h, rows })) });
+      const pages = [...read.values()].map(({ w, h, rows }) => ({ w, h, rows }));
+      let found = await ask({ type: 'look', pages });
       if (!live(seq)) return;
+      // not all lines came back, or by today's Word only: is it kerned, as
+      // Word's new documents are? (An older one, or a converter's, is not.)
+      if (found.why !== 'mail' && found.why !== 'size' && !(found.writer && (found.share >= .9 || !/^word/.test(found.writer)))) {
+        const faces = await facesOf(pages.flatMap(p => p.rows));
+        ws.fonts = !!faces;
+        if (faces) found = await ask({ type: 'look', pages, faces });
+        if (!live(seq)) return;
+      }
       ws.found = found;
       sync();
       if (found.source === 'word') for (const n of numbers) { await recover(n, seq, read.get(n)); if (!live(seq)) return; }
@@ -82,7 +102,7 @@
   async function recover(n, seq, read = null) {
     read ??= await rowsFor(n);
     if (!live(seq) || !read?.rows.length || read.w !== 816 || read.h !== 1056) return;
-    const page = await ask({ type: 'page', page: n, rows: read.rows });
+    const faces = ws.fonts ? await facesOf(read.rows) : null, page = await ask({ type: 'page', page: n, rows: read.rows, ...(faces ? { faces } : {}) });
     if (!live(seq)) return;
     ws.pages.set(n, { ...page, rows: read.rows.map(({ y }) => ({ y })), refs: read.refs });
     for (const { box, laidCharX } of WP.placesOf(page, read.refs)) {
@@ -111,7 +131,8 @@
     await ws.looking;
     const seq = ws.seq, read = ws.found?.writer ? await rowsFor(bar.page) : null, at = read && WP.rowAround(read, bar, left, right);
     if (!at || !live(seq)) return null;
-    const got = await ask({ type: 'try', page: bar.page, index: at.index, row: at.row, at: at.at, texts, run: { ...run, family: WP.familyOf(run.family) } });
+    const own = { ...run, family: WP.familyOf(run.family) }, faces = ws.fonts ? await facesOf([at.row], texts.map(text => ({ text, run: own }))) : null;
+    const got = await ask({ type: 'try', page: bar.page, index: at.index, row: at.row, at: at.at, texts, run: own, ...(faces ? { faces } : {}) });
     if (!got || !live(seq)) return null;
     const writer = WP.WRITER[ws.found.writer] || ws.found.writer;
     return got.why ? { writer, why: got.why } : { writer, filled: got.filled, far: got.far, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };

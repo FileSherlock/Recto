@@ -231,11 +231,13 @@
       for (const part of line.parts) {
         const run = el('span', 'tt-run');
         run.style.cssText = cssOf(part);
-        for (let i = part.from; i < part.to; i++) {
-          const c = line.text[i], lf = leaf(c, line.offset + i, c === '\t' ? 'tt-leaf tt-word-tab' : 'tt-leaf');
+        for (let i = part.from, next; i < part.to; i = next) {
+          // a ligature is one leaf, so that the font can draw it
+          next = line.ligatures?.find(([from]) => from === i)?.[1] ?? i + 1;
+          const c = line.text.slice(i, next), lf = leaf(c, line.offset + i, c === '\t' ? 'tt-leaf tt-word-tab' : 'tt-leaf');
           const soft = i === line.text.length - 1 && (c === SC.LINE_BREAK || (line.wrapped && c === ' '));
           if (soft) lf.classList.add('tt-wrap-space');
-          lf.style.width = (soft ? 0 : px(line.pens[i + 1] ?? line.right) - px(line.pens[i])) + 'px';
+          lf.style.width = (soft ? 0 : px(line.pens[next] ?? line.right) - px(line.pens[i])) + 'px';
           if (c === '\t') {
             const { text } = WordPlan.leaderDots(para, line, part, i, origin, WordStory.advanceOf);
             if (text) lf.dataset.leader = text;

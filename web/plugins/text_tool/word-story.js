@@ -15,7 +15,9 @@
       const request = { family: a.fontFamily, bold: a.bold, italic: a.italic };
       const entry = {};
       engine ??= import(new URL(assetURL('plugins/text_tool/engine/word-text.mjs'), document.baseURI).href);
-      entry.ready = Promise.all([engine, Shaping.wordFace(request)])
+      // a face that is not here is drawn in Times New Roman, and laid by it
+      const substitute = () => Shaping.wordFace({ ...request, family: 'Times New Roman' }).then(advance => { entry.missing = !!advance; return advance; });
+      entry.ready = Promise.all([engine, Shaping.wordFace(request).then(advance => advance ?? substitute())])
         .then(([mod, advance]) => { entry.engine = mod; entry.advance = advance; })
         .catch(() => { entry.error = true; });
       faces.set(id, entry);
@@ -90,7 +92,8 @@
         : WP.linesOf(para, result, WRITERS[layout].dpi);
       paragraphs.push({ lines, origin: origin + pa.leftIndent });
     }
-    return report(box, messageOf(layout, frame, fixed, estimated, uncalibrated), paragraphs);
+    const missing = ready.some(f => f.missing);
+    return report(box, missing && layout !== 'distiller' ? 'A font of this text is not installed: lines may break elsewhere.' : messageOf(layout, frame, fixed, estimated, uncalibrated), paragraphs);
   }
 
   const GRID = { word: 'Word spacing at 600 dpi.', classic: 'Classic letter widths at 600 dpi.', 'word-1200': 'Word spacing at 1200 dpi.', 'classic-1200': 'Classic letter widths at 1200 dpi.',
@@ -105,7 +108,7 @@
   }
 
   function note(box, mode) {
-    const hint = mode === 'distiller' ? 'Times New Roman, Arial or Courier New, 8 to 14 pt. Best with regular 12 pt Times New Roman.' : 'Plain, unkerned text.';
+    const hint = mode === 'distiller' ? 'Times New Roman, Arial or Courier New, 8 to 14 pt. Best with regular 12 pt Times New Roman.' : 'Plain text, kerned or not.';
     return 'Experimental · ' + (messages.get(box) || hint);
   }
 

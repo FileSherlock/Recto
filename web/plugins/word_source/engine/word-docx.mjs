@@ -13,8 +13,13 @@
 //                 tabs: [{ at, kind, leader }]   kind: left (default), center,
 //                                        right, decimal; leader: '.' for dots
 //                 newPage                starts a page
+//                 filled                 a justified one's last line is filled
+//                                        too: the paragraph went on beyond the
+//                                        page. Word fills a line ended by hand,
+//                                        which leaves an empty one below
 //                 runs }
 //   run         { text, family, size, bold, italic, underline, color,
+//                 kern, ligatures        letters kerned, the font's ligatures used
 //                 spacing                extra space per letter, twips
 //                 edit                   any number: see below }
 //   in a text   \t is a tab, \n a line break. A run { bar: 32.25 } is a
@@ -28,6 +33,7 @@
 // starts on the layout again. So runs with different numbers are kept
 // apart (w:rsidR), and runs with one number are written alike.
 const NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const W14 = 'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PKG = 'http://schemas.openxmlformats.org/package/2006/';
 const DRAW = 'http://schemas.openxmlformats.org/drawingml/2006';
@@ -51,14 +57,14 @@ function barXml({ bar, size = 12 }, id) {
 
 function runXml(run, id) {
   if (run.bar != null) return run.bar > 0 ? barXml(run, id()) : '';
-  const { family, size, bold, italic, underline, color, spacing } = run;
+  const { family, size, bold, italic, underline, color, spacing, kern, ligatures } = run;
   const face = esc(family || 'Times New Roman');
   const props = `<w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:cs="${face}"/>` +
     (bold ? '<w:b/>' : '') + (italic ? '<w:i/>' : '') +
     (color && /^#[0-9a-f]{6}$/i.test(color) ? `<w:color w:val="${color.slice(1).toUpperCase()}"/>` : '') +
     (spacing ? `<w:spacing w:val="${whole(spacing)}"/>` : '') +
-    `<w:kern w:val="0"/><w:sz w:val="${whole(2 * size)}"/><w:szCs w:val="${whole(2 * size)}"/>` +
-    (underline ? '<w:u w:val="single"/>' : '');
+    `<w:kern w:val="${kern ? 2 : 0}"/><w:sz w:val="${whole(2 * size)}"/><w:szCs w:val="${whole(2 * size)}"/>` +
+    (underline ? '<w:u w:val="single"/>' : '') + (ligatures ? '<w14:ligatures w14:val="standardContextual"/>' : '');
   // Symbol has no Unicode of its own: its bullet goes in by its place in the font
   const text = t => family === 'Symbol' ? [...t].map(c => c === '\u2022' ? '<w:sym w:font="Symbol" w:char="F0B7"/>' : `<w:t xml:space="preserve">${esc(c)}</w:t>`).join('') : `<w:t xml:space="preserve">${esc(t)}</w:t>`;
   const content = (run.text || '').split(/([\t\n])/).filter(Boolean)
@@ -75,8 +81,12 @@ function paragraphXml(p, id) {
   return '<w:p><w:pPr>' + (p.newPage ? '<w:pageBreakBefore/>' : '') + (tabs ? `<w:tabs>${tabs}</w:tabs>` : '') +
     `<w:spacing w:before="${whole(p.before)}" w:after="${whole(p.after)}"${line}/>` +
     `<w:ind w:left="${whole(p.left)}" w:right="${whole(p.right)}"${first < 0 ? ` w:hanging="${-first}"` : first ? ` w:firstLine="${first}"` : ''}/>` +
-    `<w:jc w:val="${jc[p.align] || 'left'}"/></w:pPr>${(p.runs || []).map(r => runXml(r, id)).join('')}</w:p>`;
+    `<w:jc w:val="${jc[p.align] || 'left'}"/></w:pPr>${(p.runs || []).map(r => runXml(r, id)).join('')}${p.filled ? '<w:r><w:br/></w:r>' : ''}</w:p>`;
 }
+
+// (Word writes the second one into every file of its own since 2010. Without it
+// it kerns the old way in mode 14, and has no ligatures there.)
+const compat = (name, value) => `<w:compatSetting w:name="${name}" w:uri="http://schemas.microsoft.com/office/word" w:val="${value}"/>`;
 
 export function docx({ page = {}, paragraphs = [], title = '', mode = 15 }) {
   const { width = 12240, height = 15840, left = 1440, right = 1440, top = 1440, bottom = 1440 } = page;
@@ -93,10 +103,10 @@ export function docx({ page = {}, paragraphs = [], title = '', mode = 15 }) {
     ['docProps/core.xml', `${HEAD}<cp:coreProperties xmlns:cp="${PKG}metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${esc(title)}</dc:title></cp:coreProperties>`],
     ['word/_rels/document.xml.rels', `${HEAD}<Relationships xmlns="${PKG}relationships">${relation(1, REL + '/styles', 'styles.xml')}${relation(2, REL + '/settings', 'settings.xml')}${bars ? relation(3, REL + '/image', 'media/bar.png') : ''}</Relationships>`],
     ['word/styles.xml', `${HEAD}<w:styles xmlns:w="${NS}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`],
-    ['word/settings.xml', `${HEAD}<w:settings xmlns:w="${NS}"><w:defaultTabStop w:val="720"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${whole(mode)}"/></w:compat>` +
+    ['word/settings.xml', `${HEAD}<w:settings xmlns:w="${NS}"><w:defaultTabStop w:val="720"/><w:compat>${compat('compatibilityMode', whole(mode))}${mode >= 14 ? compat('enableOpenTypeFeatures', 1) : ''}</w:compat>` +
       (sessions.length ? `<w:rsids>${sessions.map(n => `<w:rsid w:val="${session(n)}"/>`).join('')}</w:rsids>` : '') + '</w:settings>'],
     ...(bars ? [['word/media/bar.png', BLACK]] : []),
-    ['word/document.xml', `${HEAD}<w:document xmlns:w="${NS}" xmlns:r="${REL}" xmlns:wp="${DRAW}/wordprocessingDrawing"><w:body>${body}` +
+    ['word/document.xml', `${HEAD}<w:document xmlns:w="${NS}" xmlns:r="${REL}" xmlns:wp="${DRAW}/wordprocessingDrawing" ${W14}><w:body>${body}` +
       `<w:sectPr><w:pgSz w:w="${whole(width)}" w:h="${whole(height)}"/><w:pgMar w:top="${whole(top)}" w:right="${whole(right)}" w:bottom="${whole(bottom)}" w:left="${whole(left)}" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`],
   ]);
 }

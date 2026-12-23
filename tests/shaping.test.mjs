@@ -76,6 +76,22 @@ test('widths with report: the face that measured, whether it stands in for anoth
   assert.deepEqual(Object.keys(plain.results[0]).sort(), ['chars', 'text', 'width']);
 });
 
+test('what a face says of letters side by side, as Word reads it', async () => {
+  const face = (family, bold = false) => shaper.wordFace({ family, bold, italic: false }), thousandths = v => Math.round(v * 1000);
+  const [times, calibri, tahoma] = [await face('Times New Roman'), await face('Calibri'), await face('Tahoma')];
+  assert.equal(thousandths(times('m')), 778);
+  assert.deepEqual([times.kern('A', 'V'), times.openKern('A', 'V'), times.kern('a', 'b'), times.kern(' ', 'A')].map(thousandths), [-129, -129, 0, -55]);
+  assert.equal(times.ligature([...'fit'], 0), null);
+  // Calibri joins f, t and i; behind a ligature the pair is its own
+  const joined = [...'attic'], one = calibri.ligature(joined, 1);
+  assert.deepEqual([one.n, thousandths(one.em), calibri.ligature(joined, 0), calibri.ligature([...'office'], 1).n], [3, 856, null, 3]);
+  assert.equal(calibri.ligature([...'t.'], 0), null);
+  // Tahoma kerns Arabic by GPOS and Latin by its old table: with ligatures on Word reads the first only
+  assert.ok(tahoma.kern('T', 'y') < -.05);
+  assert.equal(tahoma.openKern('T', 'y'), 0);
+  assert.equal(await face('No Such Font'), null);
+});
+
 for (const name of readJSON(path.join(GOLDEN, 'widths', 'index.json'))) {
   test(`/widths ${name}`, async () => {
     const { request, response } = readGz(path.join(GOLDEN, 'widths', `${name}.json.gz`));

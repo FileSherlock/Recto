@@ -7,9 +7,16 @@
 //                          a run { text: one no-break space, gap } is a thing
 //                          that wide in the line: a redaction bar, a picture;
 //                          fresh: the text behind it is laid anew;
+//                          kern, ligature: how the font sets letters side by
+//                          side (below), where the document has it do so;
 //                          in a text \t is a tab, U+2028 ends the line
 //                  align: 'left' | 'center' | 'right' | 'justify'
 //                         (or a text tool's 'justify-center', 'justify-all' …),
+//                  filled                  a justified one's last line is filled
+//                                          too: it goes on beyond the page
+//                  known                   lines of it that are known, texts:
+//                                          one that stands at a line's start,
+//                                          whole, is broken where it ends
 //                  left, right, first      indents, first < 0 hangs
 //                  tabs: [{ at, align: 'left' | 'center' | 'right' | 'decimal' }] }
 //                                          from the margin
@@ -19,13 +26,16 @@
 //                { every }                 between its default tab stops, 36
 //     writer     a name from WRITERS: which program's file it is
 //     -> { status: 'predicted', estimated,
-//          lines: [{ from, to, wrapped, pens, right, pieces }] }
+//          lines: [{ from, to, wrapped, pens, right, pieces, ligatures }] }
 //        or { status: 'unsupported', reason }
 //
 // from/to count characters of the paragraph (a wrapping blank belongs to the
 // line before), pens has one x per character, tabs and blanks included.
 // wrapped: the paragraph goes on, and where it does so by itself (no U+2028)
-// the last character is the blank or hyphen it was broken at.
+// the last character is the blank or hyphen it was broken at, or a letter of
+// a word longer than the line. ligatures, where there are any: [[from, to]]
+// within the line, letters the font draws as one glyph, which stands at the
+// first; the others share its room by their own widths.
 //
 // Word lays a line twice. The exact layout decides where lines break. The
 // device layout, in whole printer units, decides where letters stand
@@ -33,7 +43,7 @@
 // the device layout, inside it the file follows the font's stated widths
 // and corrects once 3 thousandths of an em are owed. All of this was read
 // off Word's own exports: recto-eval, probes/word/SOURCE.md.
-import { devicePoints, layoutUnits, justifyUnits, pdfPens } from './word-layout.mjs';
+import { devicePoints, layoutUnits, justifyUnits, pdfPens, takesWord } from './word-layout.mjs';
 import { distillPens } from './distiller-line.mjs';
 import { chars, directWrite, classic, naturalAt50 } from './word-tables.mjs';
 
@@ -71,11 +81,14 @@ const styleOf = r => r.bold ? (r.italic ? 'bolditalic' : 'bold') : r.italic ? 'i
 const unsupported = reason => ({ status: 'unsupported', reason });
 
 // The width a PDF font states for a letter, thousandths of the em. Word
-// takes it from Windows at 1000 pixels per em. Of the five faces measured
-// only Calibri's upright-weight i and l differ from the rounded design
-// width there (230 for 229.49).
-export const statedWidth = (em, c = '', run = {}) =>
-  run.family === 'Calibri' && !run.bold && (c === 'i' || c === 'l') ? 230 : Math.round(em * 1000);
+// takes it from Windows at 1000 pixels per em. Of some 8,000 widths in files
+// with nine faces these differ from the rounded design width (Calibri's by
+// having 229.49 and 583.496 rounded up).
+const STATED = { Calibri: { i: 230, l: 230, ff: 584 }, Verdana: { i: 272, l: 272 } };
+export const statedWidth = (em, c = '', run = {}) => (!run.bold && STATED[run.family]?.[c]) || Math.round(em * 1000);
+
+// Do the tables have this face's widths?
+export const inTables = run => !!directWrite[run.family]?.[styleOf(run)];
 
 // A letter's design width in ems, or null when neither the run's font nor
 // the tables have it.
@@ -101,6 +114,66 @@ export function letter(c, run, writer) {
     ...(measured == null ? { estimated: true } : {}) };
 }
 
+// ── letters side by side ──
+//
+// Word sets text letter by letter unless the document says otherwise, and its
+// own new documents have said so since 2023: pairs are kerned and the font's
+// ligatures used. Both are read from the font, so the caller brings them:
+//   run.kern(a, b)          how much further the letters b stand behind the
+//                           letters a than a is wide, ems. One letter each,
+//                           more for a ligature
+//   run.ligature(text, i)   { n, em }: the n letters from i on are one glyph
+//                           that wide; null: they are not
+// Word's exact layout takes both as they are. On the printer's grid such text
+// goes by the font's own widths, rounded, kerning included, and no longer by
+// the ones Windows gives (2010 on).
+//
+// Letters of one look are set as one text, whichever session they are from.
+export function joinLetters(glyphs, writer) {
+  const { dpi } = WRITERS[writer], plain = g => g && !g.tab && !g.ends && !g.gap && !g.unknown, beside = (g, q) => plain(g) && plain(q) && sameSetting(g.run, q.run);
+  if (!glyphs.some(g => g.run?.kern || g.run?.ligature)) return glyphs;
+  const unit = dpi && 72 / dpi, out = glyphs.map(g => ({ ...g }));
+  for (let i = 0; i < out.length; i++) {
+    const g = out[i];
+    if (!g.run?.ligature || !plain(g)) continue;
+    let to = i + 1;
+    while (to < out.length && beside(out[to - 1], out[to])) to++;
+    // the text these letters stand in, which begins where their look does
+    for (let k = i; k < to; k++) {
+      const found = g.run.ligature(out.slice(i, to).map(q => q.c), k - i);
+      if (!found) continue;
+      const head = out[k], em = found.em;
+      Object.assign(head, { letters: out.slice(k, k + found.n).map(q => q.c).join(''), em, ...(dpi ? { a: em * head.run.sizePt / unit, b: Math.round(em * head.ppem) } : {}) });
+      head.w = dpi ? statedWidth(em, head.letters, head.run) : Math.round(em * 1000);
+      for (let j = k + 1; j < k + found.n; j++) Object.assign(out[j], { part: true, em: 0, w: 0, ...(dpi ? { a: 0, b: 0 } : {}) });
+      k += found.n - 1;
+    }
+    i = to - 1;
+  }
+  if (dpi) for (const g of out) if ((g.run?.kern || g.run?.ligature) && plain(g) && !g.part) g.b = Math.round(g.em * g.ppem);
+  for (let i = 0; i < out.length; i++) {
+    const g = out[i];
+    if (g.part || !g.run?.kern) continue;
+    let j = i + 1;
+    while (out[j]?.part) j++;
+    if (!out[j] || !beside(g, out[j])) continue;
+    const closer = g.run.kern(g.letters ?? g.c, out[j].letters ?? out[j].c) || 0;
+    if (!closer) continue;
+    g.em += closer;
+    g.kerned = closer;
+    if (dpi) { g.a += closer * g.run.sizePt / unit; g.b = Math.round(g.em * g.ppem); }
+  }
+  return out;
+}
+
+// Where the letters of a ligature stand in it, for a caret or a letter drawn by
+// itself: `x` and what follows, in a glyph that wide (as the font has it: what
+// is kerned behind it does not count).
+export function shareLigature(letters, run, x, wide) {
+  const own = [...letters].map(c => designWidth(c, run) ?? .5), all = own.reduce((s, w) => s + w, 0);
+  return own.map((w, i) => { const at = x; x += wide * w / all; return at; });
+}
+
 // A letter whose width nobody knows, where nothing hangs on it: a list mark
 // of another face, before a tab or at the end.
 export function mark(c, run, writer) {
@@ -110,6 +183,12 @@ export function mark(c, run, writer) {
 
 // Points to printer units as Word converts them, by way of 1/4096 pt.
 export const toUnits = (pt, dpi) => Math.round(Math.round(pt * 4096) * dpi / (72 * 4096));
+// Where a line or a tab stop stands, in units from the page's edge. The margin
+// goes on the grid by itself, and by itself what is counted from it: a stop, or
+// an indent with the first line's on top. (178 indented lines and 80 stops of a
+// set made to ask this, every one; the plain sum has 75 of them a unit off:
+// recto-eval, probes/word/BREAKS.md.)
+export const placeUnits = (dpi, margin, ...from) => toUnits(margin, dpi) + Math.round(sum(from, pt => Math.round(pt * 4096)) * dpi / (72 * 4096));
 // A picture in the line takes whole printer units only (135 of 135 measured),
 // and the layout of the text runs on behind it as if it were not there.
 export const thingUnits = (pt, dpi) => Math.floor(Math.round(pt * 12700) * dpi / (72 * 12700) + 1e-9);
@@ -130,13 +209,17 @@ export function projector(dpi, { pageWidth = 612, pixels, millimetres } = {}) {
 // These stand in a piece of their own.
 const ALONE = new Set(['-', '\u2013', '\u2014', '\\', '\u00a0']);
 export const sameLook = (r, q) => r === q || (r.family === q.family && !r.bold === !q.bold && !r.italic === !q.italic && r.sizePt === q.sizePt);
-export const sameRun = (r, q) => r === q || (sameLook(r, q) && (r.edit ?? null) === (q.edit ?? null) && (r.gap ?? null) === (q.gap ?? null) && !r.underline === !q.underline && (r.color ?? null) === (q.color ?? null));
+// … and is set the same way: kerned or not, with ligatures or without
+const sameSetting = (r, q) => r === q || (sameLook(r, q) && !r.kern === !q.kern && !r.ligature === !q.ligature);
+export const sameRun = (r, q) => r === q || (sameSetting(r, q) && (r.edit ?? null) === (q.edit ?? null) && (r.gap ?? null) === (q.gap ?? null) && !r.underline === !q.underline && (r.color ?? null) === (q.color ?? null));
 
 // Word cuts a run every 256 characters. The count starts with the run, at a
 // tab, after a blank that opens the run, and at every 512th character of
-// the paragraph, where there is a cut too.
-export function countRuns(glyphs) {
+// the paragraph, where there is a cut too. Compatibility modes before 15 do
+// not cut by length at all.
+export function countRuns(glyphs, mode = 15) {
   let from = 0;
+  if (mode < 15) { for (const g of glyphs) { g.count = 1; g.block = false; } return glyphs; }
   glyphs.forEach((g, i) => {
     g.block = i > 0 && i % 512 === 0;
     if (i && (g.tab || g.block || !sameRun(g.run, glyphs[i - 1].run))) from = i;
@@ -151,6 +234,7 @@ export function countRuns(glyphs) {
 // that a blank there is the paragraph's first letter, or follows a thing.
 export const startsPiece = (glyphs, i, start) => {
   const g = glyphs[i], before = glyphs[i - 1];
+  if (g.part) return false;
   return g.gap || before.gap || !sameRun(g.run, before.run) || ALONE.has(g.c) || ALONE.has(before.c) || (g.count > 0 && g.count % 256 === 0) || g.block ||
     (before.c === ' ' && start === i - 1 && (start > 0 || before.opens));
 };
@@ -166,7 +250,16 @@ function letterSpacing(glyphs, units, dpi) {
   for (let i = 1; i < n; i++) if (Math.abs(owed(i) - owed(0)) >= .01 - 1e-9) return 0;
   return f(devicePoints(units[0], dpi) - f(f(glyphs[0].w / 1000) * devicePoints(ppem, dpi)));
 }
-export const piecePens = (glyphs, units, x, dpi) => pdfPens(glyphs.map(g => g.w), units, glyphs[0].ppem, x, dpi, letterSpacing(glyphs, units, dpi)).x;
+export const piecePens = (glyphs, units, x, dpi) => solid(glyphs, units, (own, u) => pdfPens(own.map(g => g.w), u, own[0].ppem, x, dpi, letterSpacing(own, u, dpi)).x);
+
+// A ligature is written as one glyph: pens for those that are, and its other
+// letters stand where it does.
+function solid(glyphs, units, pens) {
+  if (!glyphs.some(g => g.part)) return pens(glyphs, units);
+  const at = glyphs.flatMap((g, i) => (g.part ? [] : [i])), x = pens(at.map(i => glyphs[i]), at.map(i => units[i]));
+  let k = -1;
+  return glyphs.map(g => x[g.part ? k : ++k]);
+}
 
 // A stretch without tabs from device unit u: x of every glyph.
 export function stretchPens(glyphs, units, u, dpi, project, pieces = null) {
@@ -192,6 +285,7 @@ export const projectorOf = ({ dpi, pdf }) => (pdf === 'word' ? projector(dpi) : 
 // which is the wrapping one where there is one. state.previous: the piece
 // Distiller wrote last, in and out.
 export function printedPens(glyphs, units, u, { dpi, pdf }, state = {}) {
+  if (glyphs.some(g => g.part)) return solid(glyphs, units, (own, s) => printedPens(own, s, u, { dpi, pdf }, state));
   const at = onGrid(dpi), pens = [];
   if (pdf === 'placed') { for (const s of units) { pens.push(at(u)); u += s; } return pens; }
   for (let from = 0, i = 1; i <= glyphs.length; i++) {
@@ -234,14 +328,25 @@ function beforeStop(glyphs, align, f) {
   return align === 'left' ? 0 : align === 'center' ? width / 2 : width;
 }
 
-// Break a paragraph. glyphs carry their exact width (size), all lengths in
-// one unit. Left-set lines take what fits. Mode 15 lets a justified line
-// take one more word when its blanks shrink by a quarter at most and by less
-// than half of what they would stretch without it.
-function breakLines(glyphs, { first, body, end, stops, margin, every, justify, mode }) {
-  const lines = [];
+// Break a paragraph. glyphs carry their exact width (size), points. Lines
+// take what fits; since mode 15 a justified line may shrink its blanks for one
+// more word (takesWord). A word longer than a whole line starts one of its own
+// and is broken where the line ends, letter by letter.
+const fine = pt => Math.round(pt * 4096);                         // Word's exact layout counts in 1/4096 pt
+function breakLines(glyphs, { first, body, end, stops, margin, every, justify, mode, known }) {
+  const lines = [], flat = t => t.replace(/[\u{10000}-\u{10ffff}]/gu, '\ufffc'), text = known?.length ? flat(glyphs.map(g => g.c).join('')) : '', texts = known?.map(flat);   // one glyph, one character
   for (let i = 0; i < glyphs.length;) {
-    let pen = lines.length ? body : first, used = pen, blanks = 0, blankSum = 0, k = i, to = glyphs.length;
+    const own = texts?.find(t => t.length && text.startsWith(t, i) && i + t.length < glyphs.length);
+    if (own) {
+      const to = i + own.length;
+      for (let k = i, pen = lines.length ? body : first; k < to; k++) {
+        if (glyphs[k].tab) { const stop = nextStop(pen, stops, margin, every); pen = Math.max(pen, stop.at - beforeStop(glyphs.slice(k + 1), stop.align, g => g.size)); glyphs[k].stop = stop; } else pen += glyphs[k].size;
+      }
+      lines.push({ from: i, to });
+      i = to;
+      continue;
+    }
+    let pen = lines.length ? body : first, used = pen, blanks = [], inner = 0, k = i, to = glyphs.length;
     while (k < glyphs.length) {
       if (glyphs[k].ends) { to = k + 1; break; }
       let e = k, w = 0;
@@ -251,24 +356,27 @@ function breakLines(glyphs, { first, body, end, stops, margin, every, justify, m
         if (glyphs[e - 1].gap || (/[-\u2013\u2014]/.test(glyphs[e - 1].c) && e < glyphs.length && glyphs[e].c !== ' ')) break;
       }
       if (pen + w > end + 1e-6) {
-        if (k === i) return null;                                   // a word wider than the column
-        const need = pen + w - end, spare = end - used;
-        const takes = justify && mode >= 15 && blanks > 0 && 4 * need <= blankSum && 2 * need * (blanks - 1) < spare * blanks;
-        if (takes) for (k = e; k < glyphs.length && glyphs[k].c === ' ';) k++;
-        to = k;
+        if (k === i) {                                              // a word longer than the line
+          for (pen += glyphs[k++].size; k < e && pen + glyphs[k].size <= end + 1e-6; k++) pen += glyphs[k].size;
+          while (glyphs[k]?.part) k++;                              // (a ligature stays whole)
+        } else if (justify && mode >= 15 && takesWord(fine(pen + w - end), fine(end - used), blanks, inner)) {
+          for (k = e; k < glyphs.length && glyphs[k].c === ' ';) k++;
+        }
+        to = glyphs[k]?.ends ? k + 1 : k;                           // (a line break stays on the line it ends)
         break;
       }
       pen += w;
       used = pen;
+      inner = blanks.length;
       k = e;
       if (glyphs[k]?.tab) {
         const stop = nextStop(pen, stops, margin, every);
         pen = Math.max(pen, stop.at - beforeStop(glyphs.slice(k + 1), stop.align, g => g.size));
         glyphs[k++].stop = stop;
-        blanks = blankSum = 0;                                      // only what follows the last tab is justified
+        blanks = [];                                                // only what follows the last tab is justified
         continue;
       }
-      for (; k < glyphs.length && glyphs[k].c === ' '; k++) { pen += glyphs[k].size; blanks++; blankSum += glyphs[k].size; }
+      for (; k < glyphs.length && glyphs[k].c === ' '; k++) { pen += glyphs[k].size; blanks.push(fine(glyphs[k].size)); }
     }
     lines.push({ from: i, to });
     i = to;
@@ -278,7 +386,8 @@ function breakLines(glyphs, { first, body, end, stops, margin, every, justify, m
 
 // Lay the text of a stretch by f, then put the things back in between.
 function around(glyphs, f) {
-  const units = f(glyphs.flatMap((g, i) => (g.gap ? [] : glyphs[i + 1]?.gap ? [{ ...g, even: true, cut: !!glyphs[i + 1].run.fresh }] : [g])));
+  const next = i => { do i++; while (glyphs[i]?.part); return glyphs[i]; };
+  const units = f(glyphs.flatMap((g, i) => (g.gap ? [] : next(i)?.gap && !g.part ? [{ ...g, even: true, cut: !!next(i).run.fresh }] : [g])));
   let k = 0;
   return glyphs.map(g => (g.gap ? g.b : units[k++]));
 }
@@ -288,10 +397,10 @@ const visible = glyphs => { let n = glyphs.length; while (n && glyphs[n - 1].c =
 // How a line that is not filled sits in its column.
 const sideOf = align => align.endsWith('center') ? 'center' : align.endsWith('right') || align === 'away-spine' ? 'right' : 'left';
 
-export function layParagraph({ runs = [], align = 'left', left = 0, right = 0, first = 0, tabs = [] }, { origin = 0, width = Infinity, mode = null, every = DEFAULT_TAB }, writer = 'word') {
-  const profile = WRITERS[writer], glyphs = [];
+export function layParagraph({ runs = [], align = 'left', filled = false, known = null, left = 0, right = 0, first = 0, tabs = [] }, { origin = 0, width = Infinity, mode = null, every = DEFAULT_TAB }, writer = 'word') {
+  const profile = WRITERS[writer];
   if (!profile) return unsupported('Unknown writer.');
-  let estimated = false, at = 0;
+  let estimated = false, at = 0, glyphs = [];
   for (const [k, run] of runs.entries()) {
     if (!(run.sizePt > 0)) return unsupported('Check the size.');
     const letters = [...run.text];
@@ -302,26 +411,27 @@ export function layParagraph({ runs = [], align = 'left', left = 0, right = 0, f
       if (!g) return unsupported('The font is missing a character.');
       if (g.b <= 0) return unsupported('The type is too small for this printer grid.');
       estimated ||= !!g.estimated;
-      glyphs.push({ ...g, at, size: g.em * run.sizePt });
+      glyphs.push({ ...g, at });
       at += c.length;
     }
   }
   if (!glyphs.length) return { status: 'predicted', estimated, lines: [] };
-  countRuns(glyphs);
+  glyphs = joinLetters(glyphs, writer);
+  for (const g of glyphs) g.size ??= g.em * g.run.sizePt;
+  mode ??= profile.mode;
+  countRuns(glyphs, mode);
   glyphs[0].opens = true;
   const { dpi } = profile, justify = align.startsWith('justify'), end = origin + width - right;
-  mode ??= profile.mode;
   const margin = origin, start = origin + left + first, body = origin + left;
   const stops = [...tabs.map(t => ({ at: origin + t.at, align: t.align || 'left' })), ...(first < 0 ? [{ at: body, align: 'left' }] : [])]
     .sort((a, b) => a.at - b.at);
   if (!(end > start && end > body)) return unsupported('This paragraph needs more room.');
-  const breaks = breakLines(glyphs, { first: start, body, end, stops, margin, every, justify, mode });
-  if (!breaks) return unsupported('A word is wider than the column.');
+  const breaks = breakLines(glyphs, { first: start, body, end, stops, margin, every, justify, mode, known });
 
   const project = dpi && projectorOf(profile), grid = dpi && gridOf(dpi), lines = [], state = {}, printed = profile.pdf !== 'word';
   for (const [n, { from, to }] of breaks.entries()) {
     // a line ended by hand goes on in the next, but is no wrapped one
-    const hard = glyphs[to - 1].ends, line = glyphs.slice(from, hard ? to - 1 : to), wrapped = to < glyphs.length, x0 = n ? body : start;
+    const hard = glyphs[to - 1].ends, line = glyphs.slice(from, hard ? to - 1 : to), wrapped = to < glyphs.length, x0 = n ? body : start, u0 = dpi && placeUnits(dpi, margin, left, n ? 0 : first);
     // stretches between tabs, each { glyphs, x: exact start }
     const stretches = [{ glyphs: [], x: x0 }];
     for (const g of line) {
@@ -331,52 +441,57 @@ export function layParagraph({ runs = [], align = 'left', left = 0, right = 0, f
     const pens = [], pieces = [];
     for (const [s, stretch] of stretches.entries()) {
       const g = stretch.glyphs, shown = visible(g), last = s === stretches.length - 1;
-      // a last line is filled only where it took its last word by shrinking
+      // a last line is filled only where it took its last word by shrinking, or
+      // was ended by hand
       const over = justify && last && !wrapped && mode >= 15 && stretch.x + sum(g.slice(0, shown), q => q.size) > end + 1e-6;
-      const fill = justify && last && Number.isFinite(end) && (wrapped || over || align === 'justify-all') && g.slice(0, shown).some(q => q.c === ' ');
+      const fill = justify && last && Number.isFinite(end) && (wrapped || hard || over || filled || align === 'justify-all') && g.slice(0, shown).some(q => q.c === ' ');
       const side = s ? stretch.align : fill || !Number.isFinite(end) || (justify && wrapped) ? 'left' : sideOf(align);
       if (!dpi) {
         // no grid: stated widths from an exact start, blanks sharing the rest.
         // The start is laid by the exact widths (a centred title: .002 pt)
         // and a filled one ends at the edge by the stated ones (3,559 lines of
         // 16 documents: every one that was read right ends there)
-        const own = g.map(q => (q.gap ? q.size : q.w * q.run.sizePt / 1000)), full = sum(g.slice(0, shown), q => q.size);
+        const own = g.map(q => (q.gap ? q.size : (q.w / 1000 + (q.kerned ?? 0)) * q.run.sizePt)), full = sum(g.slice(0, shown), q => q.size);
         const share = fill ? (end - stretch.x - sum(own.slice(0, shown), v => v)) / g.slice(0, shown).filter(q => q.c === ' ').length : 0;
         let x = stretch.x;
         if (side !== 'left' && s) x -= beforeStop(g.slice(0, shown), side, q => q.size);
         else if (side !== 'left') x += (end - x - full) / (side === 'right' ? 1 : 2);
         if (stretch.tab) pens.push(stretches[s - 1].end);
-        for (const [i, q] of g.entries()) { pens.push(x); x += own[i] + (q.c === ' ' && i < shown ? share : 0); }
+        for (const [i, q] of g.entries()) { pens.push(q.part ? pens.at(-1) : x); x += own[i] + (q.c === ' ' && i < shown ? share : 0); }
         stretch.end = x;
         continue;
       }
-      let units, u = toUnits(stretch.x, dpi);
+      let units, u = s ? placeUnits(dpi, margin, stretch.x - margin) : u0;
       if (fill) {
         // (a picture's width is cut to 1/4096 pt, not rounded)
         const things = sum(g.filter(q => q.gap), q => Math.floor(q.size * 4096 + 1e-6) / 4096);
         const body = g.slice(0, shown).filter(q => !q.gap).length;
         try { units = around(g, text => { const s = justifyUnits(text, (end - stretch.x - things) * dpi / 72, { ...grid, mode, end: body }).s; return text.map((q, i) => s[i] ?? q.b); }); }
-        catch { return unsupported('This spacing falls outside the justification model.'); }
+        // squeezed further than any line of Word's: it runs over the edge instead
+        catch { units = around(g, text => layoutUnits(text, grid).s); }
       } else units = around(side === 'left' ? g : g.slice(0, shown), text => layoutUnits(text, grid).s);
       if (side !== 'left') {
-        const room = toUnits(end, dpi) - u - sum(units);
+        // (the column is measured by itself, not from edge to edge in units)
+        const room = toUnits(end - stretch.x, dpi) - sum(units);
         u = s ? u - Math.floor(beforeStop(g.slice(0, shown).map((q, i) => ({ ...q, unit: units[i] })), side, q => q.unit))
           : u + Math.floor(side === 'right' ? room : room / 2);
         for (let i = units.length; i < g.length; i++) units.push(g[i].b);
       }
-      if (units.some(v => v <= 0)) return unsupported('Spacing is too narrow for this printer grid.');
+      if (units.some((v, i) => v <= 0 && !g[i].part)) return unsupported('Spacing is too narrow for this printer grid.');
       if (stretch.tab) { pens.push(project(stretches[s - 1].u)); pieces.push({ at: stretch.tab.at, x: pens.at(-1) }); }
       if (g.length && printed) { pieces.push({ at: g[0].at, x: project(u) }); pens.push(...printedPens(g, units, u, profile, state)); }
       else if (g.length) pens.push(...stretchPens(g, units, u, dpi, project, pieces));
       stretch.u = u + sum(units);
       stretch.end = project(stretch.u);
     }
-    const n1 = visible(line), tail = line[n1 - 1], place = dpi ? project(toUnits(x0, dpi)) : x0;
+    const n1 = visible(line), tail = line.slice(0, n1).findLast(g => !g.part), place = dpi ? project(u0) : x0;
     const right = n1 ? pens[n1 - 1] + (tail.tab ? 0 : tail.gap ? tail.size : tail.w * (dpi ? tail.ppem * 72 / dpi : tail.run.sizePt) / 1000) : pens[0] ?? place;
     if (hard) pens.push(right);
-    lines.push({ from: glyphs[from].at, to: glyphs[to - 1].at + glyphs[to - 1].c.length, wrapped, ...(hard ? { hard } : {}), pens, pieces, right });
+    const ligatures = line.flatMap((g, i) => (g.letters ? [[i, i + [...g.letters].length]] : []));
+    for (const [a, b] of ligatures) pens.splice(a, b - a, ...shareLigature(line[a].letters, line[a].run, pens[a], (line[a].em - (line[a].kerned ?? 0)) * line[a].run.sizePt));
+    lines.push({ from: glyphs[from].at, to: glyphs[to - 1].at + glyphs[to - 1].c.length, wrapped, ...(hard ? { hard } : {}), pens, pieces, right, ...(ligatures.length ? { ligatures } : {}) });
     // nothing typed yet on the line below
-    if (hard && !wrapped) { const x = dpi ? project(toUnits(body, dpi)) : body; lines.push({ from: at, to: at, wrapped: false, pens: [x], pieces: [], right: x }); }
+    if (hard && !wrapped) { const x = dpi ? project(placeUnits(dpi, margin, left)) : body; lines.push({ from: at, to: at, wrapped: false, pens: [x], pieces: [], right: x }); }
   }
   return { status: 'predicted', estimated, lines };
 }

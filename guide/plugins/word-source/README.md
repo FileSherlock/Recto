@@ -20,7 +20,7 @@ at up to 12 of its pages in a worker and says what it found in its bar
 |---|---|---|
 | Edit this page as Word text / Back to the lines as read | `ws-edit` | Puts the page's paragraphs over it as Frame text laid by the same writer, and hides the read lines below. Typing goes on as it would have in Word. Pressed again (or undone), the read lines are back |
 | Save the document as a Word file (.docx) | `ws-save` | All pages, a page being edited as it is edited |
-| Finding | `ws-status` | Which Word, the margins, how many lines came back letter for letter; or why the document was left alone |
+| Finding | `ws-status` | Which Word, whether the text is kerned, the margins (in inches, or in centimetres where they were set so), how many lines came back letter for letter; or why the document was left alone |
 
 Without a click it does one thing: the letters of every line that came back are
 drawn where Word put them (`box.laidCharX`, see
@@ -47,6 +47,26 @@ everything that compares with the page's pixels.
   still be edited and saved, laid as today's Word would.
 
 On a page without a scan the PDF's own text is asked, on a scan the reader's lines.
+
+## Where the lines break
+
+Text over the page wraps where Word would wrap it, also after typing. For that the plugin
+finds out what Word's rule needs, and none of it is guessed from the look of the page:
+
+- **The compatibility mode.** Since Word 2013 a justified line may shrink its blanks to take
+  one word more, before that never. Both ways are tried, and the page's own line breaks
+  decide. It goes along with the frame (`compat`) and into the Word file.
+- **Kerning and ligatures.** Word's own new documents have had both since 2023. If the lines
+  do not come back plain they are asked again with what the fonts say of letters side by side.
+  That needs the app's font files, so the page hands their pairs to the worker (`pairsOf`).
+- **Margins and indents** to a twip, Word's own unit, in inches or centimetres.
+- **Lines ended by hand**, told from full ones by the room they have left.
+
+Where the rule breaks a paragraph elsewhere all the same, the page is right: its lines go along
+as known ones (`knownLines`) and hold as long as their text stands there whole. On 32 generated
+documents nobody had seen before, every justified paragraph had the page's lines, and after
+typing into each the saved Word file was laid by Word as the frame showed it (recto-eval,
+`probes/word/BREAKS.md`).
 
 ## For whoever measures a bar
 
@@ -90,7 +110,7 @@ reason a document was left alone.
 | `engine/` | `word-source.mjs`, `word-rows.mjs`, `word-line.mjs`, `distiller-line.mjs`, `word-layout.mjs`, `word-tables.mjs`, `word-docx.mjs`, verbatim from tol0 |
 
 How Word lays a line, how a page is asked for it, and what was measured:
-recto-eval, `probes/word/SOURCE.md`.
+recto-eval, `probes/word/SOURCE.md`; where it breaks a justified one: `BREAKS.md` there.
 
 ## Limits
 
@@ -103,7 +123,11 @@ recto-eval, `probes/word/SOURCE.md`.
   around it can be off by up to a printer step, 0.12 pt.
 - Across the page only. Lines are put on the page's baselines, but a Word file's
   heights are not worked out.
-- Pages are taken one by one: a paragraph that runs over a page's end is two.
+- Pages are taken one by one: a paragraph that runs over a page's end is two. (The last line of
+  the first one is filled like the others, here and in the Word file.)
+- A face the app does not have is laid by Times New Roman's widths, and the text tool's note
+  says so. Segoe UI's regular face is an older file here than in Windows 11, with other kerning.
+- Kerned text from before Word 2010 is not laid as Word laid it.
 
 ## Tests
 

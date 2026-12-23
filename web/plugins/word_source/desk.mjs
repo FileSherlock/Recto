@@ -5,6 +5,7 @@
 //
 //   { type: 'look', pages: [{ w, h, rows }], lines? }   whose pages are these?
 //        → { source, why, detail, writer, margins, share }
+//        margins.look: how letters stand side by side, { kern, ligatures }
 //   { type: 'page', rows, page? }                       one page, recovered
 //        → { page, paragraphs, lines, exact } — a row keeps its place among the
 //          rows sent (index) and, when it came back letter for letter, pens:
@@ -19,13 +20,19 @@
 //        'last' this one is its last, 'unproven' too few lines bear it out,
 //        'layout' the writer's rule does not hold for this line. null: no writer
 //   { type: 'docx', document }                          → { bytes }
-export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, docx }) {
+//   Any of them may bring faces, what the page's fonts say of the letters side
+//   by side in its rows and texts (WordPages.pairsOf). They are kept and added
+//   to: with them a document is also tried as a kerned one.
+export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, facesFrom, docx }) {
   let found = null;
+  const tables = {}, faces = facesFrom(tables);
+  const keep = more => { for (const [face, lists] of Object.entries(more)) for (const [list, entries] of Object.entries(lists)) Object.assign((tables[face] ??= {})[list] ??= {}, entries); };
   const set = new Map();                                   // page number → its paragraphs, as lineEnds takes them
   return function answer(m) {
+    if (m.faces) keep(m.faces);
     if (m.type === 'look') {
-      const d = recoverDocument(m.pages, { lines: m.lines ?? null });
-      found = d.source ? { writer: d.writer, margins: d.margins } : null;
+      const d = recoverDocument(m.pages, { lines: m.lines ?? null, faces: Object.keys(tables).length ? faces : null });
+      found = d.source ? { writer: d.writer, margins: d.margins, faces } : null;
       set.clear();
       return { source: d.source, why: d.why, detail: d.detail, writer: d.writer ?? null, margins: d.margins ?? null, share: d.share ?? 0 };
     }
@@ -35,8 +42,8 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, docx 
       const r = recoverPage(m.rows.map((row, index) => ({ ...row, index })), found), indexOf = q => q.row.index;
       if (m.page != null) set.set(m.page, r.paragraphs.map(({ align, left, right, first, rows }) => ({ align, left, right, first, rows: rows.map(q => ({ exact: q.exact, barStart: q.barStart, blanks: q.blanks, index: indexOf(q) })) })));
       return { page: r.page, lines: r.lines, exact: r.exact, paragraphs: r.paragraphs.map(p => ({
-        align: p.align, left: p.left, right: p.right, first: p.first, label: p.label, tabs: p.tabs, y: p.y, lead: p.lead, gap: p.gap, breaks: p.breaks,
-        runs: p.runs.map(({ text, family, bold, italic, sizePt, underline, color, edit, gap }) => ({ text, family, bold, italic, sizePt, underline, color, edit, gap })),
+        align: p.align, filled: p.filled, left: p.left, right: p.right, first: p.first, label: p.label, tabs: p.tabs, y: p.y, lead: p.lead, gap: p.gap, breaks: p.breaks, known: p.known,
+        runs: p.runs.map(({ text, family, bold, italic, sizePt, underline, color, edit, gap, kern, ligature }) => ({ text, family, bold, italic, sizePt, underline, color, edit, gap, ...(kern ? { kern: true } : {}), ...(ligature ? { ligatures: true } : {}) })),
         rows: p.rows.map(q => ({ index: indexOf(q), letters: q.letters, placed: q.placed,
           pens: q.pens ? q.row.glyphs.map(g => [g.was ?? g.i, q.pens.get(g.i)]) : null })) })) };
     }

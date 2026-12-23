@@ -178,6 +178,39 @@ test('a PDF\'s own text is read too, and goes before a reader\'s where there is 
   assert.equal(WP.sourceOf([]), null);
 });
 
+test('in a PDF\'s own text two blanks stay two, a list\'s mark is a mark, and the size is the one it states', { skip }, () => {
+  const box = (text, x, data = {}) => ({ type: 'embedded', text, x, y: 100, w: text.length * 6, h: 16, fontFamily: 'Times New Roman', sizePt: 11, statedPt: 10.56, baseCharPositions: [...text].map((c, i) => ({ c, x: i * 6, w: 6 })), ...data });
+  // the viewer cuts at the second blank and drops it; the first says how wide this line's blanks are
+  const { rows } = WP.rowsOf([box('\u2022', 60, { fontFamily: 'SymbolMT' }), box('End. ', 80), box('Then', 80 + 5 * 6 + 6)], { source: 'embedded' });
+  assert.match(rows[0].text, /End\.  Then$/);
+  assert.deepEqual([rows[0].glyphs[0].run.family, rows[0].glyphs.at(-1).run.sizePt], ['Symbol', 10.5]);
+  assert.equal(WP.familyOf('Wingdings-Regular'), 'Wingdings');
+});
+
+test('what the frames and the Word file keep of a page: its mode, kerning, ligatures, a last line that goes on', { skip }, () => {
+  const run = { text: 'Some words of it', family: 'Calibri', sizePt: 11, kern: true, ligatures: true }, mark = { ...run, text: '\u2022', family: 'Symbol' };
+  const paragraph = (y, more = {}) => ({ align: 'justify', left: 0, right: 0, first: 0, tabs: [], y, lead: 14, gap: 14, breaks: true, runs: [mark, run], rows: [{ index: 0, pens: [] }], ...more });
+  const page = mode => ({ page: { left: 72, edge: 540, right: 72, width: 612, height: 792, mode }, paragraphs: [paragraph(100, { filled: true, known: ['Some words '] }), paragraph(128)] });
+  // the mode is said even where it is another than the writer's usual one
+  for (const [writer, mode] of [['word', 15], ['word', 14], ['classic', 15], ['exact', 14]]) assert.deepEqual(WP.storiesOf(page(mode), writer, 1)[0].box.frame.compat, mode);
+  const [{ box }] = WP.storiesOf(page(14), 'word', 1), [first, second] = box.story.paragraphs;
+  assert.deepEqual([first.attrs.align, second.attrs.align, first.attrs.knownLines], ['justify-all', 'justify-left', ['Some words ']]);
+  assert.deepEqual(first.runs.map(r => [r.attrs.fontFamily, r.attrs.autoKern, r.attrs.ot_liga]), [['Calibri', true, true], ['Calibri', true, true]]);
+  const file = WP.docxOf([{ page: page(14).page, stories: [box] }, { page: page(14).page, stories: [box] }], 'x');
+  assert.deepEqual([file.mode, file.paragraphs[0].filled, file.paragraphs[1].filled, file.paragraphs[2].newPage], [14, true, undefined, true]);
+  assert.ok(file.paragraphs[0].runs.every(r => r.kern && r.ligatures));
+  const xml = new TextDecoder().decode(desk()({ type: 'docx', document: file }).bytes);
+  assert.ok(xml.includes('<w:kern w:val="2"/>') && xml.includes('<w14:ligatures w14:val="standardContextual"/>') && xml.includes('<w:br/></w:r></w:p>') && xml.includes('compatibilityMode'));
+});
+
+test('the pairs of a page go to the worker as plain tables', { skip }, () => {
+  const face = Object.assign(c => (c === ' ' ? .25 : .5), { kern: (a, b) => (a + b === 'AV' ? -.1 : 0), openKern: (a, b) => (a === 'fi' && b === 'x' ? -.05 : 0), ligature: (t, i) => (t[i] + t[i + 1] === 'fi' ? { n: 2, em: .8 } : null) });
+  const run = { family: 'Some Face', bold: true, italic: false }, row = { text: 'AV fix', glyphs: [...'AV fix'].flatMap((c, i) => (c === ' ' ? [] : [{ c, i, x: i * 6, run }])) };
+  const tables = WP.pairsOf(WP.textsOf([row]), () => face);
+  assert.deepEqual(tables, { 'Some Face|b|': { kern: { 'A|V': -.1 }, openKern: { 'fi|x': -.05 }, ligatures: { fi: .8 }, widths: { A: .5, V: .5, ' ': .25, f: .5, i: .5, x: .5 } } });
+  assert.deepEqual(WP.pairsOf(WP.textsOf([row]), () => null), {});
+});
+
 test('paragraphs are moved down to the page\'s lines by the space between them', { skip }, () => {
   const para = spaceBefore => ({ attrs: { spaceBefore }, runs: [] }), story = { paragraphs: [para(0), para(6), para(0), para(12)] };
   // the second stands 4 px too high, the third would have to go up: it cannot, so the fourth makes up for it
@@ -264,6 +297,8 @@ test('the finding in words', { skip }, () => {
   assert.match(WP.verdict({ source: null, why: 'size', detail: '816 × 1073 pixels' }), /1073/);
   assert.match(WP.verdict({ source: null, why: 'lines' }), /Not Word/);
   assert.match(WP.verdict(null), /No text/);
+  // Word measures in twips; 2.5 cm are 1,417 of them
+  assert.match(WP.verdict({ source: 'word', writer: 'word', margins: { left: 70.85, edge: 555.3, look: { kern: true, ligatures: true } } }), /^Laid by Word \(modern\), kerned, margins 2\.5 cm and 2 cm$/);
 });
 
 test('its controls are on the page, and its functions load before what uses them', { skip }, () => {

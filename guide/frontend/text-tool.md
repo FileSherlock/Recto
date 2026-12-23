@@ -109,21 +109,26 @@ only known for Times New Roman at 12 pt.
 Both modes are experimental. Supply the matching TrueType files in the usual
 font catalogue. The browser loads the portable model and numeric tables on
 demand. It needs no installed office suite, PDF printer or operating-system
-font API. Try a top-aligned, single-column frame of plain, unkerned text with
-default letter and word spacing; Old Word + Distiller also wants one style per
-paragraph and no tabs. The menu explains when the entire box uses HarfBuzz, for
+font API. Try a top-aligned, single-column frame of plain text with default
+letter and word spacing. Pair kerning and standard ligatures are laid as Word lays
+them when they are on, as in its own new documents since 2023; Old Word +
+Distiller wants neither, one style per paragraph and no tabs. The menu explains when the entire box uses HarfBuzz, for
 example with automatic lists, hyphenation or complex scripts. The selected mode
 resumes when the text fits again.
 
 The models choose horizontal positions and wraps. Recto still sets baselines,
 paragraph spacing and overflow. `word-plan.js` turns a story into what the engine
 takes and its lines into what is drawn, `word-story.js` loads the engine
-(`text_tool/engine/`, synced from tol0). Two character attributes and one of the
-frame exist for these layouts only, and have no control: `seam` numbers the
-editing session a text came from (Word starts a new piece of text where it
-changes), `gap` makes a no-break space stand for a thing that many points wide,
-a redaction bar, and the frame's `compat` is Word's compatibility mode. A plugin
-that found them out sets them. The preview keeps editable text nodes.
+(`text_tool/engine/`, synced from tol0). Two character attributes, one of the
+paragraph and one of the frame exist for these layouts only, and have no control:
+`seam` numbers the editing session a text came from (Word starts a new piece of text
+where it changes), `gap` makes a no-break space stand for a thing that many points
+wide, a redaction bar, `knownLines` holds the lines a paragraph is known to have (one
+that stands at a line's start, whole, ends where it is known to end; the rest is
+broken by the rule), and the frame's `compat` is Word's compatibility mode. It decides
+where a justified line breaks: from 15 on (Word 2013) Word squeezes a word more into a
+line where that costs less than half as much as leaving it out, before that never. A
+plugin that found them out sets them. The preview keeps editable text nodes.
 PDF export uses the same pens, leaves text selectable and omits hidden frame
 overflow. The PDF instructions and vertical layout can differ from Word's.
 

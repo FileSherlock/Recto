@@ -15,12 +15,14 @@
   // MuPDF's own faces stand in for Windows' where a PDF has none; a Word
   // document names the latter, and the widths are the same.
   const WINDOWS = { 'Nimbus Roman': 'Times New Roman', 'Nimbus Sans': 'Arial', 'Nimbus Mono PS': 'Courier New' };
-  const BLACK = c => !c || /^#0{3}(0{3})?$/i.test(c), familyOf = name => WINDOWS[name] || name;
+  // Word takes a list's marks from its symbol fonts, which a PDF calls by names of its own.
+  const MARKS = /^(Symbol|Wingdings|Webdings)/;
+  const BLACK = c => !c || /^#0{3}(0{3})?$/i.test(c), familyOf = name => WINDOWS[name] || MARKS.exec(name)?.[1] || name;
 
   // ── from the page ──
 
-  const styleOf = (box, plain) => ({ family: WINDOWS[box.fontFamily] || box.fontFamily, bold: !!box.bold, italic: !!box.italic,
-    sizePt: Math.round(box.sizePt * 2) / 2, underline: !!box.underline, color: plain || BLACK(box.color) ? null : box.color });
+  const styleOf = (box, plain) => ({ family: familyOf(box.fontFamily), bold: !!box.bold, italic: !!box.italic,
+    sizePt: Math.round((box.statedPt ?? box.sizePt) * 2) / 2, underline: !!box.underline, color: plain || BLACK(box.color) ? null : box.color });
 
   // The rows of one page. Lines a reader read (type 'ocr') with their
   // measured pens, or, with source 'embedded', the PDF's own text.
@@ -65,7 +67,7 @@
         const runs = new Map(), runOf = src => {
           if (!runs.has(src)) {
             // the bullet has a set of its own, and no face
-            const f = /bullet/i.test(src) ? { family: 'Symbol' } : faces?.[src], own = f && { family: WINDOWS[f.family] || f.family, bold: !!f.bold, italic: !!f.italic };
+            const f = /bullet/i.test(src) ? { family: 'Symbol' } : faces?.[src], own = f && { family: familyOf(f.family), bold: !!f.bold, italic: !!f.italic };
             runs.set(src, own && (own.family !== run.family || own.bold !== run.bold || own.italic !== run.italic) ? { ...run, ...own } : run);
           }
           return runs.get(src);
@@ -89,8 +91,9 @@
       const baseline = b.y + b.h * .85 - 1.3, run = styleOf(b), em = b.sizePt / PT;
       let line = lines.find(l => Math.abs(l.baseline - baseline) < 1.5);
       if (!line) lines.push(line = { text: '', glyphs: [], refs: [], whole: true, baseline, sizePt: b.sizePt, end: null });
-      const gap = line.end == null ? 0 : b.x - line.end;
-      if (gap > .1 * em && !line.text.endsWith(' ')) line.text += ' '.repeat(Math.max(1, Math.round(gap / (.25 * em))));
+      // (of several blanks the viewer keeps the first, which says how wide they are)
+      const gap = line.end == null ? 0 : b.x - line.end, blank = line.text.endsWith(' ') && line.blank > .1 * em ? line.blank : .25 * em;
+      if (gap > .1 * em) line.text += ' '.repeat(Math.max(1, Math.round(gap / blank)));
       const at = line.text.length, chars = [];
       b.baseCharPositions.forEach((cp, i) => {
         if (/\s/.test(cp.c)) return;
@@ -101,6 +104,7 @@
       line.refs.push({ box: b, chars });
       const last = b.baseCharPositions.at(-1);
       line.end = b.x + last.x + (last.w || 0);
+      line.blank = /\s/.test(last.c) ? last.w || 0 : 0;
     }
     return lines.filter(l => l.glyphs.length).sort((a, b) => a.baseline - b.baseline);
   }
@@ -134,6 +138,45 @@
         });
         out.push({ box, laidCharX: xs });
       }
+    }
+    return out;
+  }
+
+  // ── letters side by side ──
+
+  // What the faces of these texts say of the letters that stand side by side in
+  // them, as plain tables for the engine's worker, which has no fonts
+  // (engine/word-source.mjs, facesFrom). texts: [{ text, run }], faceOf(run) →
+  // the face as shaping.js has it (wordFace), or null.
+  //   → { 'family|b|i': { kern: { 'A|V': ems }, openKern, ligatures: { ti: ems }, widths: { a: ems } } }
+  function pairsOf(texts, faceOf) {
+    const tables = {};
+    for (const { text, run } of texts) {
+      const face = faceOf(run);
+      if (!face?.kern) continue;
+      const key = [run.family, run.bold ? 'b' : '', run.italic ? 'i' : ''].join('|'), t = tables[key] ??= { kern: {}, openKern: {}, ligatures: {}, widths: {} };
+      for (const c of text) t.widths[c] ??= face(c);
+      const letters = [...text], note = (list, a, b, ems) => { if (ems) list[`${a}|${b}`] = ems; };
+      for (let i = 1; i < letters.length; i++) note(t.kern, letters[i - 1], letters[i], face.kern(letters[i - 1], letters[i]));
+      for (let i = 0, before = null; i < letters.length;) {
+        const joined = face.ligature(letters, i), own = letters.slice(i, i + (joined?.n ?? 1)).join('');
+        if (joined) t.ligatures[own] = joined.em;
+        if (before != null) note(t.openKern, before, own, face.openKern(before, own));
+        before = own;
+        i += joined?.n ?? 1;
+      }
+    }
+    return tables;
+  }
+  // The stretches of one face on these rows, blanks inside them included.
+  function textsOf(rows) {
+    const out = [];
+    for (const { text, glyphs } of rows) for (let from = 0, k = 1; k <= glyphs.length; k++) {
+      const a = glyphs[k - 1], b = glyphs[k];
+      if (b && b.run === a.run) continue;
+      // (a blank between two faces may be of either)
+      out.push({ run: a.run, text: text.slice(Math.max(0, glyphs[from].i - 1), a.i + 2) });
+      from = k;
     }
     return out;
   }
@@ -181,19 +224,20 @@
     }
     return blocks.map(list => {
       const lead = list[0].lead, paragraphs = list.map((p, n) => {
-        const before = n ? p.gap - (p.lead + list[n - 1].lead) / 2 : 0, own = p.runs.find(r => r.family !== 'Symbol' && r.gap == null) ?? p.runs[0];
+        const before = n ? p.gap - (p.lead + list[n - 1].lead) / 2 : 0, own = p.runs.find(r => !MARKS.test(r.family) && r.gap == null) ?? p.runs[0];
         return {
-          attrs: { align: ALIGN[p.align], leftIndent: p.left, rightIndent: p.right, firstIndent: p.first, leadingType: 'exact', leading: r4(p.lead), spaceBefore: r4(Math.max(0, before)),
-            tabs: p.tabs.map(t => ({ pos: r4(t.at - p.left), align: t.align, leader: t.leader || '' })) },
+          // (a paragraph that goes on beyond the page has its last line filled too)
+          attrs: { align: p.filled ? 'justify-all' : ALIGN[p.align], leftIndent: p.left, rightIndent: p.right, firstIndent: p.first, leadingType: 'exact', leading: r4(p.lead), spaceBefore: r4(Math.max(0, before)),
+            tabs: p.tabs.map(t => ({ pos: r4(t.at - p.left), align: t.align, leader: t.leader || '' })), knownLines: p.known ?? null },
           // a list mark of a face the page has no name for takes the text's
-          runs: p.runs.map(r => ({ text: r.text, attrs: { fontFamily: r.family === 'Symbol' ? own.family : r.family, sizePt: r.sizePt, bold: r.bold, italic: r.italic, underline: r.underline ? 'single' : 'none',
-            color: r.color || '#000000', seam: r.edit || 0, gap: r.gap ?? null } })),
+          runs: p.runs.map(r => ({ text: r.text, attrs: { fontFamily: MARKS.test(r.family) ? own.family : r.family, sizePt: r.sizePt, bold: r.bold, italic: r.italic, underline: r.underline ? 'single' : 'none',
+            color: r.color || '#000000', seam: r.edit || 0, gap: r.gap ?? null, ...(r.kern ? { autoKern: true } : {}), ...(r.ligatures ? { ot_liga: true, ot_clig: true } : {}) } })),
         };
       });
       const top = list[0].y - lead, bottom = list.at(-1).y + .4 * lead;
       return { rows: list.flatMap(p => p.rows.map(r => r.index)), apart: apart(list[0]), baselines: list.map(p => p.y / PT), box: {
         type: 'harfbuzz', page: number, textMode: 'frame', x: (left + moved) / PT, y: top / PT, w: (edge - left) / PT, h: (bottom - top) / PT,
-        story: { paragraphs }, frame: { layout: writer || 'word', ...(mode && mode !== 15 && writer !== 'classic' ? { compat: mode } : {}), autoHeight: true, baseline: 'fixed', baselineMin: r4(lead) },
+        story: { paragraphs }, frame: { layout: writer || 'word', ...(mode ? { compat: mode } : {}), autoHeight: true, baseline: 'fixed', baselineMin: r4(lead) },
       } };
     });
   }
@@ -227,12 +271,12 @@
     return story.paragraphs.map((para, n) => {
       const pa = SC.paraOf(para.attrs), before = n ? SC.paraOf(story.paragraphs[n - 1].attrs) : null, lead = pa.leadingType === 'exact' ? pa.leading : 0;
       return {
-        align: BACK[pa.align] || 'left', left: tw(pa.leftIndent), right: tw(pa.rightIndent), first: tw(pa.firstIndent), line: tw(lead) || null,
+        align: BACK[pa.align] || 'left', ...(pa.align === 'justify-all' ? { filled: true } : {}), left: tw(pa.leftIndent), right: tw(pa.rightIndent), first: tw(pa.firstIndent), line: tw(lead) || null,
         // Word puts a line's extra height above it, a frame half of it below
         before: tw(Math.max(0, pa.spaceBefore + (before && lead ? (before.leading - lead) / 2 : 0))), after: tw(pa.spaceAfter),
         tabs: (pa.tabs || []).map(t => ({ at: tw(t.pos + pa.leftIndent), kind: t.align, leader: t.leader })),
         runs: para.runs.filter(r => r.text).map(r => { const a = SC.charOf(r.attrs); return a.gap != null ? { bar: a.gap, size: a.sizePt }
-          : { text: r.text.split(SC.LINE_BREAK).join('\n'), family: a.fontFamily, size: a.sizePt, bold: a.bold, italic: a.italic, underline: a.underline !== 'none', color: a.color === '#000000' ? null : a.color, edit: a.seam || null }; }),
+          : { text: r.text.split(SC.LINE_BREAK).join('\n'), family: a.fontFamily, size: a.sizePt, bold: a.bold, italic: a.italic, underline: a.underline !== 'none', color: a.color === '#000000' ? null : a.color, edit: a.seam || null, ...(a.autoKern ? { kern: true } : {}), ...(a.ot_liga ? { ligatures: true } : {}) }; }),
       };
     });
   }
@@ -240,21 +284,27 @@
   // stories: its frames' fields (edited or not), top: first baseline, pt }]
   function docxOf(pages, title) {
     const { page } = pages[0], paragraphs = [];
+    // the highest first line of all pages says where the text begins
+    const top = Math.max(0, Math.min(...pages.map(p => p.stories[0]?.y ?? Infinity).filter(Number.isFinite), Infinity));
     for (const [k, { stories }] of pages.entries()) stories.forEach((s, n) => {
-      const own = paragraphsOf(s.story);
-      if (n && own[0]) own[0].before += tw(Math.max(0, (s.y - stories[n - 1].y - stories[n - 1].h) * PT));
-      if (k && !n && own[0]) own[0].newPage = true;
+      const own = paragraphsOf(s.story), [first] = own;
+      if (!first) return;
+      first.before += tw(Math.max(0, (n ? s.y - stories[n - 1].y - stories[n - 1].h : s.y - top) * PT));
+      if (k && !n) first.newPage = true;
       paragraphs.push(...own);
     });
+    // a last line filled by a line break leaves an empty one below it
+    paragraphs.forEach((p, i) => { const above = paragraphs[i - 1]; if (above?.filled && !p.newPage) p.before = Math.max(0, p.before - (above.line || 0)); });
     return { title, mode: page.mode ?? 15, paragraphs,
-      page: { width: tw(page.width), height: tw(page.height), left: tw(page.left), right: tw(page.right), top: Math.max(0, tw((pages[0].stories[0]?.y || 0) * PT)), bottom: 360 } };
+      page: { width: tw(page.width), height: tw(page.height), left: tw(page.left), right: tw(page.right), top: Number.isFinite(top) ? tw(top * PT) : 0, bottom: 360 } };
   }
 
   // ── in words ──
 
   const WRITER = { word: 'Word (modern)', classic: 'an older Word', 'word-1200': 'Word for a 1200 dpi printer', 'classic-1200': 'an older Word for a 1200 dpi printer', exact: 'Word, by the font’s own widths',
     'classic-distiller': 'Word, printed through Adobe Distiller', 'word-printed': 'Word, printed at 600 dpi', 'classic-printed': 'an older Word, printed at 600 dpi', 'word-printed-1200': 'Word, printed at 1200 dpi', 'word-printed-300': 'Word, printed at 300 dpi' };
-  const inch = pt => `${+(pt / 72).toFixed(2)}″`;
+  // (metric margins by the millimetre, unless the inches are the rounder ones)
+  const inch = pt => { const mm = pt / 72 * 25.4; return Math.abs(pt / 9 - Math.round(pt / 9)) > .01 && Math.abs(mm - Math.round(mm)) < .02 ? `${Math.round(mm) / 10} cm` : `${+(pt / 72).toFixed(2)}″`; };
   // What was found, for the bar. totals: the tally of the pages done.
   function verdict(found, totals = null) {
     if (!found) return 'No text read yet';
@@ -262,8 +312,8 @@
       : found.why === 'size' ? `Not looked at: ${found.detail}` : 'Not Word’s: no Word we know lays these lines';
     const margins = `margins ${inch(found.margins.left)} and ${inch(612 - found.margins.edge)}`;
     if (!found.writer) return `Word’s line breaks, ${margins}, but unknown letter spacing: letters stay as read`;
-    return `Laid by ${WRITER[found.writer] || found.writer}, ${margins}${totals?.lines ? ` · ${totals.exact} of ${totals.lines} lines match letter for letter` : ''}`;
+    return `Laid by ${WRITER[found.writer] || found.writer}${found.margins.look?.kern ? ', kerned' : ''}, ${margins}${totals?.lines ? ` · ${totals.exact} of ${totals.lines} lines match letter for letter` : ''}`;
   }
 
-  globalThis.WordPages = { rowsOf, sourceOf, placesOf, tally, rowAround, familyOf, storiesOf, fitDown, coveredBy, paragraphsOf, docxOf, verdict, WRITER };
+  globalThis.WordPages = { rowsOf, sourceOf, placesOf, tally, pairsOf, textsOf, rowAround, familyOf, storiesOf, fitDown, coveredBy, paragraphsOf, docxOf, verdict, WRITER };
 })();

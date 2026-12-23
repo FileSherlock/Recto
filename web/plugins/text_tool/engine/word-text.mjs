@@ -91,7 +91,7 @@ export function wordParagraph({
     const widths = words.map(w => [...w].reduce((s, c) => s + measure(c), 0));
     if (first <= 0 || body <= 0 || widths.some(w => !w))
       return unsupported('This paragraph needs more room.');
-    const result = wrapWords(widths, measure(' '), body, { firstColumn: first, mode: justify ? 15 : 14 });
+    const result = wrapWords(widths, measure(' '), body, { firstColumn: first, mode: justify ? 15 : 14, point: 1 / unitPt });
     if (!result.lines) return unsupported('A word is wider than the frame.');
     breaks = result.lines;
   }

@@ -39,7 +39,12 @@ test('what a layout cannot lay it says', () => {
   assert.equal(WP.refusal(para([plain, bold]), 'word'), null);
   assert.match(WP.refusal(para([plain, bold]), 'distiller'), /one plain/);
   assert.match(WP.refusal(para([{ text: 'a', attrs: { tracking: 20 } }]), 'word'), /plain/);
-  assert.match(WP.refusal(para([{ text: 'a', attrs: { autoKern: true } }]), 'word'), /unkerned/);
+  // Word's layouts know kerned text and standard ligatures, old Word through Distiller does not
+  for (const attrs of [{ autoKern: true }, { ot_liga: true, ot_clig: true }]) {
+    assert.equal(WP.refusal(para([{ text: 'a', attrs }]), 'word'), null);
+    assert.match(WP.refusal(para([{ text: 'a', attrs }]), 'distiller'), /unkerned/);
+  }
+  assert.match(WP.refusal(para([{ text: 'a', attrs: { ot_dlig: true } }]), 'word'), /plain/);
   assert.match(WP.refusal(para([plain], { list: 'bullet' }), 'word'), /lists/);
   assert.match(WP.refusal(para([{ text: '\u05d0\u05d1', attrs: {} }]), 'word'), /shaping/);
 });
@@ -65,6 +70,33 @@ test('a line is drawn in its runs, and exported without tabs, bars and the blank
   assert.deepEqual(runs.map(r => [r.text, !!r.a.bold, r.xs[0]]), [['aaaa ', false, 0], ['bbbb', true, 27], [' ', false, 51]]);
   assert.equal(first.pens[10], 54);                       // the bar
   assert.equal(first.right, 84);
+});
+
+test('letters side by side: kerned by the face, a ligature laid as one glyph and drawn as one leaf', () => {
+  // A and V stand a tenth of an em closer, with ligatures on a fifth; f and i are one glyph .8 em wide
+  const face = Object.assign(advanceOf(), { kern: (a, b) => (a + b === 'AV' ? -.1 : 0), openKern: (a, b) => (a + b === 'AV' ? -.2 : a === 'fi' && b === 'x' ? -.05 : 0), ligature: (text, i) => (text[i] === 'f' && text[i + 1] === 'i' ? { n: 2, em: .8 } : null) });
+  const pens = (text, attrs) => { const para = { attrs: {}, runs: [{ text, attrs }] }, laid = layParagraph(WP.paragraphOf(para, () => face), { origin: 0, width: 468 }, 'exact'); return WP.linesOf(para, laid, null)[0]; };
+  const xs = line => line.pens.map(x => +x.toFixed(4));
+  assert.deepEqual(xs(pens('AVA', {})), [0, 6, 12]);
+  assert.deepEqual(xs(pens('AVA', { autoKern: true })), [0, 4.8, 10.8]);
+  assert.deepEqual(xs(pens('AVA', { autoKern: true, ot_liga: true })), [0, 3.6, 9.6]);
+  const joined = pens('afix', { autoKern: true, ot_liga: true });
+  assert.deepEqual([xs(joined), joined.ligatures], [[0, 6, 10.8, 15], [[1, 3]]]);     // its letters share its width, whatever is kerned behind it
+  assert.deepEqual(pens('afix', { autoKern: true }).ligatures, []);
+});
+
+test('a character the face lacks is laid as half an em, not refused', () => {
+  const [line] = lay({ attrs: {}, runs: [{ text: 'a\u4e00b', attrs: {} }] }, { origin: 0, width: 468 });
+  assert.deepEqual(line.pens, [0, 6, 12]);
+});
+
+test('a known line ends where it is known to, as long as it stands there whole', () => {
+  // two words fit a line of 50 pt; the page had the second on the next line
+  const para = knownLines => ({ attrs: { knownLines }, runs: [{ text: 'aaaa bbb cc dddd', attrs: {} }] }), texts = p => lay(p, { origin: 0, width: 50 }).map(l => l.text);
+  assert.deepEqual(texts(para(null)), ['aaaa bbb ', 'cc dddd']);
+  assert.deepEqual(texts(para(['aaaa ', 'bbb cc '])), ['aaaa ', 'bbb cc ', 'dddd']);
+  const typed = SC.insertText(story([para(['aaaa ', 'bbb cc '])]), { p: 0, o: 0 }, 'x').story.paragraphs[0];
+  assert.deepEqual(texts(typed), ['xaaaa ', 'bbb cc ', 'dddd']);                       // the first is laid anew, the second is still there
 });
 
 test('a size on a printer grid is the one Word writes', () => {
