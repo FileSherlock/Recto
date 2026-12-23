@@ -20,5 +20,13 @@ export async function exercise(page, doc, note) {
   if (!info.ran) throw new Error('vector_redactions did not look at vector.pdf page 1 (the mask core did not load?)');
   if (info.count < 1) throw new Error('vector_redactions detected 0 bars on vector.pdf page 1');
   if (info.dupes > 0) throw new Error(`vector_redactions left ${info.dupes} stacked duplicate box(es) on vector.pdf`);
-  note.push(`vector bars ${info.count}`);
+  // what the PDF itself says of them, where a reader of it is installed: edges and letters, or nothing — never half
+  const said = await page.evaluate(async () => {
+    if (typeof RedactionAudit === 'undefined') return null;
+    const n = await VectorRedactions.measurePage(1);
+    const bars = utbState.boxes.filter(b => b.refineInfo?.source === 'pdf');
+    return { n, bars: bars.length, dumb: bars.filter(b => !pdfMeasureWidths(b, ['a', 'n'])?.widths.some(w => w > 0)).length };
+  });
+  if (said && (said.n > said.bars || said.dumb)) throw new Error(`vector_redactions: ${JSON.stringify(said)}`);
+  note.push(`vector bars ${info.count}${said ? `, ${said.bars} measured from the PDF` : ''}`);
 }

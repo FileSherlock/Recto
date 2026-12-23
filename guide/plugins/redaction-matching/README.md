@@ -279,6 +279,18 @@ cannot draw keeps its HarfBuzz width. The two agree to the font unit on the
 memos; they differ where a document was set in another build of the face
 (tol0 LAWS §6).
 
+Before either, the optional seam **`window.pdfMeasureWidths(box, strings)`** answers for a
+bar of a digital PDF whose edges the file itself gives (`refineInfo.source: 'pdf'`):
+`{ widths, face, lacking }`, the names in the letter widths of the font the PDF carries.
+Nothing else is then asked, the bar is graded *Exact*, and `refineInfo.tolerance` says how
+far the page's own words stray from their font. The bar's **Bold** and *Italic* switches
+choose the style. A name with a letter that font lacks is not compared, and counted.
+
+On such a page, and on any digital page, no name of a shipped list is written into a bar by
+itself: that a stranger's name is as wide as the bar is no reason to write it into somebody's
+letter. The panel lists what fits, the user's own names first; one of those, or a name the
+user picks, is written.
+
 **What could not be measured is never a width.** The shaper is asked to
 report (`report: true`): the face it measured with, and the characters each
 name has no glyph for. A name it gave no width, or one with a character the

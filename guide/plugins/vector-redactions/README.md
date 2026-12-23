@@ -15,6 +15,16 @@ Detects black redaction bars on born-digital (`source === 'render'`) PDF pages t
 3. **Shape and interior tone filtering (`isRedactionBar`).** Drops hollow 1-px frame borders, mid-gray shaded table cells, page-edge bleed strips, narrow vertical column dividers, long thin horizontal rules with no text sharing their row, and tiny square bullets (`≤ 11 × 11 px`), while keeping solid black bars — including bars carrying white exemption overlay lettering such as `(b)(6)`.
 4. **Clean coexistence (`overlapShare` & `yieldSupersededBoxes`).** Deduplicates by true 2D intersection share (`> 0.45`), never by centre distance (so adjacent bars `[J.] [Mustermann]` a space apart both stay). Each created box carries `vectorSource = true`; if another detector (such as `ocr_tool`) or the user places a redaction box over the same bar, `vector_redactions` removes its superseded `vectorSource` box on `redactions:connected` before `redaction_refiner` runs, so two boxes never stack on one bar.
 
+## What the PDF itself says
+
+A picture of the page gives a bar's edges to a pixel. Where `redaction_audit` is installed, its
+`RedactionAudit.measure(page)` reads them from the file, and `measurePage` puts the bar there:
+`refineInfo.source: 'pdf'`, `exact`, both sides of kind `given` with the reason in words, and the
+`tolerance` in px. `redaction_refiner` leaves such a bar alone until it is moved. For these bars the
+plugin offers **`window.pdfMeasureWidths(box, strings)`**: names in the letter widths of the font the
+file carries, in the style the bar's Bold and Italic switches choose, `null` for a name with a letter
+that font lacks. A bar moved by hand before the answer comes stays where it was put.
+
 ## Dependencies
 
 - **Requires `core` (`Doc`, `PDFHooks`), `webgl_mask` (`MaskCore`) and `text_tool` (`utbState`, `UnifiedTextBox`, `renderBox`), all guarded.** Calls `utbConnectRedactionsToLines` (`embedded_text_viewer`) and `calculateAllWidths` (`redaction_matching`) when present.

@@ -29,6 +29,20 @@ The summary card displays the detected **Redactor tool** badge (e.g., `Adobe Acr
 
 Clicking any bar card (or a peer chip under `same width:`) turns to that bar's page via `goToPage`, scrolls the bar into view and pulses its SVG frame; clicking a bar's SVG frame on the page selects and scrolls to its card in the panel.
 
+## Measuring for a matcher
+
+`RedactionAudit.measure(page)` (`measure.mjs`, in the same worker) says how wide the text under
+each bar of a digital page is, in points, and gives the letter widths of the font beside it, in
+every style the file carries. It returns widths, never text. Two ways, by what made the bar:
+
+- **Cut to the text** (Acrobat's redaction, for one): the bar is exactly as wide as the letters it
+  removed, in place or a whole point to the left. The letters beside the bars show which, and the
+  bar's own edges are then the text's. On a page whose original is at hand, 17 of 17 bars were within
+  0.01 pt.
+- **Drawn by hand**: the text ends at the letters beside the bar, up to 0.16 pt off on that page.
+
+A bar with text still under it, a bar on a scan, and a bar with nothing beside it are left out.
+
 ## Dependencies
 
 - **Requires core (`Doc.bytes`, `Doc.pageSize`, `Doc.pageImageRect`, `PDFHooks`, `assetURL`) and the vendored MuPDF + HarfBuzz WebAssembly modules.**

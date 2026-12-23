@@ -6,6 +6,7 @@
 
 import { auditDocument } from './engine/audit.mjs';
 import { triageDocument } from './engine/triage.mjs';
+import { measurePage } from './measure.mjs';
 import { mergeWordlists } from './engine/wordlist-parse.mjs';
 
 let mupdf = null;
@@ -150,6 +151,11 @@ self.onmessage = async e => {
     }
     if (type === 'triage') {
       const report = await runTriageJob(e.data);
+      self.postMessage({ id, ok: true, report });
+      return;
+    }
+    if (type === 'measure') {
+      const report = measurePage({ mupdf, hb, MaskCore: globalThis.MaskCore || null, bytes: new Uint8Array(e.data.bytes), page: e.data.page });
       self.postMessage({ id, ok: true, report });
       return;
     }

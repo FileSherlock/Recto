@@ -1205,11 +1205,20 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 // `rule`: where the reader did not measure a width at all but laid each name
 // into the bar's line, by the rule the page was laid with — a width it gives
 // is then the bar's own and how far the name is from fitting.
+// Before either: a bar whose edges and letters the PDF itself gives
+// (window.pdfMeasureWidths(box, strings) → { widths, face, lacking } or null).
+// Its widths are the font's own in the file; a name with a letter that font
+// lacks gets none, and no other font is asked.
 const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms
 async function measureNames(box, strings) {
   const widths = {};
   let face = null, rule = null, how = null, loosePens = false, open = null, pitch = 0, error = null, shaped = null, unshaped = 0;
   if (!strings.length) return { widths, face, rule, how, loosePens, open, pitch, error, shaped, unshaped };
+  const given = typeof pdfMeasureWidths === 'function' ? pdfMeasureWidths(box, strings.map(c => caseName(box, c))) : null;
+  if (given) {
+    strings.forEach((c, i) => { if (given.widths[i] > 0) widths[c] = given.widths[i]; });
+    return { widths, face: given.face, rule, how, loosePens, open, pitch, error, shaped: { family: given.face, style: 'regular' }, unshaped: given.lacking };
+  }
   // letter-spacing (rare on redactions) adds a fixed advance between every
   // pair of glyphs; the shaper does not model it, so it is folded in
   const lsPx = box.letterSpacing ? box.letterSpacing * GEO.docPtToPx(box.sizePt) : 0;
@@ -1418,6 +1427,7 @@ function penExact(box) {
  *  tell (a page a word processor printed), a name's width already says by how
  *  much it misses, and only the rounding is left. */
 function penTolerance(box) {
+  if (box.refineInfo?.source === 'pdf' && box.refineInfo.tolerance > 0) return box.refineInfo.tolerance;   // said with the edges
   if (box.widthLoosePens && !box.widthRule) return PEN_TOL_LOOSE_PX;
   const slack = box.refineInfo?.slack ?? (box.widthRule ? 0 : null);
   return Number.isFinite(slack) && box.widthFace ? Math.min(PEN_TOL_PX, slack + PEN_ROUNDING_PX) : PEN_TOL_PX;
@@ -1698,7 +1708,9 @@ function getBoxMatchInfo(box) {
     ? measured.filter(c => !fitsHere(c) && fitsRange(field, d(c))).map(c => entry(c, true))
     : [];
   const rank = e => VERDICT_RANK[entryVerdict(box, e)] ?? 1;
+  const mine = e => (unreadPage(box) && isOwnName(box, e) ? 0 : 1);   // the user's names before strangers of the same width
   const best = (x, y) => (rank(x) - rank(y))
+    || (mine(x) - mine(y))
     || ((x.kind === 'pair' ? 0 : 1) - (y.kind === 'pair' ? 0 : 1))
     || ((x.near ? 1 : 0) - (y.near ? 1 : 0))
     || (x.diff - y.diff);
@@ -1826,8 +1838,15 @@ const UNJUDGED_COLOR = '#dadce0';
 
 /** Is a bar's shown reading written on the page? A near miss is no fit, and one
  *  the page's pixels speak against is nobody's claim: both stay in the panel,
- *  and are written only when the user pins them. */
-const isWritten = (box, e, loose) => (!loose && entryVerdict(box, e) !== 'contradicted') || box.matchPick === e.key;
+ *  and are written only when the user pins them. So does a name from a shipped
+ *  list on a page no reader has read letter by letter (a digital PDF, whose bar
+ *  shows no pixel of the text): that a stranger's name is as wide as the bar is
+ *  no reason to write it into somebody's letter. A name of the user's own is
+ *  written. */
+const unreadPage = box => box.refineInfo?.source === 'pdf' || box.refineInfo?.source === 'embedded';
+const isOwnName = (box, e) => !!barNames(box).names.get(e.name)?.some(o => o.list === YOUR_NAMES);
+const isWritten = (box, e, loose) => box.matchPick === e.key
+  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)));
 
 /** Label a bar with its shown reading, as the bar writes it, in the colour of
  *  its verdict, on the edge the refiner knows exactly: a name that ends at a
@@ -2018,6 +2037,7 @@ function rmTolChip(box) {
     const why = box.refineInfo?.left?.kind === 'column' ? "The bar opens its line: the name starts where the page's other lines start, and is laid from there as the page's producer laid them. This is what those lines and the letters after the bar leave open."
       : box.widthHow?.far ? `Letters stand on one side only, and the paragraph gives the other end: ${box.widthHow.far === 'right' ? 'its lines are justified, so this one is filled up to its edge' : 'its lines all start at one place'}. Each name is laid into the line, and fits when every letter stays where it is.`
       : box.widthRule && penTolerance(box) < PEN_TOL_PX ? "Each name is laid into the line as the page's producer laid it: it fits when every letter on both sides of the bar stays where it is. This is what those letters leave open."
+      : box.refineInfo?.source === 'pdf' ? "Both edges come from the PDF itself: this is how far the page's own words stray from their font's widths."
       : penTolerance(box) < PEN_TOL_PX ? "Both edges are worked out from all letters of the words beside the bar: this is what they leave open."
       : "Both edges come from the reader's ¼-px pens: the width is exact to the lattice.";
     return `<span class="rm-chip is-pens" title="${escAttr(why)}">±${+tol.toFixed(2)} px · pens</span>`;
@@ -2093,6 +2113,7 @@ function rmEdgeText(box, side) {
   const n = s.spaces ?? (s.space > 0 ? 1 : 0);
   switch (s.kind) {
     case 'column': return ['pen', `The bar opens its line: the hidden text starts where ${s.lines || 'the'} other lines of the page start, known to ±${+(s.slack || 0).toFixed(3)} px.`];
+    case 'given': return ['pen', escAttr(s.says)];
     case 'ink': return ['black', `The nearest word${s.token ? ` (${rmQuote(s.token)})` : ''} is ${+(s.gap || 0).toFixed(1)} px further off than a space — a tab or a column, not the hidden text's neighbour: the edge is where the black ends.`];
     case 'fragment': return ['pen', `${rmQuote(s.token)} is not a word on its own: read as part of ${rmQuote(s.word)}, whose other letters (${rmQuote(s.hidden)}) the bar hides with a space and the name.${box.widthRule ? ' Each name is also tried without them.' : ' A guess: not exact.'}${sliver}`];
     case 'punct': return ['pen', s.reason === 'abuts'
@@ -2121,6 +2142,7 @@ function rmMeasureText(box) {
       + rmPitchText(box)
       + (tried.length ? ` What stands beside the name is not certain, so each name is also tried ${tried.map(w => RM_READ_WHY[w] || w).join(', and ')}.` : '');
   }
+  if (box.refineInfo?.source === 'pdf' && box.widthFace) return `Each name's width is added up from the letter widths of ${escAttr(box.widthFace)}, the font the PDF itself carries, and compared with the bar's width. If the hidden text is set in another style than the words beside it, switch Bold or Italic on for this bar.`;
   if (box.widthFace && box.widthLoosePens) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}) and compared with the bar's width. The names could not be laid into the line itself: on this page every letter stands up to a quarter of a pixel off the font's own widths, as where a printer's grid has moved it, and this line does not come back by any printer's rule known here. So a fit says less than on a line that can be laid again.`;
   if (box.widthFace) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}), advanced as its producer advanced them, and compared with the bar's width. The names could not be laid into the line itself: the page's lines do not follow one rule, or an edge is not a letter's.`;
   const f = box.shapedFace;

@@ -799,7 +799,19 @@
     return workerRequest({ type: 'triage', bytes: copy, fileName, lang, pages }, [copy]);
   }
 
+  /** How wide the text under this page's bars is, and the letters of the font
+   *  beside each, from the PDF itself (measure.mjs) — null for a picture. */
+  async function raMeasure(pageNum) {
+    if (!state.numPages || !Doc.info) return null;
+    const rawBuf = await Doc.bytes();
+    if (!hasPdfHeader(rawBuf)) return null;
+    await ensureWorker();
+    const copy = rawBuf.slice(0);
+    return workerRequest({ type: 'measure', bytes: copy, page: pageNum }, [copy]);
+  }
+
   window.RedactionAudit = {
+    measure: raMeasure,
     state: raState,
     open: () => raSetPanel(true),
     close: () => raSetPanel(false),

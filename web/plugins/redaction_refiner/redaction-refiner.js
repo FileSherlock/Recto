@@ -885,7 +885,11 @@
     // a bar that left the model during an await (another document opened, or
     // it was deleted) is neither written nor drawn — the old document's bar
     // was drawn onto the next document's page 1
-    const gone = () => typeof utbState !== 'undefined' && utbState.getBox?.(box.id) !== box;
+    // — nor is one whose edges the PDF itself gave meanwhile (source 'pdf'):
+    // no word beside it knows them better
+    const given = () => box.refineInfo?.source === 'pdf' && box.refineInfo.x === box.x && box.refineInfo.w === box.w;
+    const gone = () => given() || (typeof utbState !== 'undefined' && utbState.getBox?.(box.id) !== box);
+    if (given()) return false;
     await loadDictionary();
     if (gone()) return false;
 

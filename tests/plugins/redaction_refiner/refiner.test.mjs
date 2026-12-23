@@ -172,6 +172,16 @@ test('an abbreviation, an acronym or a name particle beside a bar is a word, not
   await R.refineRedaction(box);
   assert.equal(box.refineInfo.left.kind, 'word');
   near(box.x, inkEnd(left) + SPACE, 0.05, 'left edge = Dr + space');
+
+  // edges the PDF itself gave stand, whatever the words beside the bar say; a bar moved since is refined again
+  box.x -= 2; box.w += 2;
+  box.refineInfo = { source: 'pdf', exact: true, x: box.x, w: box.w };
+  const { x, w } = box;
+  assert.equal(await R.refineRedaction(box, { force: true }), false);
+  assert.deepEqual([box.x, box.w, box.refineInfo.source], [x, w, 'pdf']);
+  box.x += 1;
+  await R.refineRedaction(box, { force: true });
+  assert.notEqual(box.refineInfo.source, 'pdf');
 });
 
 test('a list changed to one of the same size is read anew (namesVersion)', () => {

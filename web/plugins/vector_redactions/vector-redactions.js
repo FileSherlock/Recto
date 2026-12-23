@@ -9,6 +9,7 @@
   'use strict';
 
   const OVERLAP_DUP = 0.45;
+  const SAME_BAR = 0.6;          // a bar of the PDF and one of the picture are the same
   const vrState = {
     docHash: null,
     donePages: new Set(),
@@ -73,6 +74,72 @@
     return maskCore;
   }
 
+  // ── The PDF's own word on a bar ──
+  // The picture gives a bar's edges to a pixel, and a font that is not
+  // installed is stood in for by another. The file knows both: where a
+  // reader of it is on the page (window.RedactionAudit.measure), the bar takes
+  // the edges of the text it hides, and names are measured in the letters the
+  // PDF itself carries (window.pdfMeasureWidths below).
+  const measured = new WeakMap();            // bar → what the PDF says of it
+  const KIND_WORD = { glyph: 'the letter beside it', space: 'the space beside it', margin: 'where the other lines of the page start' };
+  function edgeOf(side, m, isLeft) {
+    const s = m[isLeft ? 'left' : 'right'];
+    const says = m.cut != null
+      ? `The program that made this bar cut it to the letters it removed${m.cut ? ` and set it ${m.cut} pt to the left` : ''}: the bar's own edge in the PDF is the text's.${s?.space ? ' One space beside the text is under the bar, too.' : ''}`
+      : `The PDF says where the hidden text ends: at ${KIND_WORD[s?.kind] || 'the letters beside it'}${s?.space ? ', less one space' : ''}.`;
+    return { kind: 'given', says, token: side?.token, space: side?.space || 0, partial: false };
+  }
+  async function measurePage(pageNum) {
+    const reader = globalThis.RedactionAudit?.measure;
+    const mine = () => utbState.boxes.filter(b => b.type === 'redaction' && b.vectorSource && b.page === pageNum);
+    if (typeof reader !== 'function' || !mine().length) return 0;
+    const hash = state.docHash;
+    const [r, size] = await Promise.all([reader(pageNum), Doc.pageSize(pageNum)]);
+    if (state.docHash !== hash || !r?.bars?.length || !(r.width > 0)) return 0;
+    const sx = size.width / r.width, sy = size.height / r.height, [ox, oy] = r.origin;
+    let n = 0;
+    for (const m of r.bars) {
+      const at = { x: (m.rect[0] - ox) * sx, y: (m.rect[1] - oy) * sy, w: (m.rect[2] - m.rect[0]) * sx, h: (m.rect[3] - m.rect[1]) * sy };
+      const box = mine().find(b => VectorRedactionsCore.overlapShare({ ...at, x: b.ink?.x0 ?? b.x, w: b.ink ? b.ink.x1 - b.ink.x0 : b.w, y: b.y, h: b.h }, at) > SAME_BAR);
+      if (!box) continue;
+      const was = box.refineInfo;
+      if (box.refined !== true && was && (was.x !== box.x || was.w !== box.w)) continue;   // moved by hand
+      box.x = (m.x0 - ox) * sx;
+      box.w = (m.x1 - m.x0) * sx;
+      box.refined = true;
+      box.bold = m.faces[0].bold;
+      box.italic = m.faces[0].italic;
+      box.refineInfo = {
+        source: 'pdf', exact: true, x: box.x, w: box.w, remnants: [], blocked: was?.blocked || { left: false, right: false }, margin: { left: false, right: false },
+        left: edgeOf(was?.left, m, true), right: edgeOf(was?.right, m, false), tolerance: m.tolerancePt * sx,
+      };
+      measured.set(box, { ...m, sx });
+      if (typeof renderBox === 'function') renderBox(box);
+      n++;
+    }
+    if (n && typeof calculateAllWidths === 'function') calculateAllWidths();
+    return n;
+  }
+
+  /** Texts in the letters the PDF carries, px → { widths: (number|null)[], face,
+   *  lacking } — null for a bar the PDF says nothing of. A text with a letter the
+   *  font does not have gets null: `lacking` counts them. Where a space may stand
+   *  between a mark and the text, a text is taken the way it comes nearer. */
+  function pdfMeasureWidths(box, strings) {
+    const m = measured.get(box);
+    const face = m?.faces.find(f => f.bold === !!box.bold && f.italic === !!box.italic);
+    if (!face) return null;
+    let lacking = 0;
+    const space = face.chars[' '];
+    const widths = strings.map(s => {
+      let w = 0;
+      for (const c of s) { const a = face.chars[c] ?? (/\s/.test(c) ? space : 0); if (!a) { lacking++; return null; } w += a; }
+      if (m.left?.either && Math.abs(w + space - (m.x1 - m.x0)) < Math.abs(w - (m.x1 - m.x0))) w += space;
+      return w * m.sx;
+    });
+    return { widths, face: face.font, lacking };
+  }
+
   async function detectPage(pageNum) {
     if (typeof Doc === 'undefined' ||
         typeof VectorRedactionsCore === 'undefined' || typeof utbState === 'undefined' ||
@@ -131,6 +198,7 @@
         if (typeof utbConnectRedactionsToLines === 'function') await utbConnectRedactionsToLines();
         if (typeof state !== 'undefined' && state.docHash !== hash) return added;
         if (typeof calculateAllWidths === 'function') calculateAllWidths();
+        measurePage(pageNum).catch(e => { if (!e?.cancelled && !e?.closed) console.warn('[vector_redactions]', e); });
       }
       return added;
     } catch (err) {
@@ -162,9 +230,11 @@
     PDFHooks.on('redactions:connected', yieldSupersededBoxes);
   }
 
+  globalThis.pdfMeasureWidths = pdfMeasureWidths;
   globalThis.VectorRedactions = {
     state: vrState,
     detectPage,
+    measurePage,
     yieldSupersededBoxes,
     extractBoxesFromMask: (map, w, h) => VectorRedactionsCore.detectBars(null, w, h, map),
   };

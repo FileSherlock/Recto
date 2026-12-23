@@ -247,6 +247,36 @@ test('the redactor\'s padding is measured on the document\'s bars between two pe
   assert.ok(Math.abs(seenPadding() - 2.6) < 1e-9);
 });
 
+test('a bar the PDF itself measures: its edges, its letters, its tolerance; a stranger is not written into it', async () => {
+  useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')], ['Eve']);
+  const box = bar({ w: 31, widths: {} });
+  utbState.boxes = [box];
+  const says = { kind: 'given', says: 'The bar is cut to the letters <it> removed.' };
+  box.refineInfo = { ...exactInfo(box), source: 'pdf', left: says, right: says, tolerance: 0.4 };
+  // HarfBuzz would say Ada 30.0: the file's own letters win, and a name with a letter the font lacks is not compared
+  const own = { Ada: 31.2, Bob: 31.1, Eve: 31.3 };
+  globalThis.pdfMeasureWidths = (b, strings) => ({ widths: strings.map(s => own[s] ?? null), face: 'Frutiger-Light', lacking: strings.filter(s => !own[s]).length });
+  try {
+    await calculateWidthsForRedaction(box.id);
+    assert.deepEqual(box.widths, own);
+    assert.equal(box.widthFace, 'Frutiger-Light');
+    assert.equal(box.unshaped, 1);
+    assert.equal(effectiveTolerance(box), 0.4);
+    assert.equal(rmGrade(box), 'exact');
+    assert.ok(rmHowHtml(box).includes('&lt;it&gt;'), 'the reason is shown as text');
+    // the user's own name comes first and is written; without it nobody is, though two fit
+    assert.deepEqual(getBoxMatches(box), ['Eve', 'Bob', 'Ada']);
+    assert.equal(box.labelText, 'Eve');
+    useNames([person(null, 'Ada'), person(null, 'Bob')]);
+    utbState.boxes = [box];
+    await calculateWidthsForRedaction(box.id);
+    assert.deepEqual(getBoxMatches(box), ['Bob', 'Ada']);
+    assert.equal(box.labelText, '');
+    box.matchPick = 'Ada'; labelBar(box);
+    assert.equal(box.labelText, 'Ada', 'a name the user picks is written');
+  } finally { delete globalThis.pdfMeasureWidths; }
+});
+
 test('widths come from the page\'s own face when a reader offers them, else from HarfBuzz', async () => {
   useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')]);
   const mk = () => {
