@@ -40,7 +40,7 @@
 const pixelView = {
   on: false,
   diff: false,
-  loading: false,     // glyph sets being fetched (the cache-hit path never loads them)
+  loading: null,      // the glyph sets' load while it runs (the cache-hit path never starts one)
   pages: new Map(),   // `${docHash}|${page}` -> { page: whitened {w,h,gray}, mask, rawMask, quant } | null — the last PV_PAGES_KEPT pages
   results: new Map(), // box.id -> { set, ink, count, within, masked, outside, unexplained, glyphs, phy, tol }
   windows: new Map(), // box.id -> { page, r } — the last render window of every drawn box
@@ -738,9 +738,14 @@ function pvSettle() {
 
 // ── toggles, status, lifecycle ────────────────────────────────
 
-async function pvEnsureSets() {
-  if (ocrToolState.sets || pixelView.loading) return;
-  pixelView.loading = true;
+// Resolves once the load is over, for whoever asks while it runs too: a caller
+// sent away then took "no sets" for the page's answer and kept it (every bar's
+// verdicts on a first visit over a real network).
+function pvEnsureSets() {
+  if (ocrToolState.sets) return Promise.resolve();
+  return pixelView.loading ||= pvLoadSets();
+}
+async function pvLoadSets() {
   setOcrStatus('MuPDF pixels: loading glyph sets…');
   try {
     await ocrLoadSets();
@@ -749,7 +754,7 @@ async function pvEnsureSets() {
     setOcrStatus(`MuPDF pixels: ${e.message}`);
     pvSetOn(false);
   } finally {
-    pixelView.loading = false;
+    pixelView.loading = null;
   }
   if (pixelView.on) { window.renderAllTextLayers?.(); pvSettle(); }
 }
