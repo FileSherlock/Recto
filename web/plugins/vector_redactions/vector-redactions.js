@@ -121,6 +121,33 @@
     return n;
   }
 
+  /** One candidate string's width in pt for a measured bar and one of its faces,
+   *  including pair and boundary kerning when active; null if a character is lacking. */
+  function measureTextPt(m, text, face = m?.faces?.[0]) {
+    if (!m || !face) return null;
+    const space = face.chars[' '], kern = face.kern, hole = m.x1 - m.x0;
+    let w = 0, prev = '', first = '', last = '';
+    for (const c of text) {
+      const ch = /\s/.test(c) ? ' ' : c;
+      const a = face.chars[c] ?? (ch === ' ' ? space : 0);
+      if (!a) return null;
+      if (!first) first = ch;
+      if (prev && kern) w += kern[prev + ch] || 0;
+      w += a;
+      prev = ch;
+      last = ch;
+    }
+    if (m.right?.adj && last && kern) w += kern[last + m.right.adj] || 0;
+    if (m.left?.either) {
+      const mCh = m.left.markAdj;
+      const wNoSpace = w + (mCh && first && kern ? (kern[mCh + first] || 0) : 0);
+      const wSpace = w + space + (kern ? ((mCh ? (kern[mCh + ' '] || 0) : 0) + (first ? (kern[' ' + first] || 0) : 0)) : 0);
+      return Math.abs(wSpace - hole) < Math.abs(wNoSpace - hole) ? wSpace : wNoSpace;
+    }
+    if (m.left?.adj && first && kern) w += kern[m.left.adj + first] || 0;
+    return w;
+  }
+
   /** Texts in the letters the PDF carries, px → { widths: (number|null)[], face,
    *  lacking } — null for a bar the PDF says nothing of. A text with a letter the
    *  font does not have gets null: `lacking` counts them. Where a space may stand
@@ -130,11 +157,9 @@
     const face = m?.faces.find(f => f.bold === !!box.bold && f.italic === !!box.italic);
     if (!face) return null;
     let lacking = 0;
-    const space = face.chars[' '];
     const widths = strings.map(s => {
-      let w = 0;
-      for (const c of s) { const a = face.chars[c] ?? (/\s/.test(c) ? space : 0); if (!a) { lacking++; return null; } w += a; }
-      if (m.left?.either && Math.abs(w + space - (m.x1 - m.x0)) < Math.abs(w - (m.x1 - m.x0))) w += space;
+      const w = measureTextPt(m, s, face);
+      if (w == null) { lacking++; return null; }
       return w * m.sx;
     });
     return { widths, face: face.font, lacking };
@@ -235,6 +260,7 @@
     state: vrState,
     detectPage,
     measurePage,
+    measureTextPt,
     yieldSupersededBoxes,
     extractBoxesFromMask: (map, w, h) => VectorRedactionsCore.detectBars(null, w, h, map),
   };

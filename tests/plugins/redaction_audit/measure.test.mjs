@@ -13,8 +13,8 @@ const engine = async () => {
   const fx = await import('../../cli/fixtures.mjs');
   await import('../../../web/plugins/webgl_mask/mask-core.js');
   const hb = await import('../../../web/vendor/harfbuzz/index.mjs');
-  const { measurePage } = await import('../../../web/plugins/redaction_audit/measure.mjs');
-  return { fx, measure: bytes => measurePage({ mupdf: fx.mupdf, hb, MaskCore: globalThis.MaskCore, bytes, page: 1 }) };
+  const { measurePage, measureTextPt } = await import('../../../web/plugins/redaction_audit/measure.mjs');
+  return { fx, hb, measureTextPt, measure: bytes => measurePage({ mupdf: fx.mupdf, hb, MaskCore: globalThis.MaskCore, bytes, page: 1 }) };
 };
 const widthOf = (bar, text) => [...text].reduce((w, c) => w + (bar.faces[0].chars[c] ?? NaN), 0);
 
@@ -66,4 +66,106 @@ test('a page set word by word: the space beside the bar is outside it', { skip }
   const [bar] = bars;
   assert.ok(Math.abs(bar.x0 - hidden[0]) < 0.05 && Math.abs(bar.x1 - hidden[1]) < 0.05, JSON.stringify([bar.x0, bar.x1, hidden]));
   assert.equal(bar.left?.space ?? 0, 0);
+});
+
+test('a kerned page vs an unkerned page in the same font: pair kerns apply only where the page kerns', { skip }, async () => {
+  const { fx, hb, measure, measureTextPt } = await engine();
+  const { mupdf } = fx, size = 10.5;
+
+  // Test both legacy `kern` (Arial, where GPOS has no `kern` feature so Skia/DirectWrite reads `kern`)
+  // and OpenType `GPOS` `kern` (Calibri), each after `subsetFonts()` strips kerning from the PDF font.
+  for (const [label, file] of [['Arial', 'arial.ttf'], ['Calibri', 'calibri.ttf']]) {
+    const rawFont = fs.readFileSync(new URL(`../../../web/assets/fonts/${file}`, import.meta.url));
+    const font = new mupdf.Font(label, rawFont);
+    const blob = new hb.Blob(new Uint8Array(rawFont)), face = new hb.Face(blob, 0), hbf = new hb.Font(face), upem = face.upem;
+    const legacyPairs = new Map();
+    const gposScripts = face.getTableScriptTags('GPOS') || [];
+    const hasGposKern = gposScripts.some((_, idx) => (face.getLanguageFeatureTags('GPOS', idx, 0xFFFF) || []).includes('kern'));
+    const kb = !hasGposKern && face.referenceTable('kern');
+    if (kb?.byteLength >= 18) {
+      const dv = new DataView(kb.buffer, kb.byteOffset, kb.byteLength);
+      if (dv.getUint16(0) === 0 && (dv.getUint16(8) >> 8) === 0) {
+        for (let i = 0, n = dv.getUint16(10), p = 18; i < n && p + 6 <= kb.byteLength; i++, p += 6)
+          legacyPairs.set(dv.getUint16(p) * 65536 + dv.getUint16(p + 2), dv.getInt16(p + 4));
+      }
+    }
+
+    const makePage = (kernOn) => {
+      const feats = [new hb.Feature('kern', kernOn ? 1 : 0), new hb.Feature('liga', 0), new hb.Feature('calt', 0)];
+      const tj = str => {
+        const buf = new hb.Buffer();
+        buf.addText(str);
+        buf.guessSegmentProperties();
+        hb.shape(hbf, buf, feats);
+        const infos = buf.getGlyphInfos(), pos = buf.getGlyphPositions();
+        const parts = [];
+        for (let i = 0; i < infos.length; i++) {
+          const gid = infos[i].codepoint;
+          let xAdv = pos[i].xAdvance;
+          if (kernOn && legacyPairs.size && i + 1 < infos.length) {
+            xAdv += legacyPairs.get(gid * 65536 + infos[i + 1].codepoint) || 0;
+          }
+          const shift = ((hbf.glyphHAdvance(gid) - xAdv) / upem) * 1000;
+          parts.push(`<${gid.toString(16).padStart(4, '0')}>`);
+          if (Math.abs(shift) > 0.01) parts.push(shift.toFixed(2));
+        }
+        return `[${parts.join(' ')}] TJ`;
+      };
+      const lines = [
+        [760, 'TEST PAGE — INVENTED NAMES ONLY'],
+        [736, 'PARTICIPANTS AWAY FROM OFFICE TODAY: T. V. Y. W. A.'],
+        [712, 'Item 1: Please contact Lukas Aveline, reference A-101, regarding the project.'],
+        [688, 'Item 2: Please contact Tabea Forsberg and colleagues regarding the schedule.'],
+      ];
+      const doc = new mupdf.PDFDocument();
+      try {
+        const res = doc.newDictionary(), fonts = doc.newDictionary();
+        fonts.put('F1', doc.addFont(font));
+        res.put('Font', fonts);
+        const stream = `BT /F1 ${size} Tf ` + lines.map(([y, s]) => `1 0 0 1 72 ${y} Tm ${tj(s)}`).join(' ') + ' ET';
+        doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, res, stream));
+        doc.subsetFonts?.(); // strip kerning tables from embedded subset, as Chromium/Skia does
+        const page = doc.loadPage(0);
+        try {
+          const q1 = page.search('Lukas Aveline')[0][0];
+          page.createAnnotation('Redact').setRect([Math.min(q1[0], q1[4]), Math.min(q1[1], q1[5]), Math.max(q1[2], q1[6]), Math.max(q1[3], q1[7])]);
+          const q2 = page.search('Tabea Forsberg')[0][0];
+          // Padded bar (cut == null) around the second name, so boundary kerning (' ' + 'T') is exercised too
+          page.createAnnotation('Redact').setRect([Math.min(q2[0], q2[4]) - 0.65, Math.min(q2[1], q2[5]), Math.max(q2[2], q2[6]) + 0.75, Math.max(q2[3], q2[7])]);
+          page.applyRedactions(true, 0, 0, 0);
+        } finally {
+          page.destroy();
+        }
+        return doc.saveToBuffer('').asUint8Array().slice();
+      } finally {
+        doc.destroy();
+      }
+    };
+
+    const secrets = ['Lukas Aveline', 'Tabea Forsberg'];
+
+    const kerned = measure(makePage(true));
+    assert.equal(kerned.bars.length, 2, label);
+    assert.equal(kerned.bars[0].cut, 0, label);
+    assert.equal(kerned.bars[1].cut, null, label);
+    for (const [i, bar] of kerned.bars.entries()) {
+      assert.ok(bar.faces[0].kern, `${label}: expected active kern map on kerned bar ${i + 1}`);
+      const hole = bar.x1 - bar.x0;
+      const kernedW = measureTextPt(bar, secrets[i]);
+      const plainW = widthOf(bar, secrets[i]);
+      assert.ok(Math.abs(kernedW - hole) <= Math.min(0.05, bar.tolerancePt), `${label}: kerned bar ${i + 1} off by ${(kernedW - hole).toFixed(4)} pt`);
+      assert.ok(Math.abs(plainW - hole) > bar.tolerancePt, `${label}: plain width should miss kerned bar ${i + 1}`);
+    }
+    const serialized = JSON.stringify(kerned);
+    for (const word of ['Aveline', 'Forsberg', 'PARTICIPANTS']) assert.equal(serialized.includes(word), false);
+
+    const unkerned = measure(makePage(false));
+    assert.equal(unkerned.bars.length, 2, label);
+    for (const [i, bar] of unkerned.bars.entries()) {
+      assert.equal(bar.faces[0].kern, undefined, `${label}: expected no kern map on unkerned bar ${i + 1}`);
+      const hole = bar.x1 - bar.x0;
+      const w = measureTextPt(bar, secrets[i]);
+      assert.ok(Math.abs(w - hole) <= Math.min(0.05, bar.tolerancePt), `${label}: unkerned bar ${i + 1} off by ${(w - hole).toFixed(4)} pt`);
+    }
+  }
 });
