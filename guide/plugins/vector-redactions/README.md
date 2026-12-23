@@ -22,7 +22,8 @@ A picture of the page gives a bar's edges to a pixel. Where `redaction_audit` is
 `refineInfo.source: 'pdf'`, `exact`, both sides of kind `given` with the reason in words, and the
 `tolerance` in px. `redaction_refiner` leaves such a bar alone until it is moved. For these bars the
 plugin offers **`window.pdfMeasureWidths(box, strings)`**: names in the letter widths of the font the
-file carries, in the style the bar's Bold and Italic switches choose, `null` for a name with a letter
+file carries, with its letter pairs where the line is kerned (`redaction_audit`'s
+`RedactionTextWidth`), in the style the bar's Bold and Italic switches choose, `null` for a name with a letter
 that font lacks. A bar moved by hand before the answer comes stays where it was put.
 
 ## Dependencies

@@ -41,6 +41,15 @@ every style the file carries. It returns widths, never text. Two ways, by what m
   0.01 pt.
 - **Drawn by hand**: the text ends at the letters beside the bar, up to 0.16 pt off on that page.
 
+Chrome, LibreOffice and others set some pairs of letters closer (Ta, Av), Word does not unless
+told to. `kerning.mjs` finds the pairs in the font the file carries, or in the site's face of the
+same name and widths, and reads off the page whether the bar's line uses them: `kerning: 'on'` or
+`'off'` where the line's own pairs show it, or three other lines of the size that all agree, else
+`'open'`. `window.RedactionTextWidth(bar, text, face)` (`text-width.js`) adds a text up accordingly;
+an open one is taken both ways and the nearer counts, so the right text is not lost to a guess, at
+the price of one to three more wrong names in a thousand. On 24 bars of a page printed by Chrome
+24 right names fit, 19 without the pairs.
+
 A bar with text still under it, a bar on a scan, and a bar with nothing beside it are left out.
 
 ## Dependencies

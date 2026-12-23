@@ -10,6 +10,7 @@
   "sidebar": "panel.html",
   "scripts_before_viewer": [],
   "scripts_after_app": [
+    "text-width.js",
     "redaction-audit.js"
   ]
 }

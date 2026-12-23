@@ -299,8 +299,9 @@ function fontUse(walk, scanPage = false) {
 
 // Word widths on this page against the font's own widths: the scale a
 // producer laid text out with (Word sets 11 pt text at 11.04 but measures it
-// at 11) and the spread of single words around it.
-function calibrate(walk, key, size, widths) {
+// at 11) and the spread of single words around it. kern: { pair: 1/1000 em } on a
+// page that kerns; without it the pairs count as spread.
+function calibrate(walk, key, size, widths, kern = null) {
   const text = walk.glyphs.filter(g => g.horizontal && (g.mode === 'fill' || g.mode === 'stroke'));
   const same = g => fontKey(g.font) === key && Math.abs(g.size - size) < 0.01;
   const pairs = [];
@@ -312,7 +313,11 @@ function calibrate(walk, key, size, widths) {
     const next = text[j];
     if (j - i >= 2 && next && isSpace(next.c) && close(text[j - 1], next)) {
       let units = 0, known = true;
-      for (let k = i; k < j; k++) { const w = widths.get(text[k].c); if (w == null) { known = false; break; } units += w; }
+      for (let k = i; k < j; k++) {
+        const w = widths.get(text[k].c);
+        if (w == null) { known = false; break; }
+        units += w + (kern?.[text[k].c + (k + 1 < j ? text[k + 1].c : ' ')] || 0);
+      }
       if (known && units > 0) pairs.push([units * size / 1000, next.x - text[i].x]);
     }
     i = j;

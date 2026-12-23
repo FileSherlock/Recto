@@ -110,7 +110,7 @@
       box.bold = m.faces[0].bold;
       box.italic = m.faces[0].italic;
       box.refineInfo = {
-        source: 'pdf', exact: true, x: box.x, w: box.w, remnants: [], blocked: was?.blocked || { left: false, right: false }, margin: { left: false, right: false },
+        source: 'pdf', exact: true, x: box.x, w: box.w, remnants: [], kerning: m.kerning, blocked: was?.blocked || { left: false, right: false }, margin: { left: false, right: false },
         left: edgeOf(was?.left, m, true), right: edgeOf(was?.right, m, false), tolerance: m.tolerancePt * sx,
       };
       measured.set(box, { ...m, sx });
@@ -124,17 +124,16 @@
   /** Texts in the letters the PDF carries, px → { widths: (number|null)[], face,
    *  lacking } — null for a bar the PDF says nothing of. A text with a letter the
    *  font does not have gets null: `lacking` counts them. Where a space may stand
-   *  between a mark and the text, a text is taken the way it comes nearer. */
+   *  between a mark and the text, or nobody can say whether the line is kerned, a
+   *  text is taken the way it comes nearer. */
   function pdfMeasureWidths(box, strings) {
     const m = measured.get(box);
     const face = m?.faces.find(f => f.bold === !!box.bold && f.italic === !!box.italic);
     if (!face) return null;
     let lacking = 0;
-    const space = face.chars[' '];
     const widths = strings.map(s => {
-      let w = 0;
-      for (const c of s) { const a = face.chars[c] ?? (/\s/.test(c) ? space : 0); if (!a) { lacking++; return null; } w += a; }
-      if (m.left?.either && Math.abs(w + space - (m.x1 - m.x0)) < Math.abs(w - (m.x1 - m.x0))) w += space;
+      const w = globalThis.RedactionTextWidth(m, s, face);   // redaction_audit's, as `m` is
+      if (w == null) { lacking++; return null; }
       return w * m.sx;
     });
     return { widths, face: face.font, lacking };
