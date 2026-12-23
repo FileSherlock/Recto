@@ -80,8 +80,12 @@
        fetch(assetURL('plugins/my_plugin/data.json'))
 
    `path` is relative to the site root. An unknown path comes back unchanged.
+   A module (.mjs, or a worker that imports one) comes from a folder named by
+   the content of all its plugin's modules (window.RECTO_MODULES): its own
+   imports carry no hash, and an old copy a browser kept must not be among them.
    ========================================================= */
 window.assetURL = function (path) {
+  if (window.RECTO_MODULES && window.RECTO_MODULES[path]) return window.RECTO_MODULES[path];
   const v = window.RECTO_ASSETS && window.RECTO_ASSETS[path];
   return v ? `${path}?v=${v}` : path;
 };

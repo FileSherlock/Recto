@@ -179,7 +179,9 @@ The build appends `?v=<first 8 hex digits of the file's sha256>` to every local 
 `web/core/hooks.js`) looks a path up in that map and returns the hashed URL. Every file a
 script loads by itself — a worker, a wasm binary, a data file — goes through `assetURL()`,
 so a changed file gets a new URL, an unchanged file stays cached, and nobody bumps a version
-by hand.
+by hand. Modules that import one another are the one case a query cannot reach (`import … from
+'./x.mjs'` names no version): the build copies a plugin's modules to
+`web/generated/<plugin>-<hash>/`, named by the content of them all, and `assetURL()` points there.
 
 ## The document service — `window.Doc`
 

@@ -129,6 +129,43 @@ test('a plugin that is not there leaves no trace on the page', () => {
   assert.ok(!/(src|href)="plugins\/|"plugins\//.test(none.html), 'the core alone refers to no plugin file');
 });
 
+test('modules that import one another are served together, from a folder named by the content of all of them', () => {
+  // A browser may keep a file for good; what a module imports carries no hash. After an update a
+  // visitor had the new word-source.mjs and an old word-rows.mjs beside it, and nothing worked.
+  const { html, plugins, modules: { urls, files } } = build({ write: false }), window = {};
+  new Function('window', /<script>(window\.RECTO_ASSETS = .*?)<\/script>/.exec(html)[1])(window);
+  assert.deepEqual(window.RECTO_MODULES, urls);
+  new Function('window', fs.readFileSync(path.join(WEB, 'core', 'hooks.js'), 'utf8'))(window);
+  const importing = /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s*['"](\.[^'"]+)['"]/gm;
+  let imports = 0;
+  for (const rel of Object.keys(window.RECTO_ASSETS).filter(p => /\.m?js$/.test(p) && !p.startsWith('vendor/'))) {
+    const own = fs.readFileSync(path.join(WEB, rel), 'utf8'), to = [...own.matchAll(importing)].map(m => m[1]);
+    if (!to.length && !rel.endsWith('.mjs') && !urls[rel]) { assert.match(window.assetURL(rel), /\?v=[0-9a-f]{8}$/); continue; }
+    // the page asks for the copy, the copy is the file, and what it imports lies beside it
+    const url = window.assetURL(rel), folder = url.split('/')[1];
+    assert.match(url, /^generated\/\w+-[0-9a-f]{8}\//, rel);
+    assert.equal(path.resolve(files[url.slice('generated/'.length)]), path.resolve(WEB, rel));
+    for (const t of to) { imports++; const at = path.posix.join(path.posix.dirname(url), t); if (at.startsWith('generated/')) assert.ok(files[at.slice('generated/'.length)] && at.split('/')[1] === folder, `${rel}: ${t}`); else assert.ok(fs.existsSync(path.join(WEB, at)), `${rel}: ${t}`); }
+  }
+  assert.ok(imports > 5 || !plugins.length);
+
+  // one nested file changes: every address that leads to it does
+  const [deep] = Object.keys(urls).filter(rel => rel.split('/').length > 3 && !/^\s*import/m.test(fs.readFileSync(path.join(WEB, rel), 'utf8')));
+  if (!deep) return;
+  const name = deep.split('/')[1], tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-modules-'));
+  try {
+    const folder = path.join(tmp, name);
+    fs.cpSync(path.join(WEB, 'plugins', name), folder, { recursive: true });
+    assert.deepEqual(build({ write: false, overlay: { [name]: folder } }).modules.urls, urls, 'the same content, the same addresses');
+    fs.appendFileSync(path.join(folder, ...deep.split('/').slice(2)), '\n// changed\n');
+    const after = build({ write: false, overlay: { [name]: folder } }).modules.urls;
+    for (const rel of Object.keys(urls)) assert.equal(after[rel] !== urls[rel], rel.startsWith(`plugins/${name}/`), rel);
+    // and an import that finds nothing stops the build, not the visitor
+    fs.appendFileSync(path.join(folder, ...deep.split('/').slice(2)), "\nimport { x } from './no-such-module.mjs';\n");
+    assert.throws(() => build({ write: false, overlay: { [name]: folder } }), /imports \.\/no-such-module\.mjs/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('a plugin overlaid from a folder of its own is built from that folder', () => {
   // How a plugin developed in a repository of its own runs in the site before it
   // is synced in (build({ overlay }), tools/serve.mjs --plugin): a copy of an

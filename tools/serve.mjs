@@ -112,9 +112,11 @@ const server = http.createServer((req, res) => {
   }
   // With an overlaid plugin nothing is written: generated/* come from the same build.
   if (overlaid && pathname.startsWith('/generated/')) {
-    let text;
-    try { text = page().generated[pathname.slice('/generated/'.length)]; }
+    const name = pathname.slice('/generated/'.length);
+    let text, module;
+    try { const built = page(); text = built.generated[name]; module = built.modules.files[name]; }
     catch (e) { return send(res, 500, `build failed: ${e.message}`, { 'Content-Type': 'text/plain' }); }
+    if (module) return send(res, 200, req.method === 'HEAD' ? '' : fs.readFileSync(module), { 'Content-Type': MIME['.mjs'] });
     if (text === undefined) return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
     return send(res, 200, req.method === 'HEAD' ? '' : text, { 'Content-Type': MIME['.json'] });
   }

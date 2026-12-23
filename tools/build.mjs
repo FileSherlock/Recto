@@ -26,6 +26,7 @@
 //   web/generated/plugins.json          the plugins found, in load order
 //   web/generated/fonts.json            the font catalogue + which files exist
 //   web/generated/default-document.json the startup document, or { "file": null }
+//   web/generated/<plugin>-<hash>/      the modules of a plugin that import one another
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -166,6 +167,41 @@ function assetMap(plugins) {
   return Object.fromEntries(Object.entries(map).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
 }
 
+// ── modules ────────────────────────────────────────────────────────────────
+
+// What a module imports ("./word-rows.mjs") carries no content hash, and a host may
+// let browsers keep a file for a year. After an update a returning visitor would
+// run a new module with an old one beside it, and nothing works. So the modules of a
+// plugin, its .mjs files, the workers that import some and whatever these import, are served from a
+// folder named by the content of them all: an import inside it finds only what
+// belongs to it. The folder lies as deep as plugins/<name>/, so a path that leads
+// out of the plugin (../../assets/fonts/…) leads to the same place. assetURL() knows.
+const IMPORTS = /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|^\s*import\s*['"]([^'"]+)['"]/gm;
+const importsOf = file => [...fs.readFileSync(file, 'utf8').matchAll(IMPORTS)].map(m => m[1] ?? m[2]).filter(to => to.startsWith('.'));
+
+// → { urls: { 'plugins/<name>/…': 'generated/<name>-<hash>/…' }, files: { '<name>-<hash>/…': its source } }
+function modulesOf(plugins) {
+  const urls = {}, files = {};
+  for (const p of plugins) {
+    const root = folderOf.get(p), all = new Map(walk(root).map(f => [posix(path.relative(root, f)), f]));
+    const own = new Set([...all.keys()].filter(rel => rel.endsWith('.mjs') || (rel.endsWith('.js') && importsOf(all.get(rel)).length)));
+    // (a Set grows while it is gone through: what an imported file imports comes too)
+    for (const rel of own) for (const to of importsOf(all.get(rel))) {
+      const at = path.posix.join(path.posix.dirname(rel), to);
+      if (all.has(at)) own.add(at);
+      else if (!at.startsWith('../../')) throw new Error(`plugins/${p.name}/${rel} imports ${to}, which is not in the plugin`);
+    }
+    if (!own.size) continue;
+    const sorted = [...own].sort().map(rel => [rel, all.get(rel)]);
+    const hash = createHash('sha256').update(sorted.map(([rel, file]) => `${rel} ${hash8(file)}\n`).join('')).digest('hex').slice(0, 8);
+    for (const [rel, file] of sorted) {
+      urls[`plugins/${p.name}/${rel}`] = `generated/${p.name}-${hash}/${rel}`;
+      files[`${p.name}-${hash}/${rel}`] = file;
+    }
+  }
+  return { urls, files };
+}
+
 // ── index.html ─────────────────────────────────────────────────────────────
 
 const isLocal = url => !/^([a-z][a-z0-9+.-]*:|\/\/|\/|#)/i.test(url);
@@ -187,7 +223,7 @@ export function contentSecurityPolicy(inline = []) {
   ].join('; ');
 }
 
-function render(template, plugins, assets) {
+function render(template, plugins, assets, modules) {
   const url = rel => `${rel}?v=${assets[rel] ?? hash8(path.join(WEB, rel))}`;
   const lines = (p, slot, make) => p[slot].map(f => make(url(`plugins/${p.name}/${f}`)));
   const blocks = {
@@ -211,12 +247,12 @@ function render(template, plugins, assets) {
   for (const slot of Object.keys(blocks))
     if (!seen.has(slot)) throw new Error(`index.template.html: marker @plugins:${slot} is missing`);
 
-  // The asset map, for assetURL() in core/hooks.js — inserted by a function, so
+  // The asset map and where modules are, for assetURL() in core/hooks.js — inserted by a function, so
   // a `$` in a file name stays a `$`, and with `<` escaped, so no file name can
   // end the script element.
   if (!html.includes('<!-- @assets -->')) throw new Error('index.template.html: marker @assets is missing');
-  const assetJSON = JSON.stringify(assets).replace(/</g, '\\u003c');
-  const assetScript = `window.RECTO_ASSETS = ${assetJSON};`;
+  const inline = value => JSON.stringify(value).replace(/</g, '\\u003c');
+  const assetScript = `window.RECTO_ASSETS = ${inline(assets)}; window.RECTO_MODULES = ${inline(modules)};`;
   html = html.replace('<!-- @assets -->', () => `<script>${assetScript}</script>`);
 
   // The page's content security policy, at the @csp marker (first in <head>):
@@ -258,9 +294,9 @@ export function build({ write = true, absent = [], overlay = {} } = {}) {
   if (write && Object.keys(overlay).length)
     throw new Error('a page with an overlaid plugin is never written into web/ — it names files web/plugins/ does not hold');
   const plugins = readPlugins(absent, overlay);
-  const assets = assetMap(plugins);
+  const assets = assetMap(plugins), modules = modulesOf(plugins);
   const template = fs.readFileSync(path.join(WEB, 'core', 'index.template.html'), 'utf8');
-  const html = render(template, plugins, assets);
+  const html = render(template, plugins, assets, modules.urls);
   const generated = {
     'plugins.json': json(plugins.map(p => ({ ...p, base: `plugins/${p.name}/` }))),
     'fonts.json': json(fontCatalogue()),
@@ -270,8 +306,14 @@ export function build({ write = true, absent = [], overlay = {} } = {}) {
     writeIfChanged(path.join(WEB, 'index.html'), html);
     for (const [name, text] of Object.entries(generated))
       writeIfChanged(path.join(WEB, 'generated', name), text);
+    for (const [name, file] of Object.entries(modules.files))
+      writeIfChanged(path.join(WEB, 'generated', name), fs.readFileSync(file, 'utf8'));
+    // the folders of earlier versions go
+    const current = new Set(Object.keys(modules.files).map(name => name.split('/')[0]));
+    for (const entry of fs.readdirSync(path.join(WEB, 'generated'), { withFileTypes: true }))
+      if (entry.isDirectory() && /-[0-9a-f]{8}$/.test(entry.name) && !current.has(entry.name)) fs.rmSync(path.join(WEB, 'generated', entry.name), { recursive: true, force: true });
   }
-  return { html, plugins, assets, generated };
+  return { html, plugins, assets, generated, modules };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

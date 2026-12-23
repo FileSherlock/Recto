@@ -71,12 +71,14 @@ repository (tools, tests, guide) is not part of the site.
 
 Every URL the page uses carries the first 8 hex digits of the file's SHA-256 as `?v=…`. A
 changed file therefore has a new URL, and an unchanged one keeps its URL across deploys.
-That makes long cache lifetimes safe:
+That makes long cache lifetimes safe. The modules of a plugin import one another by plain relative
+paths, so they carry the version in their folder instead: `generated/<plugin>-<hash>/…` holds copies of
+all of them and is named by their content.
 
 | Files | `Cache-Control` | Why |
 |-------|-----------------|-----|
 | `index.html` | `no-cache` (revalidate every time) | It is the one file that names all the hashes; a stale copy pins a visitor to old scripts |
-| `generated/*.json` | `no-cache` | Read without a hash; they say which fonts and which startup document exist |
+| `generated/*.json` | `no-cache` | Read without a hash; they say which fonts and which startup document exist. (`no-cache` for all of `generated/` is fine: the modules in it are then asked for again, and answered with `304`) |
 | `vendor/mupdf/mupdf-wasm.js`, `vendor/harfbuzz/harfbuzz.js`, `vendor/harfbuzz/harfbuzz.wasm` | short lifetime, or `no-cache` | The vendored modules import these by a plain relative URL, so no hash reaches them (see `web/vendor/README.md`). They change only when a vendored library is upgraded; alternatively rename the vendor folder with the version on an upgrade. |
 | everything else | `public, max-age=31536000, immutable` | The URL changes when the content does |
 
