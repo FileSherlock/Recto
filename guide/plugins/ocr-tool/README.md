@@ -722,6 +722,9 @@ lines and other lines that bear it out. `ocrMeasureWidths` then returns
 `open`, why nothing does: `page` (no known writer), `ragged`, `last`, `short`, `tab`,
 `unproven`, `layout` (all from `WordSource.fitBar`) or `black` (another bar beyond, or letters
 of the hidden text past the ink: the line does not end with this bar).
+Even between two read words, `open: 'tab'` means a gap rules out at least
+one anchor. `openSide` identifies the affected side (`left`, `right` or
+`both`). The pixel test ignores those pens too.
 
 Painted over open text on 46 pages with justified paragraphs, 200 bars at line
 ends: 76 are measured this way, the hidden text fits 73 of them, and so do 1.2 %

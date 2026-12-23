@@ -85,9 +85,21 @@ asks it where a page has no browser's rule (`ocrMeasureWidths`).
 if they stand right beside the black, with no more than the text's own blanks between,
 and not behind a tab: what follows a tab stands at its stop, whatever the bar hides.
 Without two places there is an answer all the same, but it is why there is no width.
-On 28 Word documents nobody had seen, bars painted into every paragraph: with two places
-516 of 549 are answered and the hidden word fits each time, about 1 % of other words do;
-with one place 353, and none is answered (recto-eval, `probes/word/BREAKS.md`).
+When the gap is too large for the line's spaces, `{ writer, why: 'tab', side }`
+identifies the affected side (`left`, `right` or `both`) even between two words.
+A tab indistinguishable from a space can still go undetected.
+
+For a filled line saved by Word, a search over artificial widths can miss a
+printer-grid break inside the gap. If that search fails after the anchors are
+checked, the supplied texts get a final pass. At least one must put every
+visible letter back within the measured slack. This can give a different
+answer for a different list.
+
+On the 28 generated documents in recto-eval (`probes/word/BREAKS.md`, seeds
+612230715 and 612230714), one Georgia file was unrecognized. With the known
+word included, 523 of 549 two-anchor bars were answered, up from 516. The
+known word fit all 523. None of the 353 one-anchor bars was answered. These
+counts cover the Word engine through the desk, before the panel's pixel tests.
 
 In a file of Word 2013 or later the paragraph counts, too: Word cuts its text every 256
 letters, the hidden ones included, and the letters behind a cut stand a little elsewhere.

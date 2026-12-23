@@ -19,7 +19,8 @@
 //        nothing does, a hidden text has no width: { why } — 'ragged' the lines are
 //        not filled, 'last' this one is the paragraph's last, 'short' the black ends
 //        before the edge the line would fill, 'tab' the letters beside the bar stand
-//        behind a tab or too far from the black, 'unproven' too few lines bear it
+//        behind a tab or too far from the black (side: left, right or both,
+//        even in the middle of a line), 'unproven' too few lines bear it
 //        out, 'layout' the writer's rule does not hold for this line. null: no writer
 //   { type: 'docx', document }                          → { bytes }
 //   Any of them may bring faces, what the page's fonts say of the letters side
@@ -61,7 +62,9 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
       if (far === 'start' && ends?.start == null) return { why: 'unproven' };
       const { blanks = 1, counted = null } = paragraph?.rows[n] ?? {};
       const got = tryBar(m.row, m.at, m.texts, found, { run: m.run, right, start: far === 'start' ? ends.start : null, to: ends?.to ?? null, blanks, counted });
-      return got?.offs ? { ...got, far } : far ? { why: got?.why ?? 'layout' } : null;
+      if (got?.offs) return { ...got, far };
+      if (got?.why) return got;
+      return far ? { why: 'layout' } : null;
     }
     if (m.type === 'docx') return { bytes: docx(m.document) };
     throw new Error(`unknown request: ${m.type}`);

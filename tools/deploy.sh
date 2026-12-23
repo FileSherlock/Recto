@@ -13,9 +13,6 @@ fi
 
 node --test "tests/**/*.test.mjs"
 node tools/build.mjs
-# Assets first, index.html last: a visitor never gets a page that points at files not uploaded yet.
-# Compared by content (-c): unchanged files keep their place, times and validators on the server.
-rsync -rcz --delete --chmod=D755,F644 --exclude=/index.html web/ unbarpdf:/var/www/unbarpdf/
-rsync -cz --chmod=F644 web/index.html unbarpdf:/var/www/unbarpdf/index.html
+bash tools/upload.sh
 # The site serves this very build.
 curl -sf https://unbarpdf.com/ | cmp - web/index.html && echo "unbarpdf.com serves this build"

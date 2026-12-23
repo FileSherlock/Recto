@@ -123,8 +123,8 @@
   //     furthest off is off, page px, + where the text is too wide; it fits up
   //     to the slack; null for a text the face has no letters for. far: 'start'
   //     or 'end' where the paragraph stood in for the letters missing on that side.
-  //   → { writer, why } for a bar with letters on one side only whose paragraph
-  //     does not say where the line starts or ends (desk.mjs)
+  //   → { writer, why, side? } when a line end is unknown or a gap rules out
+  //     the letters beside the bar, even in the middle of a line (desk.mjs)
   //   → null where that is no line to ask (no writer known, another bar in it, a
   //     letter not read, a line the writer's rule does not hold for)
   async function fitBar(bar, texts, { left, right, run }) {
@@ -135,7 +135,7 @@
     const got = await ask({ type: 'try', page: bar.page, index: at.index, row: at.row, at: at.at, texts, run: own, ...(faces ? { faces } : {}) });
     if (!got || !live(seq)) return null;
     const writer = WP.WRITER[ws.found.writer] || ws.found.writer;
-    return got.why ? { writer, why: got.why } : { writer, filled: got.filled, far: got.far, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };
+    return got.why ? { writer, ...got } : { writer, filled: got.filled, far: got.far, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };
   }
 
   // ── the page as Word text ──

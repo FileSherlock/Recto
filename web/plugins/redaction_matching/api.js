@@ -1249,12 +1249,12 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms
 async function measureNames(box, strings) {
   const widths = {};
-  let face = null, rule = null, how = null, loosePens = false, open = null, pitch = 0, error = null, shaped = null, unshaped = 0;
-  if (!strings.length) return { widths, face, rule, how, loosePens, open, pitch, error, shaped, unshaped };
+  let face = null, rule = null, how = null, loosePens = false, open = null, openSide = null, pitch = 0, error = null, shaped = null, unshaped = 0;
+  if (!strings.length) return { widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped };
   const given = typeof pdfMeasureWidths === 'function' ? pdfMeasureWidths(box, strings.map(c => caseName(box, c))) : null;
   if (given) {
     strings.forEach((c, i) => { if (given.widths[i] > 0) widths[c] = given.widths[i]; });
-    return { widths, face: given.face, rule, how, loosePens, open, pitch, error, shaped: { family: given.face, style: 'regular' }, unshaped: given.lacking };
+    return { widths, face: given.face, rule, how, loosePens, open, openSide, pitch, error, shaped: { family: given.face, style: 'regular' }, unshaped: given.lacking };
   }
   // letter-spacing (rare on redactions) adds a fixed advance between every
   // pair of glyphs; the shaper does not model it, so it is folded in
@@ -1300,8 +1300,9 @@ async function measureNames(box, strings) {
         rule = r.rule || null;
         // a page whose letters stand a little off the font's own widths: the reader says so (a printer's grid moved them, by the look of it)
         loosePens = !!r.loosePens;
-        // a bar with text on one side only: why its line's other end is not known; a typewriter face's one advance
+        // A line end without an anchor, or a neighbour behind a tab.
         open = r.open || null;
+        openSide = r.openSide || null;
         pitch = r.pitch || 0;
         // how the reader laid them: the line justified, the readings it tried
         // beside each name, and by which a name fits where not by the first;
@@ -1316,7 +1317,14 @@ async function measureNames(box, strings) {
     }
   }
   if (Object.keys(widths).length) error = null;   // what was measured counts; a failure is the case of none
-  return { widths, face, rule, how, loosePens, open, pitch, error, shaped, unshaped };
+  return { widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped };
+}
+
+// A typed name is tried separately. Use the evidence returned by that call,
+// even when the list is empty or still being measured.
+function widthFields({ widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped }) {
+  return { widths, widthFace: face, widthRule: rule, widthHow: how, widthLoosePens: loosePens,
+    widthOpen: open, widthOpenSide: openSide, widthPitch: pitch, widthError: error, shapedFace: shaped, unshaped };
 }
 
 // The open document's generation: work still running for another document's
@@ -1356,18 +1364,9 @@ async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
     // every person measured, so the pair readings can be judged bar by bar.
     const link = linkFor(box);
     const strings = [...new Set([...list, ...(link ? halfStrings(box, link) : [])])];
-    const { widths, face, rule, how, loosePens, open, pitch, error, shaped, unshaped } = await measureNames(box, strings);
+    const measured = await measureNames(box, strings);
     if (stale()) return;
-    box.widths = widths;
-    box.widthFace = face;
-    box.widthRule = rule;
-    box.widthHow = how;
-    box.widthLoosePens = loosePens;
-    box.widthOpen = open;
-    box.widthPitch = pitch;
-    box.widthError = error;
-    box.shapedFace = shaped;
-    box.unshaped = unshaped;
+    Object.assign(box, widthFields(measured));
     _measuredKey.set(box, key);
     await scoreMatches(box);
     if (stale()) return;
@@ -1438,11 +1437,27 @@ const PEN_ROUNDING_PX = 0.05;
 // (recto-eval probes/word/PRINTED.md).
 const PEN_TOL_LOOSE_PX = 0.5;
 
+// A printer can disprove a pen the refiner found, even between two words.
+// Its verdict belongs to the same geometry as the refiner's.
+const rmDetachedEdge = (box, side) => (box.widthOpenSide === side || box.widthOpenSide === 'both')
+  && box.refineInfo?.x === box.x && box.refineInfo?.w === box.w;
+const rmAnchor = (box, side) => {
+  const s = box.refineInfo?.[side];
+  return !!s && s.kind !== 'ink' && !rmDetachedEdge(box, side);
+};
+// A pen across a gap can put the refined box beyond the black. Keep the
+// detected edge on that side, without moving the user's box.
+function rmBarWidth(box) {
+  if (!box.widthOpenSide || !box.ink) return box.w;
+  const left = rmDetachedEdge(box, 'left') ? box.ink.x0 : box.x;
+  const right = rmDetachedEdge(box, 'right') ? box.ink.x1 : box.x + box.w;
+  return right > left ? right - left : box.w;
+}
 /** Are both of the bar's edges a refiner's pens, with nothing left to guess?
  *  Set on box.refineInfo; a bar moved or resized since is no longer exact. */
 function exactAnchors(box) {
   const i = box.refineInfo;
-  return !!(i && i.exact && i.x === box.x && i.w === box.w);
+  return !!(i && i.exact && !box.widthOpenSide && i.x === box.x && i.w === box.w);
 }
 /** Is the bar judged to the pens? Where its anchors are exact — and where a
  *  reader laid each name into the bar's line (box.widthRule): then what the
@@ -1454,7 +1469,7 @@ function exactAnchors(box) {
  *  its edge, and the letters that are there say with which text it does. */
 function penExact(box) {
   const i = box.refineInfo;
-  const pen = side => box.widthHow?.far === side || (!!i[side] && i[side].kind !== 'ink' && !i[side].partial);
+  const pen = side => box.widthHow?.far === side || (rmAnchor(box, side) && !i[side].partial);
   return exactAnchors(box) || !!(i && box.widthRule && pen('left') && pen('right') && i.x === box.x && i.w === box.w);
 }
 
@@ -1521,9 +1536,9 @@ function fitRange(box) {
   const i = box.refineInfo;
   if (box.widthRule && box.widthHow?.far && penExact(box)) return { over: tol, under: tol };
   if (i?.margin?.left || i?.margin?.right) return { over: tol, under: Infinity };
-  const isPen = s => !!s && s.kind !== 'ink';
-  if (i && isPen(i.left) && isPen(i.right)) return { over: tol, under: tol };
-  const over = i && isPen(i.left) !== isPen(i.right) ? Math.min(tol, INK_OVER_PX) : tol;
+  const left = rmAnchor(box, 'left'), right = rmAnchor(box, 'right');
+  if (left && right) return { over: tol, under: tol };
+  const over = left !== right ? Math.min(tol, INK_OVER_PX) : tol;
   const seen = seenPadding();
   const pad = Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box), seen == null ? Infinity : seen + PAD_SEEN_MARGIN_PX);
   return { over, under: Math.max(over, pad) };
@@ -1681,17 +1696,17 @@ function pairReadings(box, link = linkFor(box)) {
   if (!link) return [];
   const A = link.role === 'first' ? box : link.other;
   const B = link.role === 'first' ? link.other : box;
-  const rA = fitRange(A), rB = fitRange(B);
+  const rA = fitRange(A), rB = fitRange(B), widthA = rmBarWidth(A), widthB = rmBarWidth(B);
   const mine = link.role === 'first';
   const out = [];
   for (const p of pairPersons(A, B)) {
     const wa = A.widths?.[p.first], wb = B.widths?.[p.last];
     if (wa === undefined || wb === undefined) continue;
-    if (!fitsRange(rA, wa - A.w) || !fitsRange(rB, wb - B.w)) continue;
+    if (!fitsRange(rA, wa - widthA) || !fitsRange(rB, wb - widthB)) continue;
     out.push({
       key: `pair:${p.first}|${p.last}`, kind: 'pair', full: `${p.first} ${p.last}`, first: p.first, last: p.last,
       name: mine ? p.first : p.last, partnerName: mine ? p.last : p.first,
-      partnerId: link.other.id, link: link.kind, diff: Math.max(Math.abs(wa - A.w), Math.abs(wb - B.w)),
+      partnerId: link.other.id, link: link.kind, diff: Math.max(Math.abs(wa - widthA), Math.abs(wb - widthB)),
       origin: p.origin, origins: p.origins,
     });
   }
@@ -1722,13 +1737,13 @@ function entryVerdict(box, e) {
  *  tolerance are returned with loose = true — as near misses, never fits. */
 function getBoxMatchInfo(box) {
   const widths = box.widths || {};
-  const d = c => widths[c] - box.w;
+  const width = rmBarWidth(box), d = c => widths[c] - width;
   const entry = (c, near) => ({ key: c, kind: 'single', name: c, full: c, diff: Math.abs(d(c)), near });
   const measured = getBoxCandidates(box).filter(c => widths[c] !== undefined);
   const range = fitRange(box);
   const link = linkFor(box), twin = twinBar(box), there = twin && fitRange(twin);
   // (a name the twin was not measured with, or not yet, is judged here alone)
-  const fitsTwin = c => twin?.widths?.[c] == null || fitsRange(there, twin.widths[c] - twin.w);
+  const fitsTwin = c => twin?.widths?.[c] == null || fitsRange(there, twin.widths[c] - rmBarWidth(twin));
   const fitsHere = c => fitsRange(range, d(c)) && fitsTwin(c);
   const fits = [...measured.filter(fitsHere).map(c => entry(c, false)), ...pairReadings(box, link)];
   // Names the pen lattice excludes but the pixel tolerance admits. With a
@@ -1891,11 +1906,11 @@ const UNJUDGED_COLOR = '#dadce0';
  *  written. */
 const unreadPage = box => box.refineInfo?.source === 'pdf' || box.refineInfo?.source === 'embedded';
 const isOwnName = (box, e) => !!barNames(box).names.get(e.name)?.some(o => o.list === YOUR_NAMES);
-const isWritten = (box, e, loose) => box.matchPick === e.key
-  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)) && (rmWidthKnown(box) || isLastLeft(box, e)));
+const isWritten = (box, e, loose, entries) => box.matchPick === e.key
+  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)) && (rmWidthKnown(box) || isLastLeft(box, e, entries)));
 // Where a bar's width is not known, letters that show at its edge may still be
 // one name's and no other's.
-const isLastLeft = (box, e) => entryVerdict(box, e) === 'consistent' && standing(box, getBoxMatchInfo(box).entries) === 1;
+const isLastLeft = (box, e, entries) => entryVerdict(box, e) === 'consistent' && standing(box, entries) === 1;
 
 /** How many of a bar's names the page has not ruled out. */
 const standing = (box, entries) => entries.filter(e => entryVerdict(box, e) !== 'contradicted').length;
@@ -1908,7 +1923,7 @@ function labelBar(box) {
   if (!rmLive(box)) return;
   const { entries, loose } = getBoxMatchInfo(box);
   const { name: shown, index, entry } = shownMatch(box, entries);
-  const label = shown && isWritten(box, entry, loose) ? caseName(box, shown) : '';
+  const label = shown && isWritten(box, entry, loose, entries) ? caseName(box, shown) : '';
   box.text = label;
   box.labelText = label;
   let v = label && index >= 0 && entries[index] ? entryVerdict(box, entries[index]) : null;
@@ -1916,9 +1931,8 @@ function labelBar(box) {
   // label is one of several and stays amber
   if (v === 'consistent' && standing(box, entries) > 1) v = 'no-evidence';
   box.labelColor = (v && VERDICT_COLOR[v]) || (label && typeof ocrTestHypothesis === 'function' ? UNJUDGED_COLOR : null);
-  const ri = box.refineInfo;
-  const pen = s => !!s && s.kind !== 'ink' && s.kind !== 'margin';
-  box.labelAlign = ri && pen(ri.right) && !pen(ri.left) ? 'right' : 'left';
+  const pen = side => rmAnchor(box, side) && box.refineInfo[side].kind !== 'margin';
+  box.labelAlign = pen('right') && !pen('left') ? 'right' : 'left';
   if (typeof renderBox === 'function') renderBox(box);
 }
 
@@ -2114,7 +2128,7 @@ function rmTolChip(box) {
   if (ink.length) why.push(`The bar ends at its black ink on the ${ink.join(' and ')}: the nearest word there is further off than a space.`);
   if (margin.length) why.push(`The ink reaches the text column's ${margin.join(' and ')} edge: the name may end anywhere before it.`);
   const note = [ink.length ? `ink ${ink.join(' + ')}` : '', margin.length ? `${margin.join(' + ')} margin` : ''].filter(Boolean).join(' · ');
-  return `<span class="rm-chip" title="${escAttr(why.join(' '))}">${known ? `±${+tol.toFixed(2)} px` : `black ${box.w.toFixed(2)} px`}${note ? ` · ${escAttr(note)}` : ''}</span>`;
+  return `<span class="rm-chip" title="${escAttr(why.join(' '))}">${known ? `±${+tol.toFixed(2)} px` : `black ${rmBarWidth(box).toFixed(2)} px`}${note ? ` · ${escAttr(note)}` : ''}</span>`;
 }
 
 // ── How a bar's width is found ──────────────────────────────
@@ -2136,7 +2150,7 @@ function rmGrade(box) {
   if (box.widthError && !Object.keys(box.widths || {}).length) return 'none';
   if (penExact(box)) return 'exact';
   if (!i || i.x !== box.x || i.w !== box.w) return 'raster';
-  const pens = ['left', 'right'].filter(side => i[side] && i[side].kind !== 'ink' && !i.margin?.[side]).length;
+  const pens = ['left', 'right'].filter(side => rmAnchor(box, side) && !i.margin?.[side]).length;
   return pens === 2 ? (i.source === 'ocr' ? 'guess' : 'raster') : pens === 1 ? 'side' : 'bound';
 }
 /** Has the text under the bar a width? It has one between two fixed points only:
@@ -2161,6 +2175,7 @@ const RM_OPEN_WHY = {
   left: {
     unproven: ' Too few other lines show where this one starts.',
     layout: ' Word laid this page, but the letters of this line do not stand the way Word would put them.',
+    short: ' The black begins after the start of the line.',
     tab: ' What follows the bar stands at a tab stop: it would stand there whatever the bar hides.',
   },
 };
@@ -2169,11 +2184,17 @@ function rmEdgeText(box, side) {
   const i = box.refineInfo, s = i?.[side], other = side === 'left' ? 'before' : 'after';
   if (!i) return ['open', 'Not worked out: no reader has looked at the text beside the bar. The edge is where the black ends.'];
   if (i.x !== box.x || i.w !== box.w) return ['open', 'The bar was moved or resized by hand: its edge is where you put it.'];
+  if (s && rmDetachedEdge(box, side)) {
+    if (box.widthOpen === 'short') return ['open', RM_OPEN_WHY[side].short.trim()];
+    return ['open', side === 'right'
+      ? 'The gap after the bar is wider than the spaces on this line allow. The next word may stand at a tab stop, so it cannot locate the end of the hidden text.'
+      : 'The gap before the bar is wider than the spaces on this line allow. The previous word cannot locate the start of the hidden text.'];
+  }
   if (!s) {
     if (box.widthRule && box.widthHow?.far === side) return ['line', side === 'right'
       ? 'Nothing is read on this side, but the paragraph is justified and goes on: this line is filled up to its edge, and the hidden text ends there. How far the visible spaces are stretched says how wide it is.'
       : 'Nothing is read on this side, but other lines of the document start at the same place: the hidden text starts there.'];
-    const open = RM_OPEN_WHY[side][box.widthOpen] || '';
+    const open = box.widthOpen === 'tab' && box.widthOpenSide ? '' : RM_OPEN_WHY[side][box.widthOpen] || '';
     if (i.margin?.[side]) return ['open', 'Nothing is read on this side, and the black reaches the edge of the text column: the hidden text may end anywhere before it.' + open];
     if (i.blocked?.[side]) return ['black', 'Another bar stands on this side: the edge is the black\'s. The two bars may hide one name.'];
     return ['black', `Nothing is read ${other} the bar on its line: the edge is where the black ends, and the black is wider than the text by the redactor's padding.${open}`];
@@ -2285,7 +2306,7 @@ function rmOverviewHtml() {
   const rows = Object.keys(RM_GRADES).filter(g => by[g]).map(g => `<li class="rm-over-row">
       <span class="rm-grade is-${g}" title="${escAttr(about(g))}">${RM_GRADES[g][0]}</span>
       <span class="rm-over-n">${by[g].length}</span>
-      <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(b => `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${rmWidthKnown(b) ? '' : 'its black '}${b.w.toFixed(1)} px wide — ${rmFitTitle(rmFitCount(b))}">p${b.page} · ${rmFitWord(rmFitCount(b))}</button>`).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
+      <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(b => `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${rmWidthKnown(b) ? '' : 'its black '}${rmBarWidth(b).toFixed(1)} px wide — ${rmFitTitle(rmFitCount(b))}">p${b.page} · ${rmFitWord(rmFitCount(b))}</button>`).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
     </li>`).join('');
   return `<div class="rm-over">${rmDocumentText()}<p class="rm-over-title">${bars.length} ${bars.length === 1 ? 'bar' : 'bars'} in this document, by how its width is found</p><ul class="rm-over-list">${rows}</ul></div>`;
 }
@@ -2320,7 +2341,7 @@ function rmInfoFitHtml(box, e, loose) {
     lines.push(`One name over two bars: ${escAttr(e.full)}`);
     lines.push(`${where[0].toUpperCase()}${where.slice(1)} holds ${escAttr(e.partnerName)}${ov ? ` (${escAttr(ov)})` : ''}`);
   }
-  if (w != null) lines.push(`${e.kind === 'pair' ? `${escAttr(e.name)}: ` : ''}${w.toFixed(2)} px, <b>${rmSigned(w - box.w)}</b> against the bar`);
+  if (w != null) lines.push(`${e.kind === 'pair' ? `${escAttr(e.name)}: ` : ''}${w.toFixed(2)} px, <b>${rmSigned(w - rmBarWidth(box))}</b> against the bar`);
   if (verdict) lines.push(`Page: ${escAttr(verdict)}`);
   if (e.near && !loose) lines.push('Outside the pen lattice, kept because the page does not contradict it');
   return lines.length ? `<div class="rm-info-fit">${lines.map(l => `<div>${l}</div>`).join('')}</div>` : '';
@@ -2343,7 +2364,7 @@ function rmFitRow(box, e, { shown, pickable, tagged, loose }) {
   return `<li class="${cls}" data-key="${escAttr(e.key)}">
       <span class="rm-mark">${v ? VERDICT_MARK[v] : ''}</span>
       <span class="rm-fit-who"><span class="rm-fit-name" style="${rmFamily(box)}">${shownName}</span>${about}</span>
-      <span class="rm-fit-meta">${origin?.list && origin.list.id !== 'people' ? `<span class="rm-tag">${escAttr(origin.list.label)}</span>` : ''}${pinned ? rmIcon('push_pin', 'rm-pin') : ''}<span class="rm-px">${w != null ? rmSigned(w - box.w) : ''}</span></span>
+      <span class="rm-fit-meta">${origin?.list && origin.list.id !== 'people' ? `<span class="rm-tag">${escAttr(origin.list.label)}</span>` : ''}${pinned ? rmIcon('push_pin', 'rm-pin') : ''}<span class="rm-px">${w != null ? rmSigned(w - rmBarWidth(box)) : ''}</span></span>
       <button type="button" class="rm-icon-btn rm-fit-hide" data-act="hide" title="Hide this name from every bar" aria-label="Hide ${escAttr(e.full)} from every bar">${rmIcon('visibility_off')}</button>
     </li>`;
 }
@@ -2363,7 +2384,7 @@ function rmRenderBar() {
     return;
   }
   const { entries, near, tol, loose, link } = getBoxMatchInfo(box);
-  const { index, entry: first } = shownMatch(box, entries), written = !!first && isWritten(box, first, loose);
+  const { index, entry: first } = shownMatch(box, entries), written = !!first && isWritten(box, first, loose, entries);
   const names = barNames(box), known = rmWidthKnown(box);
   const head = `<div class="rm-bar-head">
       <span class="rm-bar-w" title="${escAttr(`${known ? '' : `${rmGradeWhat(box, rmGrade(box))} `}${rmBarTitle(box)}`)}">${known ? `${box.w.toFixed(2)} px` : RM_GRADES.side[0]}</span>
@@ -2391,7 +2412,9 @@ function rmRenderBar() {
     const all = rmUi.allFits || entries.length <= RM_FITS_SHOWN + 2;
     const rows = (all ? entries : entries.slice(0, RM_FITS_SHOWN))
       .map((e, i) => rmFitRow(box, e, { shown: written && i === index, pickable: true, tagged, loose })).join('');
-    body = `${loose ? `<p class="rm-note is-warn">No name fits the pen-exact width (±${+effectiveTolerance(box).toFixed(2)} px). The nearest within ±${+tol.toFixed(2)} px:</p>` : ''}
+    const warning = known ? `No name fits the pen-exact width (±${+effectiveTolerance(box).toFixed(2)} px). The nearest within ±${+tol.toFixed(2)} px:`
+      : `The hidden width is unknown. These names fall outside the estimated range and are shown within the ${+tol.toFixed(2)} px tolerance.`;
+    body = `${loose ? `<p class="rm-note is-warn">${warning}</p>` : ''}
       ${!loose && !written ? rmUnwritten(box, entries) : ''}
       <ol class="rm-fits">${rows}</ol>
       ${all ? '' : `<button type="button" class="rm-more" data-act="more">Show all ${entries.length}</button>`}`;
@@ -2415,7 +2438,7 @@ function rmRenderBar() {
 // and then a stranger's name is not written on somebody's page for its width.
 function rmUnwritten(box, entries) {
   const n = entries.length, left = standing(box, entries), pick = 'Click one to write it';
-  if (!left) return `<p class="rm-note is-warn">The pixels at the bar's edges speak against ${n === 1 ? 'the one name' : `all ${n} names`} of this width, so none is written on the bar. ${pick} anyway.</p>`;
+  if (!left) return `<p class="rm-note is-warn">The pixels at the bar's edges speak against ${n === 1 ? 'the one name' : `all ${n} names`} on the list, so none is written on the bar. ${pick} anyway.</p>`;
   if (!rmWidthKnown(box)) return `<p class="rm-note is-warn">Nobody can say how wide the hidden text is: it ends somewhere under the black. ${n === 1 ? 'One name of the lists has' : `${rmNumber(n)} names have`} room there. That says nothing for ${n === 1 ? 'it' : 'any of them'}, so none is written on the bar. ${pick} anyway.</p>`;
   return `<p class="rm-note">${n === 1 ? 'One name is' : `${n} names are`} as wide as the bar. That alone does not say ${n === 1 ? 'it is the hidden one' : 'which it is, if any'}, so none is written on the bar. ${pick}.</p>`;
 }
@@ -2429,16 +2452,16 @@ async function rmRenderTry() {
   if (names.length > 1) { out.textContent = `Enter adds ${names.length} names to Your names`; return; }
   const box = getSelectedRedaction();
   if (!box) { out.textContent = 'Enter adds it to Your names'; return; }
-  const { widths } = await measureNames(box, names);
+  const trial = { ...box, ...widthFields(await measureNames(box, names)) };
   if (seq !== rmUi.trySeq) return;
-  const w = widths[names[0]];
+  const w = trial.widths[names[0]];
   if (w == null) { out.textContent = 'Enter adds it to Your names'; return; }
-  const d = w - box.w;
-  const fits = fitsRange(fitRange(box), d);
+  const d = w - rmBarWidth(trial);
+  const fits = fitsRange(fitRange(trial), d);
   // as wide as the bar is half the answer where letters show at its edges
-  const v = fits && typeof ocrTestHypothesis === 'function' ? await Promise.resolve(ocrTestHypothesis(box, names[0])).catch(() => null) : null;
+  const v = fits && typeof ocrTestHypothesis === 'function' ? await Promise.resolve(ocrTestHypothesis(trial, names[0])).catch(() => null) : null;
   if (seq !== rmUi.trySeq) return;
-  const ruledOut = v?.verdict === 'contradicted', open = !rmWidthKnown(box);
+  const ruledOut = v?.verdict === 'contradicted', open = !rmWidthKnown(trial);
   out.innerHTML = `<span class="rm-try-w">${w.toFixed(2)} px</span>
     <span class="rm-px ${fits ? 'is-ok' : 'is-off'}">${rmSigned(d)}</span>
     <span class="${fits && !ruledOut ? 'is-ok' : 'is-off'}">${ruledOut ? `${open ? 'not too wide' : 'as wide'}, but the letters at the edge are not its` : fits ? (open ? 'not too wide; the width is unknown' : 'fits') : d > 0 ? 'too wide' : 'too narrow'}</span>

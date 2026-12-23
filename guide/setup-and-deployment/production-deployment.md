@@ -174,15 +174,16 @@ node tools/build.mjs
 # publish web/ again
 ```
 
-Upload `index.html` **last**: once it is replaced, every URL in it points at a file that is
-already there. The hash is a query string, not part of the file name, so files are replaced
-in place — a visitor who loads the page in the middle of an upload can get a mix of old and
-new scripts for that one load, and a reload fixes it. There is nothing to restart.
+Upload `index.html` **last** and keep the module folders named by the previous index for
+one more release. A tab can start a worker long after it has loaded the page. Older tabs
+may need a reload after another update. Files versioned by query string are replaced
+in place, so a visitor loading classic scripts during an upload may also need a reload.
 
 ### The scripted version (rsync over SSH)
 
 `tools/deploy.sh` does exactly that for a host reachable as the SSH alias `unbarpdf`: run the test
-suites, build, rsync everything but `index.html` with `--delete`, then `index.html` — files compared
+suites, build, run `tools/upload.sh` to read the live index over SSH, protect its module folders
+from `--delete`, rsync the assets and finally `index.html` — files compared
 by content (`-c`), so unchanged files stay as they are on the server — and finally check that the
 site serves the very `index.html` just built. It publishes what is committed: a working tree with
 changes under `web/` or `tools/` is refused (`DEPLOY_DIRTY=1` overrides). It runs on the development
@@ -192,4 +193,4 @@ machine, not on the server (the server needs no node and no checkout).
 Actions tab); a failing test stops it before anything is uploaded. It needs one repository secret, `DEPLOY_SSH_KEY` — the private half of a key made
 only for this, whose public half is in the server's `authorized_keys` — and it pins the server's
 host key, so that line changes if the server is reinstalled. For another host, change the address,
-the host key and the target path in both files.
+the host key and the target path in the workflow and the scripts.

@@ -5,10 +5,13 @@
 //   node --test tests/*.test.mjs
 
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build, WEB } from '../tools/build.mjs';
@@ -164,6 +167,36 @@ test('modules that import one another are served together, from a folder named b
     fs.appendFileSync(path.join(folder, ...deep.split('/').slice(2)), "\nimport { x } from './no-such-module.mjs';\n");
     assert.throws(() => build({ write: false, overlay: { [name]: folder } }), /imports \.\/no-such-module\.mjs/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('an overlaid worker and its imports stay available across a reload', { timeout: 30000 }, async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-worker-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const name = 'overlay_probe', dep = path.join(tmp, 'dep.js');
+  fs.writeFileSync(path.join(tmp, 'plugin.json'), JSON.stringify({ name }));
+  fs.writeFileSync(path.join(tmp, 'worker.mjs'), "import './dep.js';");
+  fs.writeFileSync(dep, 'export const version = 1;');
+  const server = spawn(process.execPath, [path.join(WEB, '..', 'tools', 'serve.mjs'), '0', '--plugin', tmp],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: server.stdout });
+  t.after(() => { lines.close(); server.kill(); });
+  const [ready] = await once(lines, 'line');
+  const base = `http://127.0.0.1:${/localhost:(\d+)/.exec(ready)[1]}/`;
+  const reload = async () => {
+    const html = await (await fetch(base)).text();
+    const modules = JSON.parse(/window\.RECTO_MODULES = (.*?);<\/script>/.exec(html)[1]);
+    return new URL('dep.js', new URL(modules[`plugins/${name}/worker.mjs`], base)).href;
+  };
+  const first = await reload();
+  fs.writeFileSync(dep, 'export const version = 22;');
+  assert.equal(await (await fetch(first)).text(), 'export const version = 1;');
+  const second = await reload();
+  assert.notEqual(first, second);
+  assert.equal(await (await fetch(first)).text(), 'export const version = 1;');
+  assert.equal(await (await fetch(second)).text(), 'export const version = 22;');
+  assert.equal((await fetch(base + 'generated/constructor')).status, 404);
+  fs.writeFileSync(dep, "import '../../core/hooks.js';");
+  assert.throws(() => build({ write: false, overlay: { [name]: tmp } }), /not in the plugin/);
 });
 
 test('a plugin overlaid from a folder of its own is built from that folder', () => {

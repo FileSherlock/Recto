@@ -58,8 +58,21 @@ for (let i = 0; i < args.length; i++) {
 }
 const overlaid = Object.keys(overlay).length > 0;
 const MOUNTS = { ...DEV_MOUNTS, ...Object.fromEntries(Object.entries(overlay).map(([name, folder]) => [`/plugins/${name}/`, folder])) };
-const port = Number(args.find((a, i) => /^\d+$/.test(a) && args[i - 1] !== '--plugin')) || 5000;
-const page = () => build({ write: !overlaid, overlay });
+const port = Number(args.find((a, i) => /^\d+$/.test(a) && args[i - 1] !== '--plugin') ?? 5000);
+// Snapshot the overlaid modules with the index. Rebuilding for every import
+// could lose the URL the page just received if a source file changed meanwhile.
+let generated = new Map(), previous = new Map(), lastHTML;
+function page() {
+  const built = build({ write: !overlaid, overlay });
+  if (overlaid) {
+    const next = new Map(Object.entries(built.generated));
+    for (const [name, file] of Object.entries(built.modules.files)) next.set(name, fs.readFileSync(file));
+    if (built.html !== lastHTML) previous = generated;
+    generated = next;
+    lastHTML = built.html;
+  }
+  return built;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -113,12 +126,9 @@ const server = http.createServer((req, res) => {
   // With an overlaid plugin nothing is written: generated/* come from the same build.
   if (overlaid && pathname.startsWith('/generated/')) {
     const name = pathname.slice('/generated/'.length);
-    let text, module;
-    try { const built = page(); text = built.generated[name]; module = built.modules.files[name]; }
-    catch (e) { return send(res, 500, `build failed: ${e.message}`, { 'Content-Type': 'text/plain' }); }
-    if (module) return send(res, 200, req.method === 'HEAD' ? '' : fs.readFileSync(module), { 'Content-Type': MIME['.mjs'] });
-    if (text === undefined) return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
-    return send(res, 200, req.method === 'HEAD' ? '' : text, { 'Content-Type': MIME['.json'] });
+    const body = generated.get(name) ?? previous.get(name);
+    if (body === undefined) return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
+    return send(res, 200, req.method === 'HEAD' ? '' : body, { 'Content-Type': MIME[path.extname(name).toLowerCase()] || 'application/octet-stream' });
   }
 
   fs.stat(file, (err, st) => {
@@ -142,11 +152,12 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, '127.0.0.1', () => {
+  const base = `http://localhost:${server.address().port}`;
   try {
     const { plugins } = page();
-    console.log(`Recto (static) → http://localhost:${port}   plugins: ${plugins.map(p => p.name).join(', ') || '(none)'}`);
+    console.log(`Recto (static) → ${base}   plugins: ${plugins.map(p => p.name).join(', ') || '(none)'}`);
     for (const [name, folder] of Object.entries(overlay)) console.log(`  ${name} from ${folder}`);
   } catch (e) {
-    console.error(`Recto (static) → http://localhost:${port}   build failed: ${e.message}`);
+    console.error(`Recto (static) → ${base}   build failed: ${e.message}`);
   }
 });

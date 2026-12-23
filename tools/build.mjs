@@ -189,7 +189,7 @@ function modulesOf(plugins) {
     for (const rel of own) for (const to of importsOf(all.get(rel))) {
       const at = path.posix.join(path.posix.dirname(rel), to);
       if (all.has(at)) own.add(at);
-      else if (!at.startsWith('../../')) throw new Error(`plugins/${p.name}/${rel} imports ${to}, which is not in the plugin`);
+      else throw new Error(`plugins/${p.name}/${rel} imports ${to}, which is not in the plugin`);
     }
     if (!own.size) continue;
     const sorted = [...own].sort().map(rel => [rel, all.get(rel)]);
@@ -303,11 +303,12 @@ export function build({ write = true, absent = [], overlay = {} } = {}) {
     'default-document.json': json(defaultDocument()),
   };
   if (write) {
-    writeIfChanged(path.join(WEB, 'index.html'), html);
     for (const [name, text] of Object.entries(generated))
       writeIfChanged(path.join(WEB, 'generated', name), text);
     for (const [name, file] of Object.entries(modules.files))
       writeIfChanged(path.join(WEB, 'generated', name), fs.readFileSync(file, 'utf8'));
+    // Publish the new addresses only once every module is in place.
+    writeIfChanged(path.join(WEB, 'index.html'), html);
     // the folders of earlier versions go
     const current = new Set(Object.keys(modules.files).map(name => name.split('/')[0]));
     for (const entry of fs.readdirSync(path.join(WEB, 'generated'), { withFileTypes: true }))

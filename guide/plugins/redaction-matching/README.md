@@ -388,6 +388,12 @@ names under it are *not too wide*, none of them "fits", and none is written on t
 itself (unless letters at its edge are one name's and no other's). The same names are
 listed as before, by the fit range above: too wide for the black is still too wide.
 
+Word can rule out a neighbour even where the refiner saw two edges. If a gap
+is too wide for the line's spaces, `widthOpenSide` identifies the left, right
+or both sides. The panel uses the detected black on those sides, drops the
+exact grade and explains the gap. The name field uses the evidence from its
+own measurement, including when no list is enabled.
+
 Names are listed best first: by **page verdict** when a hypothesis tester
 scored them (below), then a pair reading before a single one, then a fit
 before a near miss, then closeness. In Times many names tie to the font unit
@@ -592,7 +598,7 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
 - Reads `utbState.boxes` (text_tool) and writes `box.text` / `box.labelText`,
   `box.labelColor`, `box.labelAlign`, `box.widths`, `box.widthFace`, `box.widthRule`,
   `box.widthError`, `box.shapedFace`, `box.unshaped`, `box.verdicts`,
-  `box.widthHow`, `box.widthOpen`, `box.widthPitch`,
+  `box.widthHow`, `box.widthOpen`, `box.widthOpenSide`, `box.widthPitch`,
   `box.matchPick`, `box.nameSettings`, `box.candidates`.
 - Listens to **`redaction:refined`** (remnant letters → letter filter) and
   **`document:opening`**: a measurement or scoring still running for the old

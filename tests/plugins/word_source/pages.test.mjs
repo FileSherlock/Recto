@@ -17,7 +17,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE
 const skip = !fs.existsSync(path.join(HOME, 'plugin.json')) && 'plugin not installed';
 const load = file => import(pathToFileURL(path.join(ROOT, 'web', 'plugins', file)).href);
 
-let WP, SC, Plan, layParagraph, WRITERS, desk;
+let WP, SC, Plan, layParagraph, WRITERS, desk, tryBar;
 if (!skip) {
   await load('text_tool/story-core.js');
   await load('text_tool/word-plan.js');
@@ -26,6 +26,7 @@ if (!skip) {
   ({ layParagraph, WRITERS } = await load('text_tool/engine/word-text.mjs'));
   const [{ openDesk }, source, word] = await Promise.all(['desk.mjs', 'engine/word-source.mjs', 'engine/word-docx.mjs'].map(f => load('word_source/' + f)));
   desk = () => openDesk({ ...source, docx: word.docx });
+  tryBar = source.tryBar;
 }
 const { documents } = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'pages.json'), 'utf8'));
 const PT = .75, seen = x => Math.floor(x / PT * 4 + .5) / 4;          // points → a pen on the quarter-pixel lattice
@@ -243,7 +244,7 @@ test('which texts fit a bar is asked of its line: the hidden words do, longer on
     assert.ok(there && there.index === k && read.rows[k].glyphs[there.at].x > bar.x * PT, `row ${k}`);
     assert.equal(WP.rowAround(read, bar, left, boxes.find(b => b.lineId && b.lineId !== left.lineId)), null);
     const run = { family: WP.familyOf(family), bold: false, italic: false, sizePt: +size }, got = answer({ type: 'try', index: there.index, row: there.row, at: there.at, texts: [at[0], `${at[0]}ly`, `x${at[0]}`].map(t => ` ${t} `), run });
-    if (!got) return;
+    if (!got?.offs) return;
     asked++;
     fitted += Math.abs(got.offs[0]) <= got.slack + .04;
     assert.ok(got.offs[1] > got.slack && got.offs[2] > got.slack, 'too wide');
@@ -252,6 +253,30 @@ test('which texts fit a bar is asked of its line: the hidden words do, longer on
   // a second bar in the row, or a letter nobody read: not asked
   const boxes = readPage(doc.pages[0]), read = WP.rowsOf(boxes), k = read.rows.findIndex(r => r.bars.length === 0), box = read.refs[k][0].box;
   assert.equal(WP.rowAround(read, { x: 0, w: 1 }, box, box), null);
+});
+
+test('visible words across a gap do not anchor a bar in the middle of a line', { skip }, () => {
+  const { answer } = recover(documents[0]);
+  const run = { family: 'Times New Roman', sizePt: 12 }, glyphs = [{ c: 'a', i: 0, x: 72, run }, { c: 'b', i: 2, x: 144, run }];
+  for (const [side, black] of [['left', [100, 142]], ['right', [79, 120]], ['both', [100, 120]]]) {
+    const row = { text: 'a b', glyphs, bars: [black] };
+    assert.deepEqual(answer({ type: 'try', row, at: 1, run, texts: [' sample '] }), { why: 'tab', side });
+  }
+});
+
+test('a supplied text can verify a filled Word line when the artificial widths miss it', { skip }, () => {
+  const run = { family: 'Times New Roman', sizePt: 12 }, mode = 14, origin = 72, width = 467;
+  const text = 'the quick brown fox jumps over a lazy dog, and every good boy does fine while nobody minds the small print of an old contract.';
+  const { lines: [line] } = layParagraph({ align: 'justify', runs: [{ ...run, text }] }, { origin, width, mode }, 'word');
+  const first = text.indexOf('jumps'), after = first + 'jumps'.length;
+  const glyphs = [...text.slice(0, line.to).trimEnd()].flatMap((c, i) => c === ' ' || (i >= first && i < after) ? [] : [{ c, i, x: seen(line.pens[i]) * PT, run }]);
+  const row = { text: text.slice(0, line.to).replace('jumps', '     '), glyphs, bars: [[line.pens[first] - 1, line.pens[after] + 1]] };
+  const ask = texts => tryBar(row, glyphs.findIndex(g => g.i > first), texts, { writer: 'word', margins: { left: origin, edge: origin + width, mode } }, { run });
+  assert.equal(ask([' testing ']), null, 'no text verified the line');
+  const got = ask([' testing ', ' jumps ']);
+  assert.ok(got.filled && got.offs[0] > got.slack && Math.abs(got.offs[1]) <= got.slack);
+  row.bars[0][1] -= 12;
+  assert.deepEqual(ask([' jumps ']), { why: 'tab', side: 'right' }, 'a real text still needs two anchors');
 });
 
 test('a bar at one end of its line: the paragraph says where the line starts and ends, or why it does not', { skip }, () => {

@@ -489,11 +489,15 @@ test('on a page no browser rule lays, the texts are laid into the bar\'s line by
   const dash = await ask({ left: { kind: 'punct', reason: 'abuts', token: '-', space: 0, spaces: 0 } }, texts => ({ writer: 'w', filled: null, slack: 0.14, offs: texts.map(t => (t === ' One Name ' ? 0 : 3)) }), ['One Name']);
   assert.deepEqual([...asked.at(-1).texts], ['One Name ', ' One Name ']);
   assert.equal(dash.justified, false); near(dash.widths[0], bar.w); assert.deepEqual([...dash.reads[0].why], ['spaced-mark']);
+  // The refiner saw two pens, but one word sits beyond a gap.
+  const tab = await ask({}, () => ({ writer: 'Word', why: 'tab', side: 'right' }), []);
+  assert.deepEqual([tab.open, tab.openSide, tab.rule], ['tab', 'right', undefined]);
   // not asked: no such plugin, an edge that is ink, a bar moved since; and a line its writer's rule does not hold for keeps the width
   const n = asked.length;
   for (const [refine, answer] of [[{}, null], [{ right: { kind: 'ink' } }, () => assert.fail()], [{ x: 1 }, () => assert.fail()], [null, () => assert.fail()]]) assert.equal((await ask(refine, answer, []))?.rule, undefined);
   assert.equal(asked.length, n);
-  assert.equal((await ask({}, () => null, [])).rule, undefined);
+  const unknown = await ask({}, () => null, []);
+  assert.deepEqual([unknown.rule, unknown.open, unknown.openSide], [undefined, undefined, undefined]);
   assert.equal(asked.length, n + 1);
 });
 

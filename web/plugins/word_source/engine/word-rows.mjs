@@ -366,8 +366,8 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 // Whether the writer's rule holds for this line at all, and whether the line
 // is a filled one, is asked first: is there any text that leaves the letters
 // beside the bar where they are? Rows of everyday letters as wide as the gap
-// (fillers), then everything a text can do to a line (anyText). If none does,
-// no text can be blamed for that, and the line is not one to ask.
+// (fillers), then a search over widths and grid positions (anyText). A filled
+// Word line can also be verified directly with one of the supplied texts.
 //
 //   row     a line with one bar, everything else of it read
 //   at      the first glyph behind the bar, an index into row.glyphs. 0, no
@@ -387,8 +387,8 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 //   -> { slack, offs, filled }, points: per text the letter standing furthest
 //      off, + where the text is too wide, - where it is too narrow; null for a
 //      text with a letter the face lacks. It fits up to the slack. filled: the
-//      line's blanks are stretched, null where either would do. { why: 'tab' }:
-//      a side without a letter to measure from (black). null: not a line this
+//      line's blanks are stretched, null where either would do. { why: 'tab', side }:
+//      which letters cannot anchor the text ('left', 'right' or 'both'). null: not a line this
 //      can be asked of.
 //
 // Tried on open lines of 57 documents with one or two known words hidden,
@@ -565,14 +565,31 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   // paragraph says: the grid alone moves a line's end by less than half a point
   const filling = inner && Math.abs(wider * inner) > (dpi ? .5 : .25);
   const blanksOf = re => texts.reduce((n, t) => Math.max(n, re.exec(t)[0].length), 0);
-  const beside = filled => !black || ((!last || black[0] - begins <= blanksOf(/^ */) * stretched(filled)(blank) + COVERS) && (!final || b.seen[0] - black[1] <= blanksOf(/ *$/) * stretched(filled)(blank) + COVERS));
-  if (!beside(true) && !beside(false)) return { why: 'tab' };
-  const how = (!final ? (filling ? [true] : []) : [...(reaches && [...a.glyphs, ...b.glyphs].some(g => g.c === ' ') ? [true] : []), false]).filter(beside);
+  const leftGap = black && last ? black[0] - begins - COVERS : 0, rightGap = black && final ? b.seen[0] - black[1] - COVERS : 0;
+  const lead = leftGap > 0 ? blanksOf(/^ */) : 0, trail = rightGap > 0 ? blanksOf(/ *$/) : 0;
+  const beside = filled => leftGap <= lead * stretched(filled)(blank) && rightGap <= trail * stretched(filled)(blank);
+  const layouts = !final ? (filling ? [true] : []) : [...(reaches && [...a.glyphs, ...b.glyphs].some(g => g.c === ' ') ? [true] : []), false];
+  const how = layouts.filter(beside);
+  if (!how.length) {
+    // Only a layout this line can have may explain an unusually wide gap.
+    const space = Math.max(...(layouts.length ? layouts : [false, true]).map(filled => stretched(filled)(blank)));
+    const l = leftGap > lead * space, r = rightGap > trail * space;
+    if (l || r) return { why: 'tab', side: l && r ? 'both' : l ? 'left' : 'right' };
+    return null;
+  }
   // (first with the cuts each count there may be says, null: none, and only if no count holds without)
   const longest = a.glyphs.length + b.glyphs.length + texts.reduce((n, t) => Math.max(n, t.length), 40), kinds = profile.pdf === 'word' && (mode ?? profile.mode) >= 15 ? [...new Set(counted.map(c => (cuts(longest, c) ? c : null)))] : [];
   let ways = kinds.flatMap(cut => how.map(filled => ({ filled, cut })).filter(holds));
   if (!ways.length && !kinds.includes(null)) ways = how.map(filled => ({ filled, cut: null })).filter(holds);
-  if (!ways.length) return null;
+  // A row of equal advances can miss a grid cut inside the gap. Try the actual
+  // texts on a filled Word line, with both anchors checked above. Require one
+  // to put *every* visible letter on its pen, without the extra room (SURE)
+  // given to made-up rows. Never promote a near miss to a measurement.
+  const verify = !ways.length;
+  if (verify) {
+    if (!black || !dpi || profile.pdf !== 'word' || !how.includes(true)) return null;
+    ways = (kinds.length ? kinds : [null]).map(cut => ({ filled: true, cut }));
+  }
   const off = text => {
     const own = [...text].map(of);
     if (own.some(g => !g)) return null;
@@ -588,7 +605,9 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
     }
     return best;
   };
-  return { slack, offs: texts.map(off), filled: ways.some(w => w.filled !== ways[0].filled) ? null : ways[0].filled };
+  const offs = texts.map(off);
+  if (verify && !offs.some(d => d != null && Math.abs(d) <= slack)) return null;
+  return { slack, offs, filled: ways.some(w => w.filled !== ways[0].filled) ? null : ways[0].filled };
 }
 
 // How far the letters stand from where they were seen, on average.

@@ -896,7 +896,7 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
   const beyond = stretchesOf(laid).find(([i, , after]) => (after === 'tab' || after === 'leader') && i > (laid.glyphs[at - 1]?.i ?? -1));
   if (beyond) {
     const cut = laid.glyphs.findIndex(g => g.i >= beyond[0]);
-    if (cut <= at) return { why: 'tab' };
+    if (cut <= at) return { why: 'tab', side: 'right' };
     laid = { ...laid, glyphs: laid.glyphs.slice(0, cut) };
     edge = null;
   }

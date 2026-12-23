@@ -313,8 +313,11 @@ async function ocrTestHypothesis(box, name) {
   // name's (a label a tab stop away: "From:" 50 px before its field) — no pen
   // from it; the name was drawn a space after the label and contradicted
   // (the refiner's anchor where it has one: the neighbour's solved end, ocrWordPens)
-  const penLeft = leftChars.length && ri?.left?.kind !== 'ink' ? (ri?.left?.inkEdge ?? leftChars[leftChars.length - 1].x1) / sx : null;
-  const penRight = rightChars.length && ri?.right?.kind !== 'ink' ? (ri?.right?.inkEdge ?? rightChars[0].x0) / sx : null;
+  // A tab found when laying the line also rules that pen out for the pixel test.
+  const detached = ri?.x === box.x && ri.w === box.w ? box.widthOpenSide : null;
+  const pen = side => ri?.[side]?.kind !== 'ink' && detached !== side && detached !== 'both';
+  const penLeft = leftChars.length && pen('left') ? (ri?.left?.inkEdge ?? leftChars[leftChars.length - 1].x1) / sx : null;
+  const penRight = rightChars.length && pen('right') ? (ri?.right?.inkEdge ?? rightChars[0].x0) / sx : null;
   if (penLeft == null && penRight == null) return hvReason(box, 'no pen on either side');
   // the gap the name leaves to each neighbour (hvGap): the refiner's verdict,
   // else a space, or none where the neighbour is punctuation that touches
@@ -404,6 +407,7 @@ window.OCRHypothesisView = hypothesisView;
 // else `open` says why there is none: 'page' (nobody known laid this page in
 // paragraphs with an edge), 'ragged', 'last', 'short', 'tab', 'unproven', 'layout'
 // (word_source/desk.mjs), 'black' (another bar, or letters showing past the ink).
+// `openSide` names an edge the line disproves even if the refiner found a pen there.
 // `pitch`: a face whose letters all advance alike — a width counts them.
 async function ocrMeasureWidths(box, strings) {
   if (typeof OCRRender === 'undefined' || typeof RedactionRefiner === 'undefined') return null;
@@ -431,7 +435,7 @@ async function ocrMeasureWidths(box, strings) {
   const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
   const cased = strings.map(s => (typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s)));
   const laid = lone ? null : await hvHole(box, nb, set, law, sx) || await hvPrinterHole(box, nb, set, cased), hole = typeof laid === 'function' ? laid : null;
-  const open = !hole && !lone && !(nb.left && nb.right) ? laid?.why || 'page' : null, pitch = hvPitch(set) * sx;
+  const open = laid?.why ?? (!hole && !lone && !(nb.left && nb.right) ? 'page' : null), pitch = hvPitch(set) * sx;
   const slack = hole ? (box.refineInfo.slack || 0) / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null, reads = hole ? [] : null;
   const widths = cased.map(text => {
     if (hole) {
@@ -456,7 +460,7 @@ async function ocrMeasureWidths(box, strings) {
   // a page without a rule whose letters stand a little off the font's own advances: moved by a printer's grid, by the look of it
   // — or by the word of the plugin that knows whose page it is
   const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && (hvPrinterKnown() || hvPageRule(box.page).loosePens().loose);
-  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}), ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
+  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(laid?.side ? { openSide: laid.side } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}), ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
 // the advance every letter of a typewriter face has, page px; 0 for any other face
 const hvPitch = set => { if (!set.byPhy) return 0; const [i, w, n] = ['i', 'w', 'n'].map(c => OCRRender.advanceOf(set, c)); return i > 0 && i === w && i === n ? i : 0; };
@@ -611,7 +615,7 @@ async function hvPrinterHole(box, nb, set, texts) {
   const got = await window.WordSource.fitBar(box, all.flatMap(t => readings.map(c => stands(t, c))),
     { left: nb.left?.span ?? null, right: nb.right?.span ?? null, run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
   if (!got) return null;
-  if (!got.offs) return { why: got.why };
+  if (!got.offs) return { why: got.why, side: got.side ?? (got.why === 'short' ? bare : null) };
   const best = new Map(all.map((t, i) => {
     let own = null;
     readings.forEach((c, k) => {

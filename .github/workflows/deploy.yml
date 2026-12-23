@@ -42,13 +42,8 @@ jobs:
           echo '46.225.122.81 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBoj5/SUhOYMGc5sRNp+BrcowD65PvAzoTdYQ5SEMURr' > ~/.ssh/known_hosts
           printf 'Host unbarpdf\n  HostName 46.225.122.81\n  User root\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n' > ~/.ssh/config
 
-      # Assets first, index.html last: a visitor never gets a page that points at files not uploaded yet.
-      # Files are compared by content (-c), not by time: a fresh checkout's times are all new, and
-      # unchanged files keep their place, times and validators on the server.
       - name: Upload
-        run: |
-          rsync -rcz --delete --chmod=D755,F644 --exclude=/index.html web/ unbarpdf:/var/www/unbarpdf/
-          rsync -cz --chmod=F644 web/index.html unbarpdf:/var/www/unbarpdf/index.html
+        run: bash tools/upload.sh
 
       # The site serves this very build: its page names every file by content hash.
       - name: Check

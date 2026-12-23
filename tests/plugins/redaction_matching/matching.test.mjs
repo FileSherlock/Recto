@@ -1263,6 +1263,67 @@ test('a width needs two fixed points: with one, or none, it is said to be unknow
   utbState.boxes = [];
 });
 
+test('a gap found by Word overrides an exact reading, also in the name field', async () => {
+  useNames([person('Ada', 'Lind')]);
+  const word = { kind: 'word', token: 'seen', space: 4 }, host = {}, out = {};
+  const box = bar({ x: 100, w: 100, ink: { x0: 100, x1: 180 } });
+  box.refineInfo = { ...exactInfo(box), left: word, right: word };
+  utbState.boxes = [box];
+  utbState.selectedId = box.id;
+  const get = document.getElementById;
+  document.getElementById = id => ({ 'rm-bar': host, 'rm-try': out })[id] || null;
+  els.nameInput = { value: 'Ada Lind' };
+  let result = { widths: [80], face: 'times16', open: 'tab', openSide: 'right' };
+  globalThis.ocrMeasureWidths = async () => result;
+  try {
+    await rmRenderTry();
+    assert.match(out.innerHTML, /not too wide/);
+    assert.equal(box.widthOpen, undefined, 'a preview does not change the bar');
+    await calculateWidthsForRedaction(box.id);
+    assert.equal(penExact(box), false);
+    assert.equal(rmGrade(box), 'side');
+    assert.match(host.innerHTML, /Width unknown/);
+    assert.match(host.innerHTML, /black 80\.00 px/);
+    assert.match(rmEdgeText(box, 'right')[1], /tab stop/);
+    assert.equal(rmEdgeText(box, 'left')[0], 'pen');
+    assert.deepEqual(getBoxMatches(box), ['Ada Lind']);
+    assert.equal(box.labelText, '');
+    setBoxMatch(box.id, 'Ada Lind');
+    assert.equal(box.labelText, 'Ada Lind');
+    setBoxMatch(box.id, null);
+    result.widths = [82.5];
+    await calculateWidthsForRedaction(box.id);
+    assert.match(host.innerHTML, /outside the estimated range/);
+    assert.doesNotMatch(host.innerHTML, /pen-exact width/);
+    box.refineInfo.left = { kind: 'column', lines: 5 };
+    result.widths = [80];
+    await calculateWidthsForRedaction(box.id);
+    assert.equal(box.labelText, '', 'a shared start does not validate the word behind a tab');
+    box.refineInfo.left = word;
+    result = { ...result, widths: [100], openSide: 'left' };
+    await calculateWidthsForRedaction(box.id);
+    assert.equal(box.labelAlign, 'right');
+    assert.match(rmEdgeText(box, 'left')[1], /gap before/);
+    result.openSide = 'both';
+    await calculateWidthsForRedaction(box.id);
+    assert.equal(rmGrade(box), 'bound');
+    box.w++;
+    assert.equal(rmGrade(box), 'raster', 'a manual change supersedes the old geometry');
+    box.w--;
+    result = { widths: [100], face: 'times16', rule: 'Word' };
+    await calculateWidthsForRedaction(box.id);
+    assert.equal(box.widthOpenSide, null);
+    assert.equal(rmGrade(box), 'exact');
+    assert.equal(box.labelText, 'Ada Lind');
+  } finally {
+    document.getElementById = get;
+    delete globalThis.ocrMeasureWidths;
+    delete els.nameInput;
+    utbState.selectedId = null;
+    utbState.boxes = [];
+  }
+});
+
 test('the kind of document is said where a reader knows it, with what it means for the bars', () => {
   assert.equal(rmDocumentText(), '');
   const says = d => { globalThis.ocrDocumentType = () => d; return rmDocumentText(); };
