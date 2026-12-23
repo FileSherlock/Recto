@@ -2,6 +2,8 @@
 
 `web/plugins/word_source/` · optional · order 62
 
+The button stands in the column once the writer of a page is known; else it is under More tools.
+
 A PDF saved from Word keeps nothing of the document it came from but where
 the letters stand. That is enough to find the document again. This plugin
 takes the lines of a page as they were read, asks the engine whether Word laid

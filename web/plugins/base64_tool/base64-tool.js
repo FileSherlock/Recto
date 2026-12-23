@@ -169,6 +169,7 @@ function b64Render() {
   const n = b64State.blocks.length;
   const badge = document.getElementById('b64-badge');
   if (badge) { badge.textContent = n > 99 ? '99+' : String(n); badge.classList.toggle('hidden', !n); }
+  window.setToolUseful?.('toggle-b64-tool', n > 0);
 }
 
 // ── The panel ─────────────────────────────────────────────────

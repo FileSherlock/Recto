@@ -101,6 +101,20 @@ async function main() {
     await page.waitForFunction(() => typeof Doc !== 'undefined' && Doc.info && Doc.info.pdfFonts && state.numPages > 0);
     console.log(`startup document: ${await page.evaluate(() => `${Doc.info.numPages} pages, ${Math.round(Doc.timings.totalMs)} ms`)}`);
 
+    // the column holds the tools of the first hour: one marked "more" waits under More tools, still on the page,
+    // comes into the column when the user ticks it, and is back there when the choice is reset
+    const place = await page.evaluate(() => {
+      const more = document.querySelector('#tool-column button[data-tool-default="more"]'), where = () => more.closest('#tool-column-items') ? 'column' : 'more';
+      if (!more) return null;
+      const seen = [where()];
+      document.getElementById('tool-column-customise').click();
+      document.querySelector(`#tool-customise-list li[data-id="${more.id}"] input`).click(); seen.push(where());
+      document.getElementById('tool-customise-reset').click(); seen.push(where());
+      document.getElementById('tool-customise-close').click();
+      return seen.join();
+    });
+    if (place && place !== 'more,column,more') problems.push(`tool column: ${place}`);
+
     const only = option('--only');
     const documents = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'golden', 'documents.json'), 'utf8'))
       .filter(d => !only || d.name === only)

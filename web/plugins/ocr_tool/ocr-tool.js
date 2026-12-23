@@ -813,7 +813,18 @@ PDFHooks.on('document:loaded', (e) => {
   ocrToolState.isDefault = !!e?.isDefault;
   setOcrStatus('idle');
   ocrAutoRead();
+  ocrOffer();
 });
+
+// The tool stands in the column where there is a scan to read: one of the first pages is one.
+async function ocrOffer() {
+  const seq = ocrToolState.autoSeq;
+  for (let n = 1; n <= Math.min(3, state.numPages); n++) {
+    const scan = await Doc.pageImageRect(n).catch(() => null);
+    if (seq !== ocrToolState.autoSeq) return;                 // another document is open
+    if (scan) { window.setToolUseful?.('toggle-ocr-tool'); return; }
+  }
+}
 
 // Programmatic entry point (used by the headless smoke test).
 window.OCRTool = { run: ocrRun, autoRead: ocrAutoRead, chooseLayer: ocrChooseLayer, cancel: ocrCancel, state: ocrToolState,

@@ -4,7 +4,9 @@ A reference for adding new plugins to Recto. Read the architecture section first
 
 > **Where a fragment lands.** `toolbar_button` goes into the left **tool column** (the user
 > can reorder and hide tools there — a hidden tool moves under "More tools" and keeps
-> working). The two ribbon slots: `options_bar` is a *contextual* bar — `openSubtoolbar()`
+> working). A tool few need says `data-tool-default="more"` on its button; one that only some
+> documents have work for says `data-tool-default="useful"` and calls
+> `window.setToolUseful?.(id)` when it finds that work. The two ribbon slots: `options_bar` is a *contextual* bar — `openSubtoolbar()`
 > shows one at a time and hides the rest; `ribbon_bar` is *persistent* — always visible, never
 > hidden. Set where your bar sits in the ribbon's reading order with `order:` in your own
 > stylesheet; the core deliberately never names a plugin's bar in its CSS, and ribbon groups

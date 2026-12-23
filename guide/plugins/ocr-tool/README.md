@@ -7,6 +7,8 @@ editable `type: 'ocr'` box — the same pipeline `embedded_text_viewer` feeds
 embedded spans through — and detected redaction rectangles land as
 `type: 'redaction'` boxes.
 
+The button stands in the column when one of the first three pages is a scan; else it is under More tools.
+
 ## Auto read + layer choice
 
 Every loaded document is read automatically (`document:loaded` → all pages,

@@ -7,6 +7,8 @@ invert them, raise their contrast, stretch the darkest tones to see what a poor 
 left. **The document is never changed**: `Doc`, the other plugins and their analyses keep
 reading the page's own pixels.
 
+The button starts under More tools.
+
 ## Using it
 
 - **Tool column: Adjustments** (`#ia-toggle`, a dot on it while something is applied) opens

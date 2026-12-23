@@ -258,9 +258,14 @@
 // shows whatever settings sections the plugins contributed.
 
 // ── The tool column ─────────────────────────────────────────
-// Every plugin's toolbar buttons, in plugin order by default. The user picks
-// which are shown and in what order (the Customise panel); the choice is
-// this browser's (localStorage). A tool taken out of the column moves into
+// Every plugin's toolbar buttons, in plugin order by default. The column shows
+// what the open document can use; a button says so itself:
+//   data-tool-default="more"     a tool few need: under More tools
+//   data-tool-default="useful"   there too, until its plugin finds that this
+//                                document has something for it
+//                                (window.setToolUseful(id, true))
+// The user picks which are shown and in what order (the Customise panel), and
+// that choice stands above both; it is this browser's (localStorage). A tool taken out of the column moves into
 // #tool-column-overflow — the "More tools" popover — so it keeps working and
 // stays reachable.
 (function toolColumn() {
@@ -284,23 +289,37 @@
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(KEY));
-      if (s && Array.isArray(s.order) && Array.isArray(s.hidden)) return s;
+      // (kept before there were defaults: every tool was in the column, and what was left there was meant to be)
+      if (s && Array.isArray(s.order) && Array.isArray(s.hidden)) return { ...s, shown: s.shown ?? s.order.filter(id => !s.hidden.includes(id)) };
     } catch { /* nothing kept, or not readable: the default */ }
-    return { order: [], hidden: [] };
+    return { order: [], hidden: [], shown: [] };
   }
   function save(prefs) {
     try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch { /* private window, full disk: this session only */ }
   }
-  function apply(prefs) {
+  const useful = new Set();                                   // tools this document has something for
+  function inColumn(b) {
+    if (prefs.shown.includes(b.id)) return true;
+    if (prefs.hidden.includes(b.id)) return false;
+    const by = b.dataset.toolDefault;
+    return !by || (by === 'useful' && useful.has(b.id));
+  }
+  function apply() {
     const byId = new Map(all().map(b => [b.id, b]));
     const order = [...prefs.order.filter(id => byId.has(id)), ...natural.filter(id => !prefs.order.includes(id))];
-    for (const id of order) (prefs.hidden.includes(id) ? overflow : items).appendChild(byId.get(id));
+    for (const id of order) { const b = byId.get(id); (inColumn(b) ? items : overflow).appendChild(b); }
     const anyHidden = !!overflow.querySelector('button');
     moreBtn?.classList.toggle('hidden', !anyHidden);
     if (!anyHidden) overflow.classList.add('hidden');
   }
   let prefs = load();
-  apply(prefs);
+  apply();
+  window.setToolUseful = (id, yes = true) => {
+    if (useful.has(id) === !!yes) return;
+    if (yes) useful.add(id); else useful.delete(id);
+    apply();
+  };
+  PDFHooks.on('document:opening', () => { useful.clear(); apply(); });
 
   // "More tools": the hidden buttons, next to the column
   moreBtn?.addEventListener('click', e => { e.stopPropagation(); overflow.classList.toggle('hidden'); });
@@ -320,7 +339,7 @@
       const li = document.createElement('li');
       li.dataset.id = id;
       const cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.checked = !prefs.hidden.includes(id); cb.title = 'Show in the column';
+      cb.type = 'checkbox'; cb.checked = inColumn(b); cb.title = 'Show in the column';
       const icon = document.createElement('span');
       icon.className = 'tc-icon';
       if (b.firstElementChild) icon.appendChild(b.firstElementChild.cloneNode(true));
@@ -331,7 +350,7 @@
       down.className = 'tc-move'; down.textContent = '▼'; down.title = 'Move down'; down.disabled = i === order.length - 1;
       up.addEventListener('click', () => move(id, -1));
       down.addEventListener('click', () => move(id, 1));
-      cb.addEventListener('change', () => commit());
+      cb.addEventListener('change', () => choose(id, cb.checked));
       li.append(cb, icon, label, up, down);
       list.appendChild(li);
     });
@@ -341,14 +360,16 @@
     const i = order.indexOf(id), j = i + by;
     if (i < 0 || j < 0 || j >= order.length) return;
     [order[i], order[j]] = [order[j], order[i]];
-    prefs = { order, hidden: prefs.hidden };
-    commit(order);
+    commit({ ...prefs, order });
   }
-  function commit(order = [...list.children].map(li => li.dataset.id)) {
-    const hidden = [...list.children].filter(li => !li.querySelector('input').checked).map(li => li.dataset.id);
-    prefs = { order, hidden };
+  function choose(id, show) {
+    const without = l => l.filter(x => x !== id);
+    commit({ ...prefs, shown: show ? [...without(prefs.shown), id] : without(prefs.shown), hidden: show ? without(prefs.hidden) : [...without(prefs.hidden), id] });
+  }
+  function commit(to) {
+    prefs = to;
     save(prefs);
-    apply(prefs);
+    apply();
     fill();
   }
   customiseBtn?.addEventListener('click', () => {
@@ -360,8 +381,8 @@
   closesByItself(panel, customiseBtn);
   document.getElementById('tool-customise-reset')?.addEventListener('click', () => {
     try { localStorage.removeItem(KEY); } catch { /* nothing to remove */ }
-    prefs = { order: [], hidden: [] };
-    apply(prefs);
+    prefs = { order: [], hidden: [], shown: [] };
+    apply();
     fill();
   });
 })();

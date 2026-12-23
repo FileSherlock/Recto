@@ -214,6 +214,7 @@
     }
     const saveButton = $('ws-save');
     if (saveButton) saveButton.disabled = ws.busy || !ws.pages.size;
+    window.setToolUseful?.('toggle-word-source', !!ws.found?.writer || ws.pages.size > 0);
   }
 
   // ── wiring ── (this script loads after app.js: the bar and its registry are there)

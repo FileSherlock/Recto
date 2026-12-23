@@ -33,7 +33,11 @@ Every plugin's `toolbar_button.html` lands in `#tool-column-items`, in the order
 plugins' `order` values. The user reorders and hides tools in the **Customise tools** panel
 (`tool-column-customise` → `#tool-customise`, `core/app.js`; kept in `localStorage` under
 `recto.toolColumn`); a hidden tool moves into `#tool-column-overflow`, the **More tools**
-popover (`tool-column-more`), and keeps working there.
+popover (`tool-column-more`), and keeps working there. Until the user chooses, a button's own
+`data-tool-default` decides: `more` (few need it: it starts under More tools) or `useful` (there
+too, until its plugin calls `setToolUseful(id)` because the open document has something for it;
+the next document starts over). Of the baseline, Toggle Embedded Text, Toggle WebGL Mask, Frame
+Text and Add Redaction Box start under More tools.
 
 One tool is in hand at a time (`registerTool` / `setActiveTool`, `core/app.js`): taking one up, or
 opening an options bar, puts the one before down with its bar; so does a second click or Escape.

@@ -6,6 +6,8 @@ element or an attribute. This plugin finds those bodies in the document's OCR re
 them in the browser and lists each in the **Attachments** panel, docked at the right of the
 page, as a card to view or save, saying how far the file can be trusted.
 
+The button stands in the column only when the document has an attachment; else it is under More tools.
+
 | File | What it is |
 |---|---|
 | `web/plugins/base64_tool/b64-core.js` | `B64Core`: finding bodies, decoding, type sniffing, the declared name, the verdict, how a type may be viewed. No DOM — `tests/plugins/base64_tool/core.test.mjs` loads this very file |
