@@ -113,7 +113,7 @@ bars are of different kinds on purpose:
 |---|---|---|
 | 1, 2 | the name, cut to its box as a redaction program does, letters on both sides | the width leaves some fifty names of the list, the letters' tails in the bar's last row leave one |
 | 3 | the same at the end of a justified line | the paragraph says where the line ends, so it is measured as well |
-| 4 | the name under a wider, higher bar drawn by hand | the width is as exact, but no letter shows: some fifty names stay |
+| 4 | the name under a wider, higher bar drawn by hand | the width is as exact, but no letter shows: some fifty names stay, more than half of them set in this face with the very same width, so no measurement of the line can part them |
 | 5 | two words that are no name | names fit all the same: a fit is no proof |
 | 6 | several words to the end of the line | nothing useful fits |
 

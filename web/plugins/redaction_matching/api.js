@@ -1383,6 +1383,7 @@ async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
   } finally {
     if (!stale()) rmUi.measuring.delete(box.id);
   }
+  if (label && unjudged(box)) rmScoreSoon(box.id);     // (a pass over every bar sees to it at its end)
   const sel = utbState.selectedId;
   if (sel === box.id || linkFor(box)?.other.id === sel) rmRenderBar();
   else rmOverviewSoon();
@@ -1751,7 +1752,7 @@ function getBoxMatchInfo(box) {
     || ((x.kind === 'pair' ? 0 : 1) - (y.kind === 'pair' ? 0 : 1))
     || ((x.near ? 1 : 0) - (y.near ? 1 : 0))
     || (x.diff - y.diff);
-  const laid = !!box.widthRule && penExact(box);
+  const laid = laidIn(box);
   let entries = [...fits, ...near.filter(e => !laid && entryVerdict(box, e) === 'consistent')].sort(best);
   let tol = range.over;
   let loose = false;
@@ -1780,8 +1781,14 @@ function getBoxMatches(box) {
 // Only the newest scoring of a bar writes its verdicts: an older one that
 // finishes later (the bar moved and was measured again meanwhile) used to
 // leave the old geometry's verdicts on it. `keep`: the bar is where it was —
-// only the names not judged yet are tested (a wider tolerance let them in).
+// only the names not judged yet are tested (a wider tolerance let them in, or
+// they were left for later).
+// Later: where each name was laid into the bar's line, a near miss can change
+// nothing the bar shows (getBoxMatchInfo). There are several times as many of
+// them as of fits, so every bar gets its answer first; `keep` then judges them.
 const _scoreSeq = new WeakMap();
+const laidIn = box => !!box.widthRule && penExact(box);
+const RM_BREATHE_MS = 12;                               // the page stays usable: no longer than this at a stretch
 async function scoreMatches(box, { keep = false } = {}) {
   const seq = (_scoreSeq.get(box) || 0) + 1;
   _scoreSeq.set(box, seq);
@@ -1791,8 +1798,10 @@ async function scoreMatches(box, { keep = false } = {}) {
   if (typeof ocrTestHypothesis !== 'function') return;
   const { entries, near } = getBoxMatchInfo(box);
   const verdicts = keep ? { ...(box.verdicts || {}) } : {};
-  for (const name of new Set([...entries, ...near].map(e => e.name))) {
+  let since = performance.now();
+  for (const name of new Set([...entries, ...(laidIn(box) && !keep ? [] : near)].map(e => e.name))) {
     if (keep && name in verdicts) continue;
+    if (performance.now() - since > RM_BREATHE_MS) { await rmYield(); since = performance.now(); if (!current()) return; }
     try { verdicts[name] = await ocrTestHypothesis(box, name); }
     catch (e) { console.warn('[redaction_matching] hypothesis test failed for', name, e); verdicts[name] = null; }
     if (!current()) return;
@@ -1885,6 +1894,9 @@ const isOwnName = (box, e) => !!barNames(box).names.get(e.name)?.some(o => o.lis
 const isWritten = (box, e, loose) => box.matchPick === e.key
   || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)));
 
+/** How many of a bar's names the page has not ruled out. */
+const standing = (box, entries) => entries.filter(e => entryVerdict(box, e) !== 'contradicted').length;
+
 /** Label a bar with its shown reading, as the bar writes it, in the colour of
  *  its verdict, on the edge the refiner knows exactly: a name that ends at a
  *  comma or a word's pen but starts somewhere after a tab stop is drawn
@@ -1896,7 +1908,10 @@ function labelBar(box) {
   const label = shown && isWritten(box, entry, loose) ? caseName(box, shown) : '';
   box.text = label;
   box.labelText = label;
-  const v = label && index >= 0 && entries[index] ? entryVerdict(box, entries[index]) : null;
+  let v = label && index >= 0 && entries[index] ? entryVerdict(box, entries[index]) : null;
+  // green says "this one": while the page leaves another name standing, the
+  // label is one of several and stays amber
+  if (v === 'consistent' && standing(box, entries) > 1) v = 'no-evidence';
   box.labelColor = (v && VERDICT_COLOR[v]) || (label && typeof ocrTestHypothesis === 'function' ? UNJUDGED_COLOR : null);
   const ri = box.refineInfo;
   const pen = s => !!s && s.kind !== 'ink' && s.kind !== 'margin';
@@ -2237,7 +2252,7 @@ function rmDocumentText() {
 function rmFitCount(box) {
   if (_measuredKey.get(box) == null) return { n: null, left: null };
   const { entries, loose } = getBoxMatchInfo(box);
-  return loose ? { n: 0, left: 0 } : { n: entries.length, left: entries.filter(e => entryVerdict(box, e) !== 'contradicted').length };
+  return loose ? { n: 0, left: 0 } : { n: entries.length, left: standing(box, entries) };
 }
 const rmFitWord = ({ n, left }) => (n == null ? '…' : !n ? 'no fit' : left < n ? `${rmNumber(left)} of ${rmNumber(n)}` : `${rmNumber(n)} fit`);
 const rmFitTitle = ({ n, left }) => (n == null ? 'not measured yet' : !n ? 'no name of the lists fits' : `${rmNumber(n)} ${n === 1 ? 'name fits' : 'names fit'} by width${left < n ? `, ${rmNumber(left)} ${left === 1 ? 'is' : 'are'} left by the letters that show at its edge` : ''}`);

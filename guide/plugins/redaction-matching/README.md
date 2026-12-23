@@ -410,7 +410,8 @@ after each width recompute and the name carries the verdict: `✓` consistent,
 `✗` contradicted (struck through), `–` no evidence. The label drawn on the bar
 takes the same verdict's colour (`box.labelColor`, a `text_tool` seam the SVG
 text and the pixel view both honour): green when the page vouched for the
-name, amber when it left no evidence. On scanned pages the best width fit
+name and ruled out every other that fits, amber when it left no evidence or
+another name still stands beside this one. On scanned pages the best width fit
 appears automatically unless the pixels contradict it. On digital pages
 automatic labels are limited to the user's own entries. A contradicted
 entry stays in the panel and appears in red if pinned (`isWritten`).
@@ -419,7 +420,10 @@ right names: 16 of 304 painted bars whose edges showed anything (151 before the
 test learned what a palette and a link do to an edge, 2026-12-22). A label
 the tester has not judged (yet) is grey — the type's own colour is a green
 too close to "vouched" — and without a tester the label keeps the type's
-colour. Only the newest scoring of a bar writes its verdicts: one still
+colour. Every bar's fits are judged first; the near misses of a bar whose names
+were laid into its line, which can change nothing it shows, are judged after all
+of them, and the page stays usable meanwhile. Only the newest scoring of a bar
+writes its verdicts: one still
 running for the bar's old geometry, finishing later, is dropped. The label sits on the edge the
 refiner knows exactly (`box.labelAlign`, the same kind of seam): a name that
 ends at a comma or a word's pen but starts somewhere after a tab stop is drawn

@@ -1005,9 +1005,18 @@ test('width fits on scanned pages are shown in grey or amber until confirmed, an
     assert.deepEqual([fit.text, fit.labelColor], [best, VERDICT_COLOR['no-evidence']]);
     assert.deepEqual([rmFitCount(fit).n, rmFitWord({ n: 52, left: 52 }), rmFitWord({ n: 52, left: 1 }), rmFitWord({ n: 0, left: 0 })], [null, '52 fit', '1 of 52', 'no fit']);
     // the letters at the edge are this name's: written, in green
+    // while another name stands beside it, it is one of several: amber
     fit.verdicts['Sarah Kellen'] = { verdict: 'consistent' };
+    assert.ok(getBoxMatchInfo(fit).entries.length > 1);
+    labelBar(fit);
+    assert.deepEqual([fit.text, fit.labelColor], ['Sarah Kellen', VERDICT_COLOR['no-evidence']]);
+    for (const n of getBoxMatchInfo(fit).matches) if (n !== 'Sarah Kellen') fit.verdicts[n] = { verdict: 'contradicted' };
     labelBar(fit);
     assert.deepEqual([fit.text, fit.labelColor], ['Sarah Kellen', VERDICT_COLOR.consistent]);
+    // … two the page vouches for are a tie, not an answer
+    fit.verdicts[getBoxMatchInfo(fit).matches.find(n => n !== 'Sarah Kellen')] = { verdict: 'consistent' };
+    labelBar(fit);
+    assert.equal(fit.labelColor, VERDICT_COLOR['no-evidence']);
     fit.verdicts = null; fit.matchPick = 'Justin Nelson';
     labelBar(fit);
     assert.deepEqual([fit.text, fit.labelColor], ['Justin Nelson', UNJUDGED_COLOR]);
@@ -1025,6 +1034,26 @@ test('width fits on scanned pages are shown in grey or amber until confirmed, an
   } finally { delete globalThis.ocrTestHypothesis; }
   labelBar(fit);
   assert.equal(fit.labelColor, null, 'without a tester: the type\'s colour');
+});
+
+test('a bar is answered by the names that fit; near misses that can change nothing are judged after it', async () => {
+  useNames(WIDTH_PEOPLE);
+  const judged = [];
+  globalThis.ocrTestHypothesis = async (b, name) => { judged.push(name); return { verdict: 'no-evidence' }; };
+  try {
+    for (const laid of [true, false]) {
+      const box = bar(laid ? { widthRule: 'links' } : {});
+      box.refineInfo = { ...exactInfo(box), slack: 0.1 };
+      utbState.boxes = [box];
+      const { entries, near } = getBoxMatchInfo(box), fits = entries.map(e => e.name), all = [...fits, ...near.map(e => e.name)];
+      assert.ok(fits.length && near.length);
+      judged.length = 0;
+      await scoreMatches(box);
+      assert.deepEqual([...judged].sort(), [...(laid ? fits : all)].sort(), laid ? 'laid into the line: the fits' : 'by width alone a near miss may join the list');
+      await scoreMatches(box, { keep: true });
+      assert.deepEqual([...judged].sort(), [...all].sort(), 'and in the end every one, once');
+    }
+  } finally { delete globalThis.ocrTestHypothesis; }
 });
 
 test('names a wider tolerance lets in are judged before the bar is labelled with them', async () => {
