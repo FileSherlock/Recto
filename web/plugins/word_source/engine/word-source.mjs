@@ -25,7 +25,7 @@
 // (openKern: the pairs once ligatures are on), or null. With it a document is
 // also tried as a kerned one, which Word's own have been since 2023.
 import { WRITERS, countRuns, designWidth, inTables, layParagraph, letter, placeUnits, sameRun, shareLigature, toUnits } from './word-line.mjs';
-import { EIGHTH, LABEL as LIST, STEPS, onStep, blankAfter, blankBefore, cutAtDash, evened, explainRow, lettersOf, likelyTwips, pensOf, plainPens, recount, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
+import { COVERS, EIGHTH, LABEL as LIST, SPREAD, STEPS, onStep, blankAfter, blankBefore, cutAtDash, evened, explainRow, lettersOf, likelyTwips, pensOf, plainPens, recount, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
 
 const sum = (list, f = v => v) => list.reduce((s, v) => s + f(v), 0);
 const most = (list, key = v => v) => {
@@ -717,7 +717,10 @@ function check(p, page, writer, slack) {
   const whole = p.runs;
   let laid;
   const lay = () => {
-    p.runs = seams.length ? cutRuns(whole, seams) : whole;
+    // (a number of Word's own is a typed one in our file: a new piece of text behind it, and one at every
+    // 512th letter from there, start Word's count where the page has it)
+    const pieces = p.numbered ? Array.from({ length: Math.ceil((lengthOf(whole) - p.numbered) / 512) }, (_, k) => p.numbered + 512 * k) : [];
+    p.runs = seams.length || p.numbered ? cutRuns(whole, [...pieces, ...seams]) : whole;
     laid = layParagraph(p, column, writer ?? 'exact');
     for (const r of p.rows) hold(r, writer && laid.lines?.find(l => l.from === r.offset), writer, slack);
   };
@@ -733,6 +736,16 @@ function check(p, page, writer, slack) {
     p.known = p.rows.slice(0, -1).map((r, k) => text.slice(r.offset, p.rows[k + 1].offset)).filter(t => !t.includes('\u2028'));
     lay();
   }
+  // Whether a number was typed or is Word's own shows where Word's count cuts
+  // the text behind it, one letter apart, if that moves a letter at all.
+  const cut15 = WRITERS[writer]?.dpi && WRITERS[writer].pdf === 'word' && (page.mode ?? WRITERS[writer].mode) >= 15, all = p.runs.map(r => r.text).join(''), head = cut15 && p.label && /^[^\t]+\t/.exec(all)?.[0].length;
+  let either = false;
+  if (head && all.length > head + 254) {
+    const placed = () => sum(p.rows, r => r.placed), typed = placed();
+    p.numbered = head;
+    lay();
+    if (placed() < typed) { delete p.numbered; lay(); } else either = placed() === typed;
+  }
   // Seams, from the top: where a row comes back only with a new piece of
   // text in it. A seam starts Word's count of 256 anew, so what the paragraph
   // cuts by itself is looked up again after each. Where the line starts is
@@ -743,7 +756,7 @@ function check(p, page, writer, slack) {
     const back = new Map([...r.map].map(([i, at]) => [at, i])), kept = [...seams];
     let best = { placed: r.placed, seams: kept };
     for (let round = 0; round < 3 && !r.exact; round++) {
-      const own = new Set(ownCuts(p.runs, page.mode ?? WRITERS[writer].mode).filter(at => !seams.includes(at)).map(at => back.get(at)));
+      const own = new Set(ownCuts(p.runs, page.mode ?? WRITERS[writer].mode, p.numbered).filter(at => !seams.includes(at)).map(at => back.get(at)));
       const again = explainRow(r.row, writer, { most: SEAMS, mode: page.mode, cuts: own, start, margin: page.left, broken: r.blanks, end: r.found.justified ? page.edge - p.right : null }), more = [];
       for (const s of again?.stretches ?? []) if (s.exact && s.edits.length)
         for (const e of settleEdits(s.glyphs, s.units, s.seen, s.u, WRITERS[writer].dpi, s.edits)) more.push(r.map.get(s.from + e));
@@ -753,6 +766,33 @@ function check(p, page, writer, slack) {
       if (r.placed > best.placed) best = { placed: r.placed, seams: [...seams] };
     }
     if (!r.exact) { seams.splice(0, seams.length, ...best.seams); lay(); }
+  }
+  // Where every line stands in that count, for a bar in one of them (tryBar):
+  // Word cut by the letters under it too. Behind an earlier bar nobody knows.
+  //   [[index in the row's text, [place in the text, where its count began]]],
+  // the line's start first (-1), then what stands behind each of its tabs. More
+  // than one pair where the page does not say: whether the paragraph's number is
+  // Word's own; whether the line before was ended by hand, which starts the
+  // count anew, when a bar covers the word that might have had room there
+  if (WRITERS[writer]?.pdf === 'word' && WRITERS[writer].dpi) {
+    const kinds = (either ? [p.numbered, 0] : [p.numbered ?? 0]).map(numbered => ({ numbered, all: countedLetters(numbered === p.numbered ? p.runs : seams.length ? cutRuns(whole, seams) : whole, page.mode ?? WRITERS[writer].mode, numbered) })), bar = kinds[0].all.findIndex(g => g.run.gap != null);
+    // (a bar that opens the line is a thing here, but was letters like the others)
+    const place = ({ numbered, all }, at) => [at, all[at].run.gap == null || !at ? at - all[at].count : all[at - 1].ends || at === numbered ? at : at - 1 - all[at - 1].count].map(i => i - numbered);
+    for (const [n, r] of p.rows.entries()) {
+      const anew = n && r.barStart != null && !p.rows[n - 1].hard && roomLeft(p.rows[n - 1], page.edge - p.right) > .25 * r.row.glyphs[0].run.sizePt;
+      r.counted = bar >= 0 && bar < r.offset ? null : r.found.stretches.filter((s, k) => !k || s.after === 'tab').flatMap((s, k) => {
+        const g = r.row.glyphs.find(q => q.i === s.from), at = k ? r.map.get(s.from) : r.offset;
+        return kinds[0].all[at] ? [[k ? g.was ?? g.i : -1, ...kinds.map(kind => place(kind, at)), ...(anew && !k ? [[at, at].map(i => i - kinds[0].numbered)] : [])]] : [];
+      });
+    }
+  }
+  // Without a grid a line that came back says where it starts, and a filled one
+  // where it ends, finer than the twips the paragraph is set in (lineEnds)
+  if (writer && !WRITERS[writer].dpi) for (const r of p.rows) {
+    const s = r.found.stretches[0], e = r.found.stretches.at(-1);
+    r.plain = true;
+    if (r.exact && s.exact) r.starts = s.x;
+    if (r.exact && e.exact && r.found.justified) r.ends = e.x + e.length;
   }
   // A printed file's line has no seams that could make it fit: one that lays by
   // itself, from its start to the edge, is the writer's, whatever became of
@@ -771,8 +811,8 @@ function check(p, page, writer, slack) {
     const s = r.found.stretches[0];
     if (r.exact || r.found.stretches.length > 1 || r.row.bars?.length || !s.glyphs) continue;
     const start = page.left + p.left + (n ? 0 : p.first), end = page.edge - p.right;
-    for (const to of p.align === 'justify' ? [end, null] : [null]) {
-      const at = plainPens(s.glyphs, start, to), pens = new Map(at.map((x, i) => [s.from + i, x]));
+    for (const off of [0, .5, -.5, 1, -1]) for (const to of r.exact ? [] : p.align === 'justify' ? [end, null] : [null]) {
+      const at = plainPens(s.glyphs, start + off * SPREAD, to), pens = new Map(at.map((x, i) => [s.from + i, x]));
       if (r.row.glyphs.some(g => Math.abs(pens.get(g.i) - g.x) > slack + .006)) continue;
       Object.assign(r, { exact: true, placed: r.letters, pens, found: { ...r.found, justified: to != null } });
       break;
@@ -791,7 +831,9 @@ function hold(r, line, writer, slack = EIGHTH) {
 }
 // What a paragraph says about the ends of its n-th line, for a bar that covers
 // one of them: start, where the line starts (points, null where nothing says),
-// and edge, whether it is filled up to the paragraph's edge. Other lines of the
+// edge, whether it is filled up to the paragraph's edge, and to, where that is
+// (null: where the margins have it). A hidden text has a width only between two
+// places that are known: letters, or one of these ends. Other lines of the
 // document have to bear it out, two at the least, that came back letter for
 // letter: lines of the same start, filled lines to the same edge. (On one
 // document of 34 with justified text the edge was found an eighth of a point
@@ -805,53 +847,83 @@ function hold(r, line, writer, slack = EIGHTH) {
 const REACH = [-.6, 4.8];                                 // a redactor's box begins up to this far before the text, points
 export function lineEnds(paragraphs, p, n, left) {
   const own = p.rows[n], sided = q => q.align === 'left' || q.align === 'justify', starts = new Map();
-  for (const q of paragraphs) if (sided(q)) q.rows.forEach((r, k) => { if (r !== own && r.exact && r.barStart == null) { const x = round(q.left + (k ? 0 : q.first)); starts.set(x, (starts.get(x) || 0) + 1); } });
-  const shared = [...starts].filter(([, times]) => times >= 2).map(([x]) => left + x);
+  for (const q of paragraphs) if (sided(q)) q.rows.forEach((r, k) => { if (r !== own && r.exact && r.barStart == null) { const x = left + round(q.left + (k ? 0 : q.first)); (starts.get(x) ?? starts.set(x, []).get(x)).push(r.starts ?? null); } });
+  const shared = [...starts].filter(([, lines]) => lines.length >= 2).map(([x]) => x);
+  // (as the lines themselves have it, where that is known better)
+  const seen = (place, list) => { const known = list.filter(x => x != null && Math.abs(x - place) < .15); return known.length >= 2 ? median(known) : null; };
   const near = own.barStart == null ? shared : shared.filter(x => x - own.barStart > REACH[0] && x - own.barStart < REACH[1]);
   let start = n && sided(p) ? near.find(x => Math.abs(x - left - p.left) < .03) ?? null : null;
   if (start == null && own.barStart != null && near.length === 1) [start] = near;
-  const filled = paragraphs.filter(q => q.align === 'justify' && Math.abs(q.right - p.right) < .01).flatMap(q => q.rows.slice(0, -1)).filter(r => r !== own && r.exact).length;
-  return { start, edge: p.align === 'justify' && n < p.rows.length - 1 && filled >= 2 };
+  if (start != null) start = seen(start, starts.get(start)) ?? start;
+  const filled = paragraphs.filter(q => q.align === 'justify' && Math.abs(q.right - p.right) < .01).flatMap(q => q.rows.slice(0, -1)).filter(r => r !== own && r.exact), at = filled.flatMap(r => r.ends ?? []), to = at.length >= 2 ? median(at) : null;
+  // (without a grid a margin read a little wrong brings lines back all the same: two of them have to say themselves where they end)
+  return { start, to, edge: p.align === 'justify' && n < p.rows.length - 1 && filled.length >= 2 && (to != null || !filled.some(r => r.plain)) };
 }
 
 // Which of these texts may stand under the only bar of a line (tryTexts), on
 // a document recoverDocument found the writer of. found: { writer, margins }.
 // run: the face of the hidden text; right: the paragraph's right indent;
 // start: where the line starts, for a bar with no letters before it; blanks:
-// how many the line was broken at. A bar with no letters behind it (at:
+// how many the line was broken at; counted: where it stands in Word's count of
+// letters (check), if the paragraph knows; to: where the paragraph's filled
+// lines end, if they say it better than the margins (lineEnds). A bar with no letters behind it (at:
 // row.glyphs.length) can be asked in a filled line only. Whether this is one,
 // and where a line starts, lineEnds knows. In points, start and right as the
 // writer had them, the rest as the page is seen.
-//   -> { slack, offs, filled } or null
-export function tryBar(row, at, texts, { writer, margins, faces = null }, { run, right = 0, start = null, blanks = 1 } = {}) {
+//   -> { slack, offs, filled }; { why } where one side of the text is held by
+//      nothing: 'short', the black ends before the edge the line would fill (or
+//      begins behind the line's start), 'tab', nothing but a tab behind it; or
+//      null, not a line this can be asked of
+export function tryBar(row, at, texts, { writer, margins, faces = null }, { run, right = 0, start = null, blanks = 1, counted = null, to = null } = {}) {
   const place = margins?.place ?? null, scale = place?.scale ?? 1;
   if (!WRITERS[writer]) return null;
-  if (margins?.look) { row = dressed(row, margins.look, faces); [{ run }] = dressed({ glyphs: [{ run }] }, margins.look, faces).glyphs; }
+  // (kerned or not: a face the tables here do not have brings its widths)
+  if (faces) { row = dressed(row, margins?.look ?? null, faces); [{ run }] = dressed({ glyphs: [{ run }] }, margins?.look ?? null, faces).glyphs; }
   // Behind a tab the line is laid from the tab's stop: what stands before it,
   // the number of a paragraph, moves nothing, and only the blanks after it fill
   // the line.
-  let laid = recount(settle([row], place)[0]);
+  let laid = recount(settle([row], place)[0]), edge = to != null && Math.abs(to - margins.edge + right) < .3 ? to : margins.edge - right;
   const from = stretchesOf(laid).filter(([i, , after]) => after === 'tab' && i <= (laid.glyphs[at - 1]?.i ?? -1)).at(-1)?.[0];
   if (from != null) { const cut = laid.glyphs.findIndex(g => g.i >= from); laid = { ...laid, glyphs: laid.glyphs.slice(cut) }; at -= cut; }
-  const got = tryTexts(laid, at, texts, writer, { run, start, margin: margins.left ?? 0, edge: margins.edge - right, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks });
-  return got && { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) };
+  // The hidden text ends under the black, and so does a line the black closes:
+  // an edge it does not reach, or a start it does not cover, holds nothing.
+  // (Letters beside it are asked the same in tryTexts.)
+  const black = laid.bars?.length ? [laid.bars[0][0], laid.bars.at(-1)[1]] : null;
+  if (black && ((at === laid.glyphs.length && black[1] < edge - COVERS) || (!at && start != null && black[0] > start + COVERS))) return { why: 'short' };
+  // Letters behind a tab stand at its stop, whatever is under the bar before it:
+  // only those up to there hold the hidden text, and where there are none
+  // nothing says where it ends. (Before a tab no blank is stretched.)
+  const beyond = stretchesOf(laid).find(([i, , after]) => (after === 'tab' || after === 'leader') && i > (laid.glyphs[at - 1]?.i ?? -1));
+  if (beyond) {
+    const cut = laid.glyphs.findIndex(g => g.i >= beyond[0]);
+    if (cut <= at) return { why: 'tab' };
+    laid = { ...laid, glyphs: laid.glyphs.slice(0, cut) };
+    edge = null;
+  }
+  const [head] = laid.glyphs, place0 = counted?.findLast(([i]) => i <= (at ? head.was ?? head.i : -1));
+  const got = tryTexts(laid, at, texts, writer, { run, start, margin: margins.left ?? 0, edge, black, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
+  return got?.offs ? { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) } : got;
 }
 
 // How much room a filled line has left, points, once the next line's first word
 // stands behind it and every blank is as wide as the font has it.
 function spareFor(r, next, edge) {
-  if (!next || r.barEnd != null || next.barStart != null) return -1;
-  const { row, found } = r, s = found.stretches.at(-1), runs = runsOf(row, s.from, s.to, s.ahead), last = runs.at(-1);
-  const own = s.glyphs?.length ? sum(s.glyphs, g => g.em * g.run.sizePt) : sum(runs.map((run, i) => width(row.text[s.from + i], run)));
+  if (!next || r.barEnd != null || next.barStart != null || cutAtDash(r.row)) return -1;
   let word = 0;
   for (const [k, g] of next.row.glyphs.entries()) { if (k && g.i !== next.row.glyphs[k - 1].i + 1) break; word += width(g.c, g.run); if (/[-\u2013\u2014]/.test(g.c)) break; }
-  return cutAtDash(row) ? -1 : edge - startOf(s, row) - own - r.blanks * width(' ', last) - word;
+  return roomLeft(r, edge) - word;
 }
-// Where a paragraph's runs are cut by their length alone.
-function ownCuts(runs, mode) {
-  const glyphs = runs.flatMap(run => [...run.text].map(c => ({ c, run, tab: c === '\t' })));
-  return countRuns(glyphs, mode).flatMap((g, at) => g.block || (g.count && g.count % 256 === 0) ? [at] : []);
+// The same before that word, whatever it is.
+function roomLeft(r, edge) {
+  const { row, found } = r, s = found.stretches.at(-1), runs = runsOf(row, s.from, s.to, s.ahead), last = runs.at(-1);
+  const own = s.glyphs?.length ? sum(s.glyphs, g => g.em * g.run.sizePt) : sum(runs.map((run, i) => width(row.text[s.from + i], run)));
+  return edge - startOf(s, row) - own - r.blanks * width(' ', last);
 }
+const lengthOf = runs => sum(runs, r => r.text.length);
+// A paragraph's letters with their place in Word's count, and where its runs are
+// cut by their length alone.
+const countedLetters = (runs, mode, numbered = 0) => countRuns(runs.flatMap(run => [...run.text].map(c => ({ c, run, tab: c === '\t', ends: c === '\u2028' }))), mode, { numbered });
+const ownCuts = (runs, mode, numbered = 0) => countedLetters(runs, mode, numbered).flatMap((g, at) => g.block || (g.count && g.count % 256 === 0) ? [at] : []);
 
 // Runs split at character offsets, the parts numbered as Word would number
 // different editing sessions.
@@ -877,7 +949,7 @@ export function toDocx(recovered, { title = '' } = {}) {
   const tw = v => Math.round(v * 20), pages = [recovered].flat().filter(p => p?.paragraphs.length), { page } = pages[0];
   const paragraphs = pages.flatMap(({ paragraphs: list }, k) => list.map((p, n) => ({ align: p.align, ...(p.filled ? { filled: true } : {}), left: tw(p.left), right: tw(p.right), first: tw(p.first), line: tw(p.lead),
     before: n ? Math.max(0, tw(p.gap - p.lead)) : 0, ...(k && !n ? { newPage: true } : {}), tabs: p.tabs.map(t => ({ at: tw(t.at), kind: t.align, leader: t.leader })),
-    runs: p.runs.map(({ text, family, bold, italic, underline, color, sizePt, edit, gap, kern, ligature }) => ({ text, family, bold, italic, underline, color, size: sizePt, edit, ...(kern ? { kern: true } : {}), ...(ligature ? { ligatures: true } : {}), ...(gap != null ? { bar: gap } : {}) })) })));
+    runs: p.runs.map(({ text, family, bold, italic, underline, color, sizePt, edit, gap, kern, ligature }) => ({ text: text.replaceAll('\u2028', '\n'), family, bold, italic, underline, color, size: sizePt, edit, ...(kern ? { kern: true } : {}), ...(ligature ? { ligatures: true } : {}), ...(gap != null ? { bar: gap } : {}) })) })));
   return { title, mode: page.mode ?? 15, paragraphs, page: { width: tw(page.width), height: tw(page.height), left: tw(page.left), right: tw(page.right),
     top: Math.max(0, tw(pages[0].paragraphs[0].y - pages[0].paragraphs[0].lead)), bottom: 360 } };
 }

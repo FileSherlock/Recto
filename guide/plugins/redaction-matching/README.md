@@ -380,6 +380,14 @@ A name fits when its measured width lies within the bar's **fit range**:
   the name may have begun on the row above. The chip names what bounds the bar
   where no pen does (`· ink right`, `· right margin`), and its tooltip says why.
 
+**A width needs two fixed points**: letters on both sides, a line's start, an end the
+paragraph gives, or an edge somebody set by hand. A bar with one of them, or none, has
+no width that is known (`rmWidthKnown`): the hidden text ends somewhere under the black.
+The panel says *Width unknown* in place of the pixels and gives those as the black's; the
+names under it are *not too wide*, none of them "fits", and none is written on the bar by
+itself (unless letters at its edge are one name's and no other's). The same names are
+listed as before, by the fit range above: too wide for the black is still too wide.
+
 Names are listed best first: by **page verdict** when a hypothesis tester
 scored them (below), then a pair reading before a single one, then a fit
 before a near miss, then closeness. In Times many names tie to the font unit
@@ -412,7 +420,8 @@ takes the same verdict's colour (`box.labelColor`, a `text_tool` seam the SVG
 text and the pixel view both honour): green when the page vouched for the
 name and ruled out every other that fits, amber when it left no evidence or
 another name still stands beside this one. On scanned pages the best width fit
-appears automatically unless the pixels contradict it. On digital pages
+appears automatically unless the pixels contradict it, where the bar's width is known
+(*A width needs two fixed points*, above). On digital pages
 automatic labels are limited to the user's own entries. A contradicted
 entry stays in the panel and appears in red if pinned (`isWritten`).
 It is not taken off the list, because the test also contradicts
@@ -488,9 +497,9 @@ The *Name matching* panel, top to bottom:
   - the **grade** (`rmGrade`): *Exact* — both edges worked out from letters;
     *Likely* — both from letters, one resting on a guess (a second space, the
     rest of a word, a word the bar partly covers), so the Tolerance field
-    applies; *One edge* — the other is the bar's own black, wider than the text
-    by the redactor's padding; *Upper bound* — no letters beside the bar place
-    it, only the black's width is known; *Estimated* — the edges are the
+    applies; *Width unknown* — only one edge comes from letters, the other is the
+    bar's own black (`side`), or no letters beside the bar place it at all
+    (`bound`); *Estimated* — the edges are the
     raster's (no refiner verdict, or the bar was moved by hand); *Not measured*
     — no name could be measured, and why;
   - a **picture**: the neighbouring words as read, the bar between them, and
@@ -498,7 +507,8 @@ The *Name matching* panel, top to bottom:
     black's, red open (the text column's edge, or not worked out);
   - **Left edge / Right edge** in words (`rmEdgeText`): at a side without letters
     what the paragraph says about it (blue in the picture), or why it says nothing
-    (`box.widthOpen`: not known to be Word's, not justified, the last line, too few
+    (`box.widthOpen`: not known to be Word's, not justified, the last line, a black that
+    ends before the line's edge, letters behind a tab, too few
     lines to rely on, a line that does not come back); the word or mark and how
     many spaces, the lines whose start a bar that opens its line shares, the tab
     that makes an edge the black's, the other bar beside it, the part of a word
@@ -518,7 +528,8 @@ The *Name matching* panel, top to bottom:
   document's bars by grade (`rmOverviewHtml`):
   how many of each and a button per bar that goes to its page and
   selects it, with what the list leaves of it: `p3 · 52 fit` by width, or `p3 · 1 of 52`
-  where the letters at its edge rule the others out — where widths cannot be found is seen before any name is tried.
+  where the letters at its edge rule the others out, `p3 · open` where the width is
+  unknown — where widths cannot be found is seen before any name is tried.
 - **The name field** — measures what is typed against the selected bar as you
   type (`140.92 px −0.81 too narrow`); Enter (or *Add*) adds it to Your names,
   Shift+Enter starts another line, and a pasted list adds every name.

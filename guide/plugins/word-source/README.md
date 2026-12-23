@@ -77,24 +77,38 @@ and a text fits if every letter beside the bar stays where it is. `left` and
 comes with the blanks around it. → `{ writer, filled, far, slack, offs }`, page
 pixels: per text by how much the letter furthest off is off (+ too wide), which
 is a fit up to the slack. Or null: no writer found, a second bar or an unread
-letter in the line, or a line the writer's rule does not hold for (asked first,
-with made-up letters as wide as the gap). The OCR tool asks it where a page has
-no browser's rule (`ocrMeasureWidths`).
+letter in the line, or a line the writer's rule does not hold for. That is asked
+first: is there any text at all that leaves every letter where it is? The OCR tool
+asks it where a page has no browser's rule (`ocrMeasureWidths`).
+
+**A hidden text has a width only between two places that are known.** Letters are one
+if they stand right beside the black, with no more than the text's own blanks between,
+and not behind a tab: what follows a tab stands at its stop, whatever the bar hides.
+Without two places there is an answer all the same, but it is why there is no width.
+On 28 Word documents nobody had seen, bars painted into every paragraph: with two places
+516 of 549 are answered and the hidden word fits each time, about 1 % of other words do;
+with one place 353, and none is answered (recto-eval, `probes/word/BREAKS.md`).
+
+In a file of Word 2013 or later the paragraph counts, too: Word cuts its text every 256
+letters, the hidden ones included, and the letters behind a cut stand a little elsewhere.
+The desk keeps where each line stands in that count.
 
 **Letters on one side only.** With `left` or `right` null the paragraph stands in
 for the missing letters, and `far` says at which end (`'start'`, `'end'`):
 
 - A bar that **closes** its line: in a justified paragraph every line but the
-  last is filled up to the paragraph's edge. The hidden text ends there, and how
-  far the visible blanks are stretched says how wide it is.
+  last is filled up to the paragraph's edge. The hidden text ends there, if the black
+  reaches it, and how far the visible blanks are stretched says how wide it is.
 - A bar that **opens** its line starts where the paragraph's lines start, if the
   black begins there too.
 
 Two other lines of the document must have come back letter for letter at that
 same start or edge. Otherwise the answer is `{ writer, why }`: `ragged` (not a
-justified paragraph), `last` (its last line, which is not filled), `unproven`
-(too few other lines at that start or edge) or `layout` (the writer's rule does
-not hold for the line).
+justified paragraph), `last` (its last line, which is not filled), `short` (the
+black ends before the edge: this line is not filled either), `tab` (the letters on the
+other side stand behind a tab, or too far from the black), `unproven` (too few other
+lines at that start or edge) or `layout` (the writer's rule does not hold for the line).
+The panel then says **Width unknown**, and no name is written on the bar for its width.
 
 **What was found** goes out on the bus as `document:source`, `{ source, writer,
 why }`: `source` is `'word'` or null, `writer` the layout in words, `why` the

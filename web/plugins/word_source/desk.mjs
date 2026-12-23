@@ -16,9 +16,11 @@
 //        text's face → { slack, offs, filled, far }, points (engine/word-source.mjs,
 //        tryBar). A bar with letters on one side only (at: 0, or all of them)
 //        has its paragraph for the other: far, 'start' or 'end', says so. Where
-//        the paragraph cannot tell: { why } — 'ragged' its lines are not filled,
-//        'last' this one is its last, 'unproven' too few lines bear it out,
-//        'layout' the writer's rule does not hold for this line. null: no writer
+//        nothing does, a hidden text has no width: { why } — 'ragged' the lines are
+//        not filled, 'last' this one is the paragraph's last, 'short' the black ends
+//        before the edge the line would fill, 'tab' the letters beside the bar stand
+//        behind a tab or too far from the black, 'unproven' too few lines bear it
+//        out, 'layout' the writer's rule does not hold for this line. null: no writer
 //   { type: 'docx', document }                          → { bytes }
 //   Any of them may bring faces, what the page's fonts say of the letters side
 //   by side in its rows and texts (WordPages.pairsOf). They are kept and added
@@ -40,7 +42,9 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
       if (!found) throw new Error('nothing to recover a page by');
       // (by number: a page that was moved since has its letters where the writer had them by now)
       const r = recoverPage(m.rows.map((row, index) => ({ ...row, index })), found), indexOf = q => q.row.index;
-      if (m.page != null) set.set(m.page, r.paragraphs.map(({ align, left, right, first, rows }) => ({ align, left, right, first, rows: rows.map(q => ({ exact: q.exact, barStart: q.barStart, blanks: q.blanks, index: indexOf(q) })) })));
+      // (what a line's neighbours have to say of it, for 'try')
+      if (m.page != null) set.set(m.page, r.paragraphs.map(({ align, left, right, first, rows }) => ({ align, left, right, first,
+        rows: rows.map(({ exact, plain, starts, ends, barStart, blanks, counted, row }) => ({ exact, plain, starts, ends, barStart, blanks, counted, index: row.index })) })));
       return { page: r.page, lines: r.lines, exact: r.exact, paragraphs: r.paragraphs.map(p => ({
         align: p.align, filled: p.filled, left: p.left, right: p.right, first: p.first, label: p.label, tabs: p.tabs, y: p.y, lead: p.lead, gap: p.gap, breaks: p.breaks, known: p.known,
         runs: p.runs.map(({ text, family, bold, italic, sizePt, underline, color, edit, gap, kern, ligature }) => ({ text, family, bold, italic, sizePt, underline, color, edit, gap, ...(kern ? { kern: true } : {}), ...(ligature ? { ligatures: true } : {}) })),
@@ -51,15 +55,13 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
       if (!found?.writer) return null;
       const paragraph = set.get(m.page)?.find(p => p.rows.some(r => r.index === m.index)), n = paragraph?.rows.findIndex(r => r.index === m.index);
       const { right = 0 } = paragraph ?? {}, far = !m.at ? 'start' : m.at === m.row.glyphs.length ? 'end' : null;
-      let start = null;
-      if (far) {
-        const ends = paragraph && lineEnds([...set.values()].flat(), paragraph, n, found.margins.left);
-        if (far === 'end' && !ends?.edge) return { why: paragraph?.align !== 'justify' ? 'ragged' : n === paragraph.rows.length - 1 ? 'last' : 'unproven' };
-        if (far === 'start' && ends?.start == null) return { why: 'unproven' };
-        ({ start } = ends);
-      }
-      const got = tryBar(m.row, m.at, m.texts, found, { run: m.run, right, start, blanks: paragraph?.rows[n].blanks ?? 1 });
-      return got ? { ...got, far } : far ? { why: 'layout' } : null;
+      const ends = paragraph ? lineEnds([...set.values()].flat(), paragraph, n, found.margins.left) : null;
+      // a width needs two places: what the letters do not hold, the paragraph has to
+      if (far === 'end' && !ends?.edge) return { why: paragraph?.align !== 'justify' ? 'ragged' : n === paragraph.rows.length - 1 ? 'last' : 'unproven' };
+      if (far === 'start' && ends?.start == null) return { why: 'unproven' };
+      const { blanks = 1, counted = null } = paragraph?.rows[n] ?? {};
+      const got = tryBar(m.row, m.at, m.texts, found, { run: m.run, right, start: far === 'start' ? ends.start : null, to: ends?.to ?? null, blanks, counted });
+      return got?.offs ? { ...got, far } : far ? { why: got?.why ?? 'layout' } : null;
     }
     if (m.type === 'docx') return { bytes: docx(m.document) };
     throw new Error(`unknown request: ${m.type}`);

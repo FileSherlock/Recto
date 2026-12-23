@@ -214,16 +214,21 @@ const sameSetting = (r, q) => r === q || (sameLook(r, q) && !r.kern === !q.kern 
 export const sameRun = (r, q) => r === q || (sameSetting(r, q) && (r.edit ?? null) === (q.edit ?? null) && (r.gap ?? null) === (q.gap ?? null) && !r.underline === !q.underline && (r.color ?? null) === (q.color ?? null));
 
 // Word cuts a run every 256 characters. The count starts with the run, at a
-// tab, after a blank that opens the run, and at every 512th character of
-// the paragraph, where there is a cut too. Compatibility modes before 15 do
+// tab, behind a line break made by hand, after a blank that opens the run, and
+// at every 512th character of the paragraph, where there is a cut too; at the
+// top of a page it starts again as in a new paragraph. A number Word sets by
+// itself is no text of the paragraph, which begins behind it and its tab:
+// numbered, how many letters they take here. Compatibility modes before 15 do
 // not cut by length at all.
-export function countRuns(glyphs, mode = 15) {
-  let from = 0;
+// A line by itself is counted from where it stands in its paragraph: at, the
+// place of its first letter there, and from, where the count it stands in began.
+export function countRuns(glyphs, mode = 15, { at = 0, from = 0, numbered = 0 } = {}) {
   if (mode < 15) { for (const g of glyphs) { g.count = 1; g.block = false; } return glyphs; }
-  glyphs.forEach((g, i) => {
-    g.block = i > 0 && i % 512 === 0;
-    if (i && (g.tab || g.block || !sameRun(g.run, glyphs[i - 1].run))) from = i;
-    else if (i > 1 && from === i - 1 && glyphs[i - 1].c === ' ' && !sameRun(glyphs[i - 1].run, glyphs[i - 2].run)) from = i;
+  glyphs.forEach((g, k) => {
+    const i = at + k;
+    g.block = i > numbered && (i - numbered) % 512 === 0;
+    if (i && (g.tab || g.block || i === numbered || (k && (glyphs[k - 1].ends || !sameRun(g.run, glyphs[k - 1].run))))) from = i;
+    else if (k > 1 && from === i - 1 && glyphs[k - 1].c === ' ' && !sameRun(glyphs[k - 1].run, glyphs[k - 2].run)) from = i;
     g.count = i - from;
   });
   return glyphs;
@@ -397,7 +402,7 @@ const visible = glyphs => { let n = glyphs.length; while (n && glyphs[n - 1].c =
 // How a line that is not filled sits in its column.
 const sideOf = align => align.endsWith('center') ? 'center' : align.endsWith('right') || align === 'away-spine' ? 'right' : 'left';
 
-export function layParagraph({ runs = [], align = 'left', filled = false, known = null, left = 0, right = 0, first = 0, tabs = [] }, { origin = 0, width = Infinity, mode = null, every = DEFAULT_TAB }, writer = 'word') {
+export function layParagraph({ runs = [], align = 'left', filled = false, known = null, left = 0, right = 0, first = 0, tabs = [], numbered = 0 }, { origin = 0, width = Infinity, mode = null, every = DEFAULT_TAB }, writer = 'word') {
   const profile = WRITERS[writer];
   if (!profile) return unsupported('Unknown writer.');
   let estimated = false, at = 0, glyphs = [];
@@ -419,7 +424,7 @@ export function layParagraph({ runs = [], align = 'left', filled = false, known 
   glyphs = joinLetters(glyphs, writer);
   for (const g of glyphs) g.size ??= g.em * g.run.sizePt;
   mode ??= profile.mode;
-  countRuns(glyphs, mode);
+  countRuns(glyphs, mode, { numbered });
   glyphs[0].opens = true;
   const { dpi } = profile, justify = align.startsWith('justify'), end = origin + width - right;
   const margin = origin, start = origin + left + first, body = origin + left;

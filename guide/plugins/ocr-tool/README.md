@@ -719,8 +719,8 @@ stretch of the visible blanks says how wide the hidden text is; a bar that opens
 line starts where the paragraph's lines do. That takes a paragraph of several
 lines and other lines that bear it out. `ocrMeasureWidths` then returns
 `far: 'left' | 'right'`, the side the paragraph stands in for, and otherwise
-`open`, why nothing does: `page` (no known writer), `ragged`, `last`, `unproven`,
-`layout` (all from `WordSource.fitBar`) or `black` (another bar beyond, or letters
+`open`, why nothing does: `page` (no known writer), `ragged`, `last`, `short`, `tab`,
+`unproven`, `layout` (all from `WordSource.fitBar`) or `black` (another bar beyond, or letters
 of the hidden text past the ink: the line does not end with this bar).
 
 Painted over open text on 46 pages with justified paragraphs, 200 bars at line
@@ -728,7 +728,8 @@ ends: 76 are measured this way, the hidden text fits 73 of them, and so do 1.2 %
 of other texts. The three misses are two words whose slant was guessed wrong (italic for
 upright, upright for italic) and a line with two spaces typed in the middle of a
 sentence. The 103 bars left open fit
-their text always, and 9 to 71 % of all others: they say little, and are shown so.
+their text always, and 9 to 71 % of all others: they say little, and the panel calls
+such a width unknown.
 
 The same test found a bar at a comma that opens a justified line laid with the
 face's own space instead of the line's: every text up to 37 px off. Under a rule

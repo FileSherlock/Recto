@@ -1105,18 +1105,6 @@ test('a substitute face is said, and a name the face cannot draw is not compared
   assert.equal(rmSubstitute(box), null);
 });
 
-for (const t of tests) {
-  try {
-    await t.fn();
-    console.log(`  ok   ${t.name}`);
-  } catch (e) {
-    failed++;
-    console.log(`  FAIL ${t.name}\n       ${e.message.split('\n').join('\n       ')}`);
-  }
-}
-console.log(`\n${tests.length - failed}/${tests.length} passed`);
-process.exit(failed ? 1 : 0);
-
 // A line of text as a reader's box: 6 px a letter, a space 4; ■ is a bar (its box is returned too).
 function lineWithBars(text, { y = 100, type = 'ocr', page = 1 } = {}) {
   const chars = [], bars = [];
@@ -1160,7 +1148,8 @@ test('what stands beside a bar says what it hides, and sets its formats until so
   assert.deepEqual(getBoxCandidates(name), ['ada.lind@example.org']);
   // a quoted bar on another line of that header: a name or an address; further down the page, or where To has a name, a name
   const [from, sender] = lineWithBars('From: "■"', { y: to.y - 20 }), [quote, later] = lineWithBars('From: "■"', { y: to.y + 400 });
-  sender.w += 40; utbState.boxes.push(from, sender, quote, later);
+  // (a wider bar than the address, its closing quote behind it)
+  sender.w += 40; from.w += 40; from.baseCharPositions.filter(c => c.x > sender.x).forEach(c => { c.x += 40; }); utbState.boxes.push(from, sender, quote, later);
   assert.ok(settleField(sender) && settleField(later));
   assert.deepEqual([sender, later].map(b => b.nameSettings.field), ['either', 'quoted']);
   assert.deepEqual(getBoxCandidates(sender), ['Ada Lind', 'Lind, Ada', 'Lind, Ada Q.', 'ada.lind@example.org', 'Bo Marsh', 'Marsh, Bo']);
@@ -1233,6 +1222,47 @@ test('text on one side only: the paragraph is the second point where it can be, 
   utbState.boxes = [];
 });
 
+test('a width needs two fixed points: with one, or none, it is said to be unknown, and no name is written for it', async () => {
+  useNames(WIDTH_PEOPLE);
+  const word = { kind: 'word', token: 'and', space: 4 }, ink = { kind: 'ink', token: 'From', space: 4, gap: 61.7 }, column = { kind: 'column', lines: 7, slack: 0.004 };
+  const mk = (ri, over = {}) => { const box = bar(over); box.refineInfo = ri && { source: 'ocr', exact: false, x: box.x, w: box.w, margin: { left: false, right: false }, blocked: {}, ...ri }; utbState.boxes = [box]; labelBar(box); return box; };
+  // letters on both sides, a line's start, an end the paragraph gives, an edge nobody read or somebody set: written as ever
+  const two = { 'two words': [{ exact: true, slack: 0.1, left: word, right: word }], 'a line\'s start': [{ exact: true, slack: 0.1, left: column, right: word }],
+    'a filled line': [{ left: word, right: null }, { widthRule: 'Word', widthHow: { justified: true, readings: [], reads: {}, far: 'right' } }], 'a guess': [{ left: word, right: { ...word, unsure: true } }], 'no reader': [null] };
+  for (const [what, [ri, over]] of Object.entries(two)) { const box = mk(ri, over); assert.ok(rmWidthKnown(box), what); assert.ok(box.labelText, `${what}: a name is written`); }
+  // one: the black's own edge on the other side, whatever the reason; and none
+  const one = { 'nothing behind it': { left: word, right: null }, 'the margin': { left: word, right: null, margin: { left: false, right: true } }, 'a tab before it': { left: ink, right: word }, 'nothing before it': { left: null, right: word }, 'the whole line': { left: null, right: null } };
+  for (const [what, ri] of Object.entries(one)) {
+    const box = mk(ri, { widthOpen: 'last' }), { entries } = getBoxMatchInfo(box);
+    assert.equal(rmWidthKnown(box), false, what);
+    assert.ok(entries.length > 1, what);
+    assert.equal(box.labelText, '', `${what}: no name`);
+    assert.match(rmHowHtml(box), />Width unknown</, what);
+    assert.match(rmTolChip(box), />black \d+\.\d\d px/, what);
+    assert.match(rmRangeText(box), /^No name can be told by its width here/, what);
+    assert.match(rmUnwritten(box, entries), /Nobody can say how wide the hidden text is/, what);
+    assert.equal(rmFitWord(rmFitCount(box)), 'open');
+    // the user may write one all the same; so may the page, where letters at the edge are one name's and no other's
+    box.matchPick = entries[1].key; labelBar(box);
+    assert.equal(box.labelText, entries[1].name, what);
+    box.matchPick = null;
+    box.verdicts = Object.fromEntries(entries.map((e, k) => [e.name, { verdict: k ? 'contradicted' : 'consistent' }])); labelBar(box);
+    assert.equal(box.labelText, entries[0].name, `${what}: the last one left`);
+    box.verdicts[entries[1].name] = { verdict: 'no-evidence' }; labelBar(box);
+    assert.equal(box.labelText, '', `${what}: one of two`);
+  }
+  // in the overview they stand together
+  utbState.boxes = [mk(one['the margin']), mk(one['the whole line']), mk(two['two words'][0])];
+  const over = rmOverviewHtml();
+  assert.equal(over.split('Width unknown').length, 2);
+  assert.match(over, /Width unknown<\/span>\s*<span class="rm-over-n">2</);
+  assert.match(over, /Exact<\/span>\s*<span class="rm-over-n">1</);
+  // two more reasons the page's writer may give
+  assert.match(rmEdgeText(mk(one['the margin'], { widthOpen: 'short' }), 'right')[1], /black ends before the line's edge/);
+  assert.match(rmEdgeText(mk(one['nothing before it'], { widthOpen: 'tab' }), 'left')[1], /stands at a tab stop/);
+  utbState.boxes = [];
+});
+
 test('the kind of document is said where a reader knows it, with what it means for the bars', () => {
   assert.equal(rmDocumentText(), '');
   const says = d => { globalThis.ocrDocumentType = () => d; return rmDocumentText(); };
@@ -1292,3 +1322,16 @@ test('how a bar\'s width is found: the grade, each edge in words, and where it c
   assert.ok(html.includes('Left edge') && html.includes('Right edge') && html.includes('Fits'));
   assert.ok(!html.includes('<b>') && html.includes('&lt;b&gt;'));
 });
+
+// (last: a test below it would never run)
+for (const t of tests) {
+  try {
+    await t.fn();
+    console.log(`  ok   ${t.name}`);
+  } catch (e) {
+    failed++;
+    console.log(`  FAIL ${t.name}\n       ${e.message.split('\n').join('\n       ')}`);
+  }
+}
+console.log(`\n${tests.length - failed}/${tests.length} passed`);
+process.exit(failed ? 1 : 0);

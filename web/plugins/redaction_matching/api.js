@@ -1892,7 +1892,10 @@ const UNJUDGED_COLOR = '#dadce0';
 const unreadPage = box => box.refineInfo?.source === 'pdf' || box.refineInfo?.source === 'embedded';
 const isOwnName = (box, e) => !!barNames(box).names.get(e.name)?.some(o => o.list === YOUR_NAMES);
 const isWritten = (box, e, loose) => box.matchPick === e.key
-  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)));
+  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)) && (rmWidthKnown(box) || isLastLeft(box, e)));
+// Where a bar's width is not known, letters that show at its edge may still be
+// one name's and no other's.
+const isLastLeft = (box, e) => entryVerdict(box, e) === 'consistent' && standing(box, getBoxMatchInfo(box).entries) === 1;
 
 /** How many of a bar's names the page has not ruled out. */
 const standing = (box, entries) => entries.filter(e => entryVerdict(box, e) !== 'contradicted').length;
@@ -2103,7 +2106,7 @@ function rmTolChip(box) {
   const ri = box.refineInfo;
   const ink = ['left', 'right'].filter(s => ri?.[s]?.kind === 'ink');
   const margin = ['left', 'right'].filter(s => ri?.margin?.[s]);
-  const why = ['Edges from the raster: the Tolerance in Settings applies.'];
+  const known = rmWidthKnown(box), why = [known ? 'Edges from the raster: the Tolerance in Settings applies.' : 'How wide the black is, not the text under it: a width needs two fixed points.'];
   if (range.over < effectiveTolerance(box)) why.push(`A name may be ${+range.over.toFixed(1)} px wider at most: one edge is a letter's own, the other the bar's black, and the black covers the name.`);
   if (range.under > range.over && Number.isFinite(range.under)) why.push(seenPadding() != null && range.under < Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box))
     ? `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and that is the room this document's redactor leaves, measured on its bars between two words.`
@@ -2111,7 +2114,7 @@ function rmTolChip(box) {
   if (ink.length) why.push(`The bar ends at its black ink on the ${ink.join(' and ')}: the nearest word there is further off than a space.`);
   if (margin.length) why.push(`The ink reaches the text column's ${margin.join(' and ')} edge: the name may end anywhere before it.`);
   const note = [ink.length ? `ink ${ink.join(' + ')}` : '', margin.length ? `${margin.join(' + ')} margin` : ''].filter(Boolean).join(' · ');
-  return `<span class="rm-chip" title="${escAttr(why.join(' '))}">±${+tol.toFixed(2)} px${note ? ` · ${escAttr(note)}` : ''}</span>`;
+  return `<span class="rm-chip" title="${escAttr(why.join(' '))}">${known ? `±${+tol.toFixed(2)} px` : `black ${box.w.toFixed(2)} px`}${note ? ` · ${escAttr(note)}` : ''}</span>`;
 }
 
 // ── How a bar's width is found ──────────────────────────────
@@ -2122,8 +2125,8 @@ function rmTolChip(box) {
 const RM_GRADES = {
   exact: ['Exact', 'Both edges are worked out from letters beside the bar.'],
   guess: ['Likely', 'Both edges come from letters, but one of them rests on a guess — a second space, the rest of a word, a word the bar partly covers — so the Tolerance in Settings applies.'],
-  side: ['One edge', 'One edge comes from letters; the other is the bar\'s own black, which is wider than the text by the redactor\'s padding.'],
-  bound: ['Upper bound', 'No letters beside the bar place it: only the black\'s own width is known, and the text under it is narrower by an unknown padding.'],
+  side: ['Width unknown', 'A width needs two fixed points, and only one edge comes from letters. The other is the bar\'s own black: the hidden text ends somewhere under it.'],
+  bound: ['Width unknown', 'A width needs two fixed points, and no letters beside the bar place it: only the black\'s own width is known, and the text under it is narrower by an unknown padding.'],
   raster: ['Estimated', 'The edges are taken from the picture of the page, not from letters.'],
   none: ['Not measured', 'No name could be measured against this bar.'],
 };
@@ -2136,6 +2139,11 @@ function rmGrade(box) {
   const pens = ['left', 'right'].filter(side => i[side] && i[side].kind !== 'ink' && !i.margin?.[side]).length;
   return pens === 2 ? (i.source === 'ocr' ? 'guess' : 'raster') : pens === 1 ? 'side' : 'bound';
 }
+/** Has the text under the bar a width? It has one between two fixed points only:
+ *  letters, an end its paragraph gives it, an edge somebody set. With one of them,
+ *  or none, it ends somewhere under the black. Names too wide for that can be told,
+ *  but none fits, and none is written on the bar for its width. */
+const rmWidthKnown = box => !['side', 'bound'].includes(rmGrade(box));
 const rmQuote = t => `“${escAttr(t)}”`;
 const rmSpaces = n => (n === 1 ? 'one space' : n === 2 ? 'two spaces' : `${n} spaces`);
 // Why a bar with text on one side only has no second point (ocrMeasureWidths,
@@ -2147,10 +2155,13 @@ const RM_OPEN_WHY = {
     last: ' The paragraph is justified, but this is its last line, which is not filled.',
     unproven: ' Word laid this page, but too few other filled lines end at the same edge to rely on it.',
     layout: ' Word laid this page, but the letters of this line do not stand the way Word would put them.',
+    short: ' The paragraph is justified, but the black ends before the line\'s edge: this line is not filled up to it.',
+    tab: ' The word before the bar stands further from the black than a space: it does not say where the hidden text starts.',
   },
   left: {
     unproven: ' Too few other lines show where this one starts.',
     layout: ' Word laid this page, but the letters of this line do not stand the way Word would put them.',
+    tab: ' What follows the bar stands at a tab stop: it would stand there whatever the bar hides.',
   },
 };
 /** One edge of the bar in words: [kind for the picture, sentence]. */
@@ -2215,7 +2226,8 @@ const RM_RULE_NAMES = {
 function rmRangeText(box) {
   const r = fitRange(box), n = v => +v.toFixed(2);
   if (penExact(box)) return `A name fits within ±${n(r.over)} px: what the letters ${box.widthHow?.far ? 'of the line' : 'beside the bar'} leave open${box.widthRule ? '' : ', and a little for rounding'}.`;
-  if (!Number.isFinite(r.under)) return `A name may be ${n(r.over)} px wider than the bar, and as much narrower as it likes: the bar runs to the edge of the text.`;
+  if (!Number.isFinite(r.under)) return `No name can be told by its width here. Listed is every name that has room under the black, or needs ${n(r.over)} px more at most.`;
+  if (!rmWidthKnown(box)) return `No name can be told by its width here. Listed are names up to ${n(r.over)} px wider than the black and up to ${n(r.under)} px narrower, the room a redactor usually leaves. Nothing on the page says whether that is so here.`;
   return r.under > r.over
     ? `A name may be ${n(r.over)} px wider than the bar and up to ${n(r.under)} px narrower: an edge is the black's, drawn with room to spare.`
     : `A name fits within ±${n(r.over)} px (Tolerance in Settings).`;
@@ -2255,22 +2267,25 @@ function rmDocumentText() {
  *  no bar is selected: a click selects the bar. */
 // What the list leaves of a bar, in a word: how many names fit its width, and
 // how many of those the letters at its edge do not rule out.
+// A bar of unknown width (open) has names that are not too wide, and none that fits.
 function rmFitCount(box) {
-  if (_measuredKey.get(box) == null) return { n: null, left: null };
+  const open = !rmWidthKnown(box);
+  if (_measuredKey.get(box) == null) return { n: null, left: null, open };
   const { entries, loose } = getBoxMatchInfo(box);
-  return loose ? { n: 0, left: 0 } : { n: entries.length, left: standing(box, entries) };
+  return loose ? { n: 0, left: 0, open } : { n: entries.length, left: standing(box, entries), open };
 }
-const rmFitWord = ({ n, left }) => (n == null ? '…' : !n ? 'no fit' : left < n ? `${rmNumber(left)} of ${rmNumber(n)}` : `${rmNumber(n)} fit`);
-const rmFitTitle = ({ n, left }) => (n == null ? 'not measured yet' : !n ? 'no name of the lists fits' : `${rmNumber(n)} ${n === 1 ? 'name fits' : 'names fit'} by width${left < n ? `, ${rmNumber(left)} ${left === 1 ? 'is' : 'are'} left by the letters that show at its edge` : ''}`);
+const rmFitWord = ({ n, left, open }) => (open ? 'open' : n == null ? '…' : !n ? 'no fit' : left < n ? `${rmNumber(left)} of ${rmNumber(n)}` : `${rmNumber(n)} fit`);
+const rmFitTitle = ({ n, left, open }) => (open ? `where the hidden text ends is not known${n ? `, and ${rmNumber(n)} ${n === 1 ? 'name is' : 'names are'} not too wide for the black` : ''}` : n == null ? 'not measured yet' : !n ? 'no name of the lists fits' : `${rmNumber(n)} ${n === 1 ? 'name fits' : 'names fit'} by width${left < n ? `, ${rmNumber(left)} ${left === 1 ? 'is' : 'are'} left by the letters that show at its edge` : ''}`);
 function rmOverviewHtml() {
   const bars = getRedactionBoxes().slice().sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
   if (!bars.length) return '';
   const by = {};
-  for (const b of bars) (by[rmGrade(b)] ||= []).push(b);
+  for (const b of bars) (by[rmWidthKnown(b) ? rmGrade(b) : 'side'] ||= []).push(b);
+  const about = g => (g === 'side' ? 'A width needs two fixed points: letters on both sides, or an end the paragraph gives. These bars have one of them, or none.' : RM_GRADES[g][1]);
   const rows = Object.keys(RM_GRADES).filter(g => by[g]).map(g => `<li class="rm-over-row">
-      <span class="rm-grade is-${g}" title="${escAttr(RM_GRADES[g][1])}">${RM_GRADES[g][0]}</span>
+      <span class="rm-grade is-${g}" title="${escAttr(about(g))}">${RM_GRADES[g][0]}</span>
       <span class="rm-over-n">${by[g].length}</span>
-      <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(b => `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${b.w.toFixed(1)} px wide — ${rmFitTitle(rmFitCount(b))}">p${b.page} · ${rmFitWord(rmFitCount(b))}</button>`).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
+      <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(b => `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${rmWidthKnown(b) ? '' : 'its black '}${b.w.toFixed(1)} px wide — ${rmFitTitle(rmFitCount(b))}">p${b.page} · ${rmFitWord(rmFitCount(b))}</button>`).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
     </li>`).join('');
   return `<div class="rm-over">${rmDocumentText()}<p class="rm-over-title">${bars.length} ${bars.length === 1 ? 'bar' : 'bars'} in this document, by how its width is found</p><ul class="rm-over-list">${rows}</ul></div>`;
 }
@@ -2349,13 +2364,13 @@ function rmRenderBar() {
   }
   const { entries, near, tol, loose, link } = getBoxMatchInfo(box);
   const { index, entry: first } = shownMatch(box, entries), written = !!first && isWritten(box, first, loose);
-  const names = barNames(box);
+  const names = barNames(box), known = rmWidthKnown(box);
   const head = `<div class="rm-bar-head">
-      <span class="rm-bar-w" title="${escAttr(rmBarTitle(box))}">${box.w.toFixed(2)} px</span>
+      <span class="rm-bar-w" title="${escAttr(`${known ? '' : `${rmGradeWhat(box, rmGrade(box))} `}${rmBarTitle(box)}`)}">${known ? `${box.w.toFixed(2)} px` : RM_GRADES.side[0]}</span>
       ${rmTolChip(box)}
       ${rmSubstitute(box) ? `<span class="rm-chip is-warn" title="${escAttr(`${rmSubstitute(box)}: the names are measured in ${rmShapedName(box)}, which may be wider or narrower.`)}">≈ ${escAttr(rmShapedName(box))}</span>` : ''}
       ${box.uppercase ? `<span class="rm-chip is-warn" title="Settings → Letter case applies on top of the format. Set it to “As typed” to let the format decide.">${RM_CASE_CHIP[caseValue(box.uppercase)] || 'Letter case'}</span>` : ''}
-      ${entries.length > 1 ? `<span class="rm-bar-n" title="Several names can share one width. Click one to show it on the bar, or press [ / ] with the bar selected.">${entries.length} ${loose ? 'near' : 'fit'}${!loose && rmFitCount(box).left < entries.length ? ` · ${rmFitCount(box).left} left` : ''}</span>` : ''}
+      ${entries.length > 1 ? `<span class="rm-bar-n" title="${known ? 'Several names can share one width.' : 'Names that are not too wide for the black.'} Click one to show it on the bar, or press [ / ] with the bar selected.">${entries.length} ${loose ? 'near' : known ? 'fit' : 'not too wide'}${!loose && rmFitCount(box).left < entries.length ? ` · ${rmFitCount(box).left} left` : ''}</span>` : ''}
     </div>`;
   const linkNote = link ? `<p class="rm-note rm-link">${rmIcon(link.kind === 'row' ? 'swap_horiz' : 'keyboard_return')}${LINK_NOTE[`${link.kind}-${link.role}`]}</p>` : '';
 
@@ -2370,7 +2385,7 @@ function rmRenderBar() {
   } else if (box.widthError && !Object.keys(box.widths || {}).length) {
     body = `<p class="rm-note is-warn">No name could be measured (${escAttr(box.widthError)}): the names are not compared.</p>`;
   } else if (!entries.length) {
-    body = `<p class="rm-note">No name fits ±${+tol.toFixed(2)} px.</p>`;
+    body = `<p class="rm-note">${known ? `No name fits ±${+tol.toFixed(2)} px.` : 'No name of the lists is about as wide as the black.'}</p>`;
   } else {
     const tagged = new Set(entries.map(e => rmOrigin(box, e)?.list?.id)).size > 1;
     const all = rmUi.allFits || entries.length <= RM_FITS_SHOWN + 2;
@@ -2401,6 +2416,7 @@ function rmRenderBar() {
 function rmUnwritten(box, entries) {
   const n = entries.length, left = standing(box, entries), pick = 'Click one to write it';
   if (!left) return `<p class="rm-note is-warn">The pixels at the bar's edges speak against ${n === 1 ? 'the one name' : `all ${n} names`} of this width, so none is written on the bar. ${pick} anyway.</p>`;
+  if (!rmWidthKnown(box)) return `<p class="rm-note is-warn">Nobody can say how wide the hidden text is: it ends somewhere under the black. ${n === 1 ? 'One name of the lists has' : `${rmNumber(n)} names have`} room there. That says nothing for ${n === 1 ? 'it' : 'any of them'}, so none is written on the bar. ${pick} anyway.</p>`;
   return `<p class="rm-note">${n === 1 ? 'One name is' : `${n} names are`} as wide as the bar. That alone does not say ${n === 1 ? 'it is the hidden one' : 'which it is, if any'}, so none is written on the bar. ${pick}.</p>`;
 }
 
@@ -2422,10 +2438,10 @@ async function rmRenderTry() {
   // as wide as the bar is half the answer where letters show at its edges
   const v = fits && typeof ocrTestHypothesis === 'function' ? await Promise.resolve(ocrTestHypothesis(box, names[0])).catch(() => null) : null;
   if (seq !== rmUi.trySeq) return;
-  const ruledOut = v?.verdict === 'contradicted';
+  const ruledOut = v?.verdict === 'contradicted', open = !rmWidthKnown(box);
   out.innerHTML = `<span class="rm-try-w">${w.toFixed(2)} px</span>
     <span class="rm-px ${fits ? 'is-ok' : 'is-off'}">${rmSigned(d)}</span>
-    <span class="${fits && !ruledOut ? 'is-ok' : 'is-off'}">${ruledOut ? 'as wide, but the letters at the edge are not its' : fits ? 'fits' : d > 0 ? 'too wide' : 'too narrow'}</span>
+    <span class="${fits && !ruledOut ? 'is-ok' : 'is-off'}">${ruledOut ? `${open ? 'not too wide' : 'as wide'}, but the letters at the edge are not its` : fits ? (open ? 'not too wide; the width is unknown' : 'fits') : d > 0 ? 'too wide' : 'too narrow'}</span>
     <span class="rm-try-hint">· Enter adds it</span>`;
 }
 

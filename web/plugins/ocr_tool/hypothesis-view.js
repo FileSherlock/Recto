@@ -402,7 +402,7 @@ window.OCRHypothesisView = hypothesisView;
 // laid the page and the bar's paragraph says where the line starts or ends, that
 // is the second point (`far`: the side it stands in for, 'left' or 'right');
 // else `open` says why there is none: 'page' (nobody known laid this page in
-// paragraphs with an edge), 'ragged', 'last', 'unproven', 'layout'
+// paragraphs with an edge), 'ragged', 'last', 'short', 'tab', 'unproven', 'layout'
 // (word_source/desk.mjs), 'black' (another bar, or letters showing past the ink).
 // `pitch`: a face whose letters all advance alike — a width counts them.
 async function ocrMeasureWidths(box, strings) {

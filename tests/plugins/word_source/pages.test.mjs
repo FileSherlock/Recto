@@ -255,16 +255,17 @@ test('which texts fit a bar is asked of its line: the hidden words do, longer on
 });
 
 test('a bar at one end of its line: the paragraph says where the line starts and ends, or why it does not', { skip }, () => {
-  const doc = documents.find(d => d.paragraphs.some(p => p.align === 'justify')), why = {}, n = { start: 0, end: 0 }, right = { start: 0, end: 0 };
-  // several bars a page, each over the first or the last word of a line of one style
-  for (const side of ['end', 'start']) for (const part of [0, 1, 2]) {
+  const doc = documents.find(d => d.paragraphs.some(p => p.align === 'justify')), why = {}, open = {}, n = { start: 0, end: 0 }, right = { start: 0, end: 0 };
+  // several bars a page, each over the first or the last word of a line of one style;
+  // once the black ends 8 pt before the line does, and then nothing says where the word ends
+  for (const [side, short] of [['end', 0], ['start', 0], ['end', 8]]) for (const part of [0, 1, 2]) {
     const page = structuredClone(doc.pages[0]), hidden = new Map();
     page.forEach((row, k) => {
       const words = [...row.text.matchAll(/\S+/g)];
       if (k % 6 !== part * 2 + 1 || words.length < 6 || row.bars?.length || /\.{5}|\t/.test(row.text) || new Set(row.runs.map(r => r[1])).size > 1) return;
       const word = side === 'end' ? words.at(-1) : words[0], from = row.at.findIndex(i => i >= word.index), to = side === 'end' ? row.at.length : row.at.findIndex(i => i >= word.index + word[0].length);
       if (!/^[A-Za-z]{2,}$/.test(word[0])) return;
-      row.bars = [[row.x[from] - 1, row.x[to - 1] + 7]];
+      row.bars = [[row.x[from] - 1, Math.max(row.x[from] + 4, row.x[to - 1] + 7 - short)]];
       hidden.set(k, { text: word[0], run: row.runs[0][1].split('|') });
       row.at.splice(from, to - from); row.x.splice(from, to - from);
     });
@@ -277,6 +278,7 @@ test('a bar at one end of its line: the paragraph says where the line starts and
       const there = side === 'end' ? WP.rowAround(read, bar, line.at(-1), null) : WP.rowAround(read, bar, null, line[0]);
       assert.ok(there && there.index === k && there.at === (side === 'end' ? page[k].at.length : 0), `row ${k}`);
       const got = answer({ type: 'try', page: 1, index: k, row: there.row, at: there.at, texts: [text, `${text}mm`].map(t => (side === 'end' ? ` ${t}` : `${t} `)), run: { family: WP.familyOf(family), bold: false, italic: false, sizePt: +size } });
+      if (short) { assert.ok(got.why && !got.offs, `row ${k}: a width with one place to measure from`); open[got.why] = (open[got.why] || 0) + 1; continue; }
       if (got.why) { why[got.why] = (why[got.why] || 0) + 1; continue; }
       assert.equal(got.far, side);
       n[side]++;
@@ -286,6 +288,7 @@ test('a bar at one end of its line: the paragraph says where the line starts and
   }
   assert.ok(n.end >= 3 && n.start >= 3, JSON.stringify({ n, why }));
   assert.ok(right.end === n.end && right.start === n.start, JSON.stringify({ right, n }));
+  assert.ok(open.short >= n.end, `the black that ends too early says so: ${JSON.stringify(open)}`);
   assert.ok(why.ragged || why.last, `lines that are not filled say so: ${JSON.stringify(why)}`);
 });
 
