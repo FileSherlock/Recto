@@ -2,11 +2,12 @@
 // made, what it carries besides the visible page, and every page walked once
 // (handed to `onPage` while it is loaded, for the audit's per-bar work).
 
-import { collectFonts, alphabetOf, fontKey, docInfo, xmpInfo, revisionMarkers, annotations, formFields,
+import { collectFonts, alphabetOf, fontKey, docInfo, xmpInfo, subjectTexts, revisionMarkers, annotations, formFields,
          attachments, scripts, layers, thumbnails, structureText, orphans } from './pdf-objects.mjs';
 import { walkPage, pageKind } from './page-walk.mjs';
 import { finding } from './findings.mjs';
 import { redactorSignals, redactorTool } from './redactor.mjs';
+import { addWords, coveredText, offPageText, bookmarkTitles, inlineTexts, unseenWords } from './hidden-copies.mjs';
 import { encodedLines, encodedCopy } from './encoded-text.mjs';
 
 export { redactorSignals, redactorTool };
@@ -117,7 +118,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     const kinds = {};
     const sizes = new Map();
     let gridHits = 0, gridSamples = 0, ocrPages = 0;
-    const perPage = [], encoded = new Map();
+    const perPage = [], encoded = new Map(), words = new Set(), covered = new Map(), offPage = new Map();
     for (let i = 0; i < pageCount; i++) {
       const number = i + 1;
       if (!allWalked && !selected.has(number)) continue;
@@ -138,6 +139,10 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
           }
         }
         encoded.set(number, encodedLines(walk.glyphs));
+        addWords(words, walk.glyphs);
+        const under = coveredText(walk), off = offPageText(walk);
+        if (under >= 3) covered.set(number, under);
+        if (off >= 3) offPage.set(number, off);
         const kind = pageKind(walk);
         kinds[kind] = (kinds[kind] || 0) + 1;
         if (kind.startsWith('scan') && hasInvisible) ocrPages++;
@@ -198,6 +203,13 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     if (versions > 1) add('PRIOR_REVISIONS', { versions });
     const copy = encodedCopy(encoded);
     if (copy) add('ENCODED_COPY', copy, copy.kind === 'image' || copy.kind === 'unknown' ? { severity: 'medium' } : {});
+    const countOf = m => ({ characters: [...m.values()].reduce((s, n) => s + n, 0), pages: [...m.keys()].slice(0, 20) });
+    if (covered.size) add('COVERED_TEXT', countOf(covered));
+    if (offPage.size) add('OFF_PAGE_TEXT', countOf(offPage));
+    // what the file says elsewhere, held against what its pages say
+    const compare = texts => (allWalked ? unseenWords(texts, words) : null);
+    const marksOf = bookmarkTitles(doc), unseenMarks = compare(marksOf);
+    if (marksOf.length && unseenMarks !== 0) add('BOOKMARKS', { entries: marksOf.length, unseen: unseenMarks });
     const residueGroups = new Map();
     for (const f of fontsOut) {
       if (!f.residue) continue;
@@ -212,7 +224,9 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     const orph = deep ? orphans(doc) : { checked: false };
     if (orph.checked && orph.textStreams) add('ORPHAN_TEXT_STREAMS', { count: orph.textStreams });
     const struct = structureText(doc);
+    const inline = struct.entries || !deep ? [] : inlineTexts(doc).filter(t => compare([t]) !== 0);
     if (struct.entries) add('STRUCTURE_TEXT', { entries: struct.entries, chars: struct.chars });
+    else if (inline.length) add('STRUCTURE_TEXT', { entries: inline.length, chars: inline.reduce((s, t) => s + t.length, 0) });
     const withText = annots.filter(a => a.contentsLength > 0 && !['Link', 'Widget'].includes(a.subtype));
     if (withText.length) add('ANNOTATION_TEXT', { count: withText.length, chars: withText.reduce((s, a) => s + a.contentsLength, 0) });
     const files = attachments(doc);
@@ -224,7 +238,9 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     const form = formFields(doc);
     if (form.withValue) add('FORM_VALUES', form);
     const metaKeys = Object.keys(info).filter(k => !['Producer', 'Creator', 'CreationDate', 'ModDate', 'Trapped'].includes(k));
-    if (metaKeys.length) add('METADATA', { keys: metaKeys });
+    const subject = subjectTexts(doc);
+    for (const k of Object.keys(subject)) if (!metaKeys.includes(k)) metaKeys.push(k);
+    if (metaKeys.length) add('METADATA', { keys: metaKeys, unseen: compare(Object.values(subject)) });
     if (xmp?.historyEvents) add('XMP_HISTORY', { events: xmp.historyEvents, agents: xmp.softwareAgents });
     const js = scripts(doc);
     if (js) add('JAVASCRIPT', { count: js });

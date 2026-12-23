@@ -412,6 +412,26 @@ export function xmpInfo(doc) {
   };
 }
 
+// The document's own words about itself: { key: text } of the properties and
+// the XMP metadata that say what it is about.
+export function subjectTexts(doc) {
+  const out = {};
+  const info = docInfo(doc);
+  for (const k of ['Title', 'Subject', 'Keywords']) if (typeof info[k] === 'string') out[k] = info[k];
+  const md = doc.getTrailer().get('Root', 'Metadata');
+  if (isNull(md) || !md.isStream()) return out;
+  let xml;
+  try { xml = new TextDecoder('utf-8').decode(streamBytes(md)); } catch { return out; }
+  const entity = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  for (const [key, tag] of [['Title', 'dc:title'], ['Subject', 'dc:description'], ['Keywords', 'pdf:Keywords'], ['Keywords', 'dc:subject']]) {
+    const m = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(xml) || new RegExp(`\\s${tag}="([^"]*)"`).exec(xml);
+    const text = m && m[1].replace(/<[^>]+>/g, ' ').replace(/&#(x?)([0-9a-f]+);/gi, (_, x, n) => { try { return String.fromCodePoint(parseInt(n, x ? 16 : 10)); } catch { return ' '; } })
+      .replace(/&(\w+);/g, (_, e) => entity[e] ?? ' ').trim();
+    if (text && !(out[key] || '').includes(text)) out[out[key] ? `XMP ${key}` : key] = text;
+  }
+  return out;
+}
+
 // ── revisions ───────────────────────────────────────────────────────────────
 
 // Byte offsets just past every %%EOF marker, and whether the file is linearized.

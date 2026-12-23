@@ -245,7 +245,7 @@ export function runSchema(which, flags = {}) {
     wordlists: '{ files, entries, tested } | null',
   };
   const triage = {
-    summary: '{ overall, vulnerable, widthIntact (applied redaction with 0 hidden chars whose width is still measurable), textUnderBar, linkUnderBar, unappliedRedactions, fontSubsetResidue }',
+    summary: '{ overall, vulnerable, widthIntact (applied redaction with 0 hidden chars whose width is still measurable), textUnderBar, imageUnderBar (a bar only drawn over a scan that still shows print there), linkUnderBar, unappliedRedactions, fontSubsetResidue }',
     redactor: redactorDesc,
     producer: '{ path, producer, creator }',
     counts: '{ totalPages, pagesChecked, totalBars, vectorBars, rasterBars, cleanWidthMeasurableBars, neighbourAnchoredBars, boxEdgeBars, lowBars, textUnderBars, embeddedFonts, residueFonts }',
@@ -299,9 +299,10 @@ function textSummary(command, out) {
       const m = b.measurement ? ` width ${b.measurement.widthPt} pt (${b.measurement.method}${b.measurement.context ? `, ${b.measurement.context}` : ''})` : '';
       const fit = b.fits ? `, ${b.fits.fitting} of ${b.fits.tested} words fit${b.fits.phraseFitting && b.fits.fitting <= 25 && !b.measurement?.context ? ` (${b.fits.phraseFitting} 2-word pairs)` : ''}` : '';
       const same = b.measurement?.sameWidthBars?.length ? `, =${b.measurement.sameWidthBars.join(',')}` : '';
+      const image = b.imageUnderBar ? ', print in the picture under it' : '';
       const link = b.linkUnderBar ? `, clickable ${b.linkUnderBar.mailto ? 'mailto:' : 'link'} (${b.linkUnderBar.uriLength} chars)` : '';
       const ctx = b.line?.before !== undefined ? ` «${b.line.before.slice(-18)}███${b.line.after.slice(0, 18)}»` : '';
-      lines.push(`  ${b.id} [${b.risk}]${m}${fit}${same}${b.hiddenText ? `, ${b.hiddenText.characters} chars under the bar` : ''}${link}${ctx}`);
+      lines.push(`  ${b.id} [${b.risk}]${m}${fit}${same}${b.hiddenText ? `, ${b.hiddenText.characters} chars under the bar` : ''}${image}${link}${ctx}`);
     }
     if (out.fixes.length) lines.push('fixes:');
     for (const x of out.fixes) lines.push(`  - (${x.code}) ${x.fix}`);

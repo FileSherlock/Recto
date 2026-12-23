@@ -17,8 +17,9 @@
 //   5. Does another measurable bar in the document share the same normalized
 //      width? Repeated occurrences let a reader intersect constraints.
 
+import { centerOf, printUnder } from './hidden-copies.mjs';
 import { analyzeDocument, openPdf } from './analyze.mjs';
-import { walkPage } from './page-walk.mjs';
+import { walkPage, paintImages } from './page-walk.mjs';
 import { readFont, alphabetOf, fontKey, collectFonts, SUBSET_TAG } from './pdf-objects.mjs';
 import { finding, worst, rank } from './findings.mjs';
 import { redactorTool } from './redactor.mjs';
@@ -144,9 +145,17 @@ function findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots }) {
   const area = walk.width * walk.height;
   const pieces = [];
   const ok = (r) => { const w = r[2] - r[0], h = r[3] - r[1]; return w >= 2 && h >= 3 && w * h <= 0.5 * area; };
-  for (const f of walk.fills) if (f.rect && f.alpha >= 0.9 && f.lum <= 0.25 && ok(f.rect)) pieces.push({ rect: f.rect, seq: f.seq });
+  // a stencil painted black is a bar when it has no holes: a layered scan keeps all its letters in one
+  const solid = im => {
+    const { gray, w, h, scale, origin } = paintImages(mupdf, page, { before: im.seq + 1, skip: new Set(walk.images.filter(o => o !== im).map(o => o.seq)), scale: 1 });
+    let dark = 0, all = 0;
+    for (let y = Math.max(0, Math.ceil((im.rect[1] - origin[1]) * scale)); y < Math.min(h, (im.rect[3] - origin[1]) * scale - 1); y++)
+      for (let x = Math.max(0, Math.ceil((im.rect[0] - origin[0]) * scale)); x < Math.min(w, (im.rect[2] - origin[0]) * scale - 1); x++) { all++; if (gray[y * w + x] < 80) dark++; }
+    return !all || dark >= 0.9 * all;
+  };
+  for (const f of walk.fills) if (f.rect && !f.inText && f.alpha >= 0.9 && f.lum <= 0.25 && ok(f.rect)) pieces.push({ rect: f.rect, seq: f.seq });
   for (const s of walk.strokes) if (s.alpha >= 0.9 && s.lum <= 0.25 && ok(s.rect)) pieces.push({ rect: s.rect, seq: s.seq });
-  for (const im of walk.images) if (im.mask && (im.lum ?? 1) <= 0.25 && ok(im.rect)) pieces.push({ rect: im.rect, seq: im.seq });
+  for (const im of walk.images) if (im.mask && (im.lum ?? 1) <= 0.25 && ok(im.rect) && solid(im)) pieces.push({ rect: im.rect, seq: im.seq });
 
   // merge pieces that overlap or touch on one band
   pieces.sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0]);
@@ -190,12 +199,73 @@ function findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots }) {
         bars.push({ source: 'raster', rect: r, traces: edgeTraces(gray, w, h, b), pieces: [{ rect: r, seq: cover ? cover.seq + 0.5 : -1 }],
                     ink: { left: left === null ? null : bx + (left + 1) / scale, right: right === null ? null : bx + right / scale } });
       }
+      // a copier's or a fax's black is a dark grey: even areas of it are bars too
+      const toner = tonerBlock(gray, map, w, h) ? MaskCore.regions(gray.map(v => (v <= TONER ? 0 : v)), w, h) : null;
+      for (const c of components(toner, w, h)) if (!roundish(c)) for (const b of bandsOf(c)) {
+        const r = [bx + b.x0 / scale, by + b.y0 / scale, bx + (b.x1 + 1) / scale, by + (b.y1 + 1) / scale];
+        if (!ok(r) || r[3] - r[1] > 60 || r[2] - r[0] < Math.max(14, r[3] - r[1]) || bars.some(v => overlapShare(v.rect, r) > 0) || !onPaper(gray, w, h, b)) continue;
+        const body = evenGrey(gray, w, b);
+        if (body === null) continue;
+        const left = inkBeside(gray, toner, w, h, b, -1), right = inkBeside(gray, toner, w, h, b, 1);
+        bars.push({ source: 'raster', rect: r, traces: edgeTraces(gray, w, h, b, body), pieces: [{ rect: r, seq: cover ? cover.seq + 0.5 : -1 }],
+                    ink: { left: left === null ? null : bx + (left + 1) / scale, right: right === null ? null : bx + right / scale } });
+      }
     } finally { pix.destroy(); }
+  }
+  // a bar drawn over a picture hides it from the eye only: is anything printed there?
+  const over = keptVector.filter(b => walk.images.some(im => overlapShare(im.rect, b.rect) > 0 && b.pieces.some(p => p.seq > im.seq)));
+  if (over.length) {
+    const pieces = over.flatMap(b => b.pieces);
+    const under = paintImages(mupdf, page, { before: Math.max(...pieces.map(p => p.seq)), skip: new Set(pieces.map(p => p.seq)) });
+    for (const b of over) b.printUnder = b.pieces.some(p => printUnder(under, p.rect));
   }
   for (const r of redactAnnots) bars.push({ source: 'redact_annotation', rect: r, pieces: [{ rect: r, seq: Infinity }] });
 
   bars.sort((a, b) => (Math.abs(a.rect[1] - b.rect[1]) > 3 ? a.rect[1] - b.rect[1] : a.rect[0] - b.rect[0]));
   return bars;
+}
+
+const TONER = 40;           // the lightest grey a scanned bar may have
+
+// A punched hole: as wide as high, its corners empty.
+function roundish(c) {
+  const W = c.x1 - c.x0 + 1, H = c.y1 - c.y0 + 1;
+  let n = 0;
+  for (const [a, b] of c.rows.values()) n += b - a + 1;
+  return Math.abs(W - H) <= 0.15 * Math.max(W, H) && n < 0.9 * W * H;
+}
+
+// A bar stands on paper: at two or more of its sides, and off the page's edge,
+// it is light. In a photograph it is not.
+function onPaper(gray, w, h, b) {
+  const o = 3;
+  if (b.x0 < o + 1 || b.y0 < o + 1 || b.x1 > w - o - 2 || b.y1 > h - o - 2) return false;
+  const share = (n, at) => { let k = 0; for (let i = 0; i < n; i++) if (at(i) >= 180) k++; return k / n; };
+  const W = b.x1 - b.x0 + 1, H = b.y1 - b.y0 + 1, px = (x, y) => gray[y * w + x];
+  return [share(W, i => px(b.x0 + i, b.y0 - o)), share(W, i => px(b.x0 + i, b.y1 + o)),
+          share(H, i => px(b.x0 - o, b.y0 + i)), share(H, i => px(b.x1 + o, b.y0 + i))].filter(s => s >= 0.5).length >= 2;
+}
+
+// Is there a dark block the size of a small bar that is not in `map` yet? Most
+// pages have none, and the search for regions takes as long as the first one.
+function tonerBlock(gray, map, w, h) {
+  const down = new Uint16Array(w);
+  for (let y = 0; y < h; y++) for (let x = 0, run = 0; x < w; x++) {
+    const p = y * w + x;
+    down[x] = gray[p] <= TONER && !map?.[p] ? down[x] + 1 : 0;
+    run = down[x] >= 5 ? run + 1 : 0;
+    if (run >= 8) return true;
+  }
+  return false;
+}
+
+// The grey of a bar's inside when it is one even grey (a photograph's dark parts are not), else null.
+function evenGrey(gray, w, b) {
+  const v = [];
+  for (let y = b.y0 + 2; y <= b.y1 - 2; y++) for (let x = b.x0 + 2; x <= b.x1 - 2; x++) v.push(gray[y * w + x]);
+  if (!v.length) return null;
+  const mid = v.sort((a, c) => a - c)[v.length >> 1];
+  return v.filter(g => Math.abs(g - mid) <= 5).length >= 0.95 * v.length ? mid : null;
 }
 
 // The printed character next to a scanned bar, whether or not the OCR read it
@@ -366,6 +436,19 @@ function analyzeBar(bar, ctx) {
     else if (g.lum < 0.5) { hidden.push(g); onBar++; }
     else overlay.push(g);
   }
+  // text that runs another way (up the margin, askew in an OCR layer), and text
+  // that only serves as a stencil, unless its letters are also drawn
+  const drawn = new Set(band.map(g => `${g.c}|${Math.round(g.x)}|${Math.round(g.y)}`));
+  for (const g of walk.glyphs) {
+    if ((g.horizontal && g.mode !== 'clip') || isSpace(g.c)) continue;
+    const [cx, cy] = centerOf(g);
+    if (cx <= x0 + 0.3 || cx >= x1 - 0.3 || cy <= y0 || cy >= y1 || (g.mode === 'clip' && drawn.has(`${g.c}|${Math.round(g.x)}|${Math.round(g.y)}`))) continue;
+    const cover = Math.max(-Infinity, ...bar.pieces.filter(p => cx >= p.rect[0] - 0.3 && cx <= p.rect[2] + 0.3 && cy >= p.rect[1] - 0.3 && cy <= p.rect[3] + 0.3).map(p => p.seq));
+    if (bar.source === 'redact_annotation' || g.mode === 'invisible' || g.seq < cover) hidden.push(g);
+    else if (g.mode === 'clip') continue;
+    else if (g.lum < 0.5) { hidden.push(g); onBar++; }
+    else overlay.push(g);
+  }
   const hiddenText = hidden.length ? { characters: hidden.length, invisible: hidden.filter(g => g.mode === 'invisible').length, onBar } : null;
   const overlayText = overlay.map(g => g.c).join('');
   const design = overlayText.length >= 3 && !LABEL.test(overlayText) && overlay.every(g => g.lum >= 0.6);
@@ -479,6 +562,12 @@ function analyzeBar(bar, ctx) {
     }
     if (offsetPt !== null && !method) { method = 'box_edges'; widthPt = x1 - x0; }
   }
+  // several bars that begin the same distance before their text were padded by
+  // the program that drew them, and as much at the other end
+  let padPt = null;
+  if (!method && ctx.evenPad && anchorL && Math.abs(anchorL.x - x0 - ctx.evenPad) < 0.03 && x1 - x0 > 2 * ctx.evenPad + 1) {
+    method = 'box_edges'; edge = 'left'; padPt = ctx.evenPad; widthPt = x1 - x0 - 2 * padPt;
+  }
   // A bar that stops well short of the text column's right margin (or before a
   // sibling bar on the same row), with nothing to measure between: its length
   // may be the text's or the redactor's choice. That is no measurement, only a
@@ -557,6 +646,7 @@ function analyzeBar(bar, ctx) {
     line: ref ? { font: ref.font, sizePt: round(ref.size, 3), fontFrom, ...(ctx.noContext ? {} : { before: beforeStr, after: afterStr }) } : null,
     hiddenText,
     linkUnderBar: linkUnderBar || undefined,
+    imageUnderBar: (!design && bar.printUnder) || undefined,
     edgeTraces: (!design && bar.traces) || undefined,
     overlayText: ctx.noContext ? null : (overlayText || null),
     anchors: {
@@ -564,7 +654,7 @@ function analyzeBar(bar, ctx) {
       right: anchorR && { kind: anchorR.kind, char: ctx.noContext ? null : anchorR.char, gapPt: anchorR.gapPt },
     },
     vertical,
-    measurement: widthPt ? { method, widthPt: round(widthPt, 3), estChars, edgeOffsetPt: offsetPt, edge, ...(context ? { context } : {}) } : null,
+    measurement: widthPt ? { method, widthPt: round(widthPt, 3), estChars, edgeOffsetPt: offsetPt, edge, ...(padPt ? { padPt: round(padPt) } : {}), ...(context ? { context } : {}) } : null,
     fits,
     _fitsBar: fitsBar,
     _rawWidthPt: widthPt,
@@ -575,10 +665,22 @@ function analyzeBar(bar, ctx) {
   };
 }
 
+// The distance by which at least two bars of a page reach back over the space
+// before their text, the same to a few hundredths of a point though the texts
+// begin at different places and the bars differ in length: a program's margin,
+// not a hand's. Null when there is none, or when it is an offset known already.
+function evenPad(bars) {
+  const list = bars.filter(b => b.source === 'vector' && !b.design && !b.hiddenText && ['space', 'glyph'].includes(b.anchors.left?.kind))
+    .map(b => ({ d: -b.anchors.left.gapPt, x: b.rect[0], w: b.widthPt })).filter(b => b.d >= 0.2 && b.d <= 4 && Math.abs(b.d - 1) > 0.03);
+  for (const a of list) if (list.some(b => Math.abs(b.d - a.d) <= 0.021 && Math.abs(b.x - a.x) > 1 && Math.abs(b.w - a.w) > 1)) return a.d;
+  return null;
+}
+
 function finalizeBarFindings(b, sameWidthBars, uniform) {
   const lang = b._lang;
   const findings = [];
   if (b.hiddenText) findings.push(finding('TEXT_UNDER_BAR', b.hiddenText, { lang }));
+  if (b.imageUnderBar) findings.push(finding('IMAGE_UNDER_BAR', {}, { lang }));
   if (b.linkUnderBar) findings.push(finding('LINK_UNDER_BAR', b.linkUnderBar, { lang }));
   if (b.edgeTraces) findings.push(finding('LETTER_TRACES', { ...b.edgeTraces, measurable: !!b._rawWidthPt }, { lang, ...(b._rawWidthPt ? {} : { severity: 'medium' }) }));
   if (!b.hiddenText && b._rawWidthPt && !b.design) {
@@ -601,7 +703,7 @@ function finalizeBarFindings(b, sameWidthBars, uniform) {
       else if (effective <= 500) sev = 'medium';
       else sev = 'low';
     }
-    const data = { method: b.measurement.method, widthPt: round(b._rawWidthPt), estChars, fits };
+    const data = { method: b.measurement.method, widthPt: round(b._rawWidthPt), estChars, fits, ...(b.measurement.padPt ? { padPt: b.measurement.padPt } : {}) };
     if (context) data.context = context;
     if (sameWidthBars?.length) {
       data.sameWidthBars = sameWidthBars;
@@ -609,7 +711,7 @@ function finalizeBarFindings(b, sameWidthBars, uniform) {
     }
     findings.push(finding('WIDTH_MEASURABLE', data, { lang, severity: sev }));
   }
-  if (!b.hiddenText && b._offsetPt !== null && !b.design && (b._fitsBar || b.measurement?.method === 'box_edges'))
+  if (!b.hiddenText && b._offsetPt !== null && !b.design && (b._fitsBar || (b.measurement?.method === 'box_edges' && !b.measurement.padPt)))
     findings.push(finding('BAR_FITS_TEXT', { widthPt: b.widthPt, offsetPt: b._offsetPt || null }, { lang }));
   // bars of one length are what the fix asks for: they say nothing
   if (b._ownLength && !uniform) findings.push(finding('BAR_LENGTH', { widthPt: b.widthPt }, { lang }));
@@ -652,7 +754,7 @@ function marginsOf(walk, scanPage = false) {
 
 function glyphsInRects(glyphs, rects) {
   return glyphs.filter(g => !isSpace(g.c) && g.mode !== 'clip' && rects.some(r => {
-    const cx = g.x + g.adv / 2, cy = g.y - 0.3 * g.size;
+    const [cx, cy] = centerOf(g);
     return cx > r[0] + 0.3 && cx < r[2] - 0.3 && cy > r[1] - 0.5 && cy < r[3] + 0.5;
   }));
 }
@@ -796,7 +898,8 @@ export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang =
           return wordIndexCache.get(key);
         },
       };
-      found.forEach((bar, i) => bars.push({ id: `p${number}_b${i + 1}`, ...analyzeBar(bar, ctx) }));
+      const seen = found.map(bar => analyzeBar(bar, ctx)), pad = evenPad(seen);
+      found.forEach((bar, i) => bars.push({ id: `p${number}_b${i + 1}`, ...(pad && !seen[i].measurement ? analyzeBar(bar, { ...ctx, evenPad: pad }) : seen[i]) }));
       const rects = found.filter(b => b.source !== 'redact_annotation').map(b => b.rect);
       if (rects.length) {
         const present = glyphMultiset(glyphsInRects(walk.glyphs, rects));
@@ -845,6 +948,9 @@ export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang =
     const prior = priorRevisionText(mupdf, bytes, result._marks, barsByPage);
     if (prior.characters) result.findings.unshift(finding('PRIOR_REVISION_TEXT', { versions: result.pdf.versions, ...prior }, { lang }));
   }
+  // beside bars, a title that names what no page says may name what they hide
+  if (bars.some(b => !b.design))
+    for (const f of result.findings) if (['BOOKMARKS', 'METADATA'].includes(f.code) && f.data.unseen) f.severity = 'medium';
   if (!bars.length) result.findings.push(finding('NO_BARS', {}, { lang }));
   result.findings.sort((a, b) => rank(a.severity) - rank(b.severity));
 

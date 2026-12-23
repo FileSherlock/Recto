@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as fx from './fixtures.mjs';
+import { HIDDEN_COPIES, SECRETS, secretRects } from './fixtures.mjs';
 
 const { mupdf } = fx;
 const hb = await import('../../web/vendor/harfbuzz/index.mjs');
@@ -75,6 +76,11 @@ test('R: the original of a mail printed as base64 is reported by pages, size and
   assert.deepEqual([doc(audit(fx.encodedCopy({ data: `\xff\xd8\xff\xe0${noise}` })), 'ENCODED_COPY')].map(g => [g.severity, g.data.kind]), [['medium', 'image']]);
   assert.equal(doc(audit(fx.encodedCopy({ data: noise + noise })), 'ENCODED_COPY').data.kind, 'unknown');
   assert.equal(doc(audit(fx.encodedCopy({ data: noise.slice(0, 256) })), 'ENCODED_COPY'), undefined, 'a mail\'s signature copies nothing');
+  // printed in a narrow column, and on a scan fed in half a degree askew
+  const rows = (width, tilt) => Buffer.from(fx.ENCODED_MAIL.repeat(2)).toString('base64').match(new RegExp(`.{${width}}`, 'g'))
+    .flatMap((l, row) => [...l].map((c, i) => ({ c, x: 6 * i, y: 100 + 14 * row - tilt * 6 * i, adv: 6, size: 11, dir: [Math.cos(tilt), -Math.sin(tilt)], horizontal: !tilt, mode: 'invisible' })));
+  for (const [width, tilt] of [[76, 0], [52, 0], [76, 0.0087], [52, 0.0087]])
+    assert.equal(encodedLines(rows(width, tilt)).length, Math.floor(Buffer.from(fx.ENCODED_MAIL.repeat(2)).toString('base64').length / width), `${width} characters, tilt ${tilt}`);
   for (const line of ['DonaudampfschifffahrtsgesellschaftskapitaensmuetzenfabrikantenverbandS1', 'https://www.example.org/a/B7/list?id=12345678&Name=Qwertz12&Seite=9988776655&x=1', '1234567890 1234567890 1234567890 1234567890 1234567890 1234567890'])
     assert.deepEqual(encodedLines([0, 1, 2, 3, 4].flatMap(row => [...line].map((c, i) => ({ c, x: 6 * i, y: 100 + 14 * row, adv: 6, size: 11, horizontal: true, mode: 'fill' })))), [], line);
 });
@@ -85,6 +91,8 @@ test('S: letters under a bar\'s grey edge are counted; clean paper and a line th
   assert.deepEqual(at(200).edgeTraces.sides, ['bottom']);
   assert.ok(at(200).edgeTraces.pixels >= 7 && at(200).edgeTraces.pixels <= 14, 'seven dark pixels; the page is drawn a hair wider than its picture');
   assert.equal(at(200).findings.find(f => f.code === 'LETTER_TRACES').severity, at(200).measurement ? 'high' : 'medium');
+  const rough = audit(fx.softEdgedBars({ waver: 1 }));
+  assert.deepEqual(rough.bars.map(b => b.edgeTraces?.sides), r.bars.map(b => b.edgeTraces?.sides), 'a scanner\'s grey wavers by a step');
   for (const y of [100, 300]) { assert.equal(at(y).edgeTraces, undefined); assert.ok(!codes(at(y).findings).includes('LETTER_TRACES')); }
 });
 
@@ -191,6 +199,52 @@ test('barContext and countTwoWordPairs and parseCMap noncharacter filtering', ()
   assert.equal(m.get(0x41), 'a');
 });
 
+test('T: copies the file keeps beside, under and outside what the page shows', () => {
+  const say = (name, ...args) => { const r = audit(HIDDEN_COPIES[name](...args)); return { overall: r.summary.overall, codes: codes([...r.result.findings, ...r.bars.flatMap(b => b.findings)]), bars: r.bars, r }; };
+  const has = (name, code, overall) => { const s = say(name); assert.ok(s.codes.includes(code), `${name}: ${s.codes}`); assert.equal(s.overall, overall, name); return s; };
+  const lacks = (name, code, ...args) => { const s = say(name, ...args); assert.ok(!s.codes.includes(code), `${name}: ${s.codes}`); return s; };
+  // a bar drawn over a scan
+  has('barOverScan', 'IMAGE_UNDER_BAR', 'critical');
+  lacks('barOverPaper', 'IMAGE_UNDER_BAR');
+  lacks('barOverBurntBar', 'IMAGE_UNDER_BAR');
+  // painted over in white
+  assert.equal(has('whiteOut', 'COVERED_TEXT', 'high').r.result.findings.find(f => f.code === 'COVERED_TEXT').data.characters, 14);
+  lacks('whiteOutClippedAway', 'COVERED_TEXT');
+  lacks('whiteUnderText', 'COVERED_TEXT');
+  // cropped away, used as a stencil, written up the margin
+  has('cropped', 'OFF_PAGE_TEXT', 'medium');
+  assert.equal(has('stencilText', 'TEXT_UNDER_BAR', 'critical').bars[0].hiddenText.characters, 14);
+  assert.equal(say('stencilOnly').bars.length, 0, 'black seen through letters is lettering, not a bar');
+  assert.equal(has('upTheMargin', 'TEXT_UNDER_BAR', 'critical').bars[0].hiddenText.characters, SECRETS[1].length);
+  assert.ok(say('frame').bars.every(b => !b.hiddenText), 'a thick frame is no black area');
+  // said again elsewhere: only what no page says counts
+  has('replacement', 'STRUCTURE_TEXT', 'medium');
+  has('replacementInline', 'STRUCTURE_TEXT', 'medium');
+  lacks('replacementSame', 'STRUCTURE_TEXT');
+  assert.equal(has('bookmark', 'BOOKMARKS', 'medium').r.result.findings.find(f => f.code === 'BOOKMARKS').data.unseen, 2);
+  lacks('bookmark', 'BOOKMARKS', 'Kontakt und Zeugnis');
+  assert.equal(say('bookmark', undefined, '').overall, 'low', 'without a bar a bookmark is only a bookmark');
+  has('xmpTitle', 'METADATA', 'medium');
+  assert.equal(say('xmpTitle', 'Kontakt').overall, 'low');
+});
+
+test('U: bars that all begin the same distance before their text give its width; a hand\'s do not', () => {
+  const even = audit(HIDDEN_COPIES.evenMargin()).bars;
+  assert.ok(even.length === 2 && even.every(b => Math.abs(b.measurement?.padPt - 1.5) < 0.05));
+  const [zoe, max] = secretRects().map(r => r[2] - r[0]);
+  assert.ok(Math.abs(even[0].measurement.widthPt - zoe) < 0.1 && Math.abs(even[1].measurement.widthPt - max) < 0.1);
+  assert.ok(audit(HIDDEN_COPIES.evenMargin([1.5, 2.1])).bars.every(b => !b.measurement));
+});
+
+test('V: a scanned bar of dark grey is a bar; one in a photograph, or a small square, is not', () => {
+  const n = o => audit(HIDDEN_COPIES.tonerBar(o)).bars.length;
+  assert.equal(n(), 1);
+  assert.equal(n({ level: 30 }), 1);
+  assert.equal(n({ level: 60 }), 0, 'grey');
+  assert.equal(n({ photo: true }), 0);
+  assert.equal(n({ w: 16 }), 0);
+});
+
 test('fixes: one per finding code, worst first', () => {
   const r = audit(fx.incrementalRedaction());
   assert.deepEqual(r.fixes.map(f => f.code), ['PRIOR_REVISION_TEXT', 'WIDTH_MEASURABLE', 'PRIOR_REVISIONS', 'FONT_SUBSET_RESIDUE', 'BAR_FITS_TEXT']);
@@ -216,6 +270,7 @@ test('the output never carries what a bar hides', async () => {
       const file = path.join(dir, `${name}.pdf`);
       fs.writeFileSync(file, make());
       for (const out of [await runAudit(file, { wordlist: words }), await runAudit(file, {}), await runProfile(file, {})]) {
+        delete out.metadata;      // profile lists the document's properties as they are
         const text = JSON.stringify(out);
         for (const w of [...fx.SECRETS, 'Zoe', 'Quax', 'zoe.quax', 'eine kurze Stellungnahme', 'Mannmuster', 'Mustermanj'])
           assert.equal(text.includes(w), false, `${name}: "${w}" in the output`);

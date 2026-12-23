@@ -80,10 +80,12 @@ Lists of findings are sorted worst first.
 | Code | Severity | Scope | Means |
 |---|---|---|---|
 | `TEXT_UNDER_BAR` | critical | bar | Text under the bar, or printed on it in a dark colour, can be selected and copied. `data.invisible` counts characters of an OCR layer. |
+| `IMAGE_UNDER_BAR` | critical | bar | The bar is only drawn over a picture, usually a scan, and something is printed in the picture there. |
 | `LINK_UNDER_BAR` | critical | bar | A clickable `Link` annotation (`URI`, such as `mailto:`) still covers the bar (`data.mailto`, `data.uriLength`). The URI itself is never printed. |
 | `UNAPPLIED_REDACTION` | critical | document | Redaction annotations were drawn but never applied. |
 | `PRIOR_REVISION_TEXT` | critical | document | An earlier version inside the file (an incremental save) has text where the bars are now. |
 | `ORPHAN_TEXT_STREAMS` | high | document | Objects no page uses still hold text. |
+| `COVERED_TEXT` | high | document | Text is painted over in white or another light colour and still in the file: characters and pages. |
 | `WIDTH_MEASURABLE` | high* | bar | The width of the hidden text can be measured. *High when surrounding text narrows candidates to a directory (`data.context`), or for a short gap (up to about 25 characters) that 25 or fewer entries (or two-word pairs on 16+ character spans) fit, or when no fit count was made. Medium up to 500 fits or for an uncounted long gap. Low beyond that. `data.sameWidthBars` lists other bars of the same normalized width. |
 | `LETTER_TRACES` | high; medium where the width cannot be measured | bar | On a scan the bar's edge is grey and letters under it darken single pixels. How many and on which sides, not what they are. |
 | `BAR_FITS_TEXT` | medium | bar | The bar is cut to the removed characters, so its own width is the text's. |
@@ -91,13 +93,15 @@ Lists of findings are sorted worst first.
 | `FONT_SUBSET_RESIDUE` | medium | document | An embedded subset font can still draw characters the document never shows: those of the removed text (`data.copies` counts identical subset copies in a merged PDF). |
 | `PRIOR_REVISIONS` | medium | document | The file keeps earlier versions. |
 | `ENCODED_COPY` | high; medium for a picture or an unknown file | document | A file is printed as base64 code, often the original of a quoted mail. Pages, size and kind only. |
-| `STRUCTURE_TEXT` | medium | document | The tag structure carries text: ActualText, Alt or E. |
+| `OFF_PAGE_TEXT` | medium | document | Text lies outside the part of the page that is shown, usually after cropping: characters and pages. |
+| `STRUCTURE_TEXT` | medium | document | The tag structure carries text (ActualText, Alt or E), or a page's own code holds replacement text that the pages do not show. |
 | `ANNOTATION_TEXT` | medium | document | Comments carry text. |
 | `ATTACHMENTS` | medium | document | Files are attached. |
 | `HIDDEN_LAYERS` | medium | document | Some optional-content layers are hidden. |
 | `THUMBNAILS` | medium | document | Page thumbnails are embedded and show the pages as they were when the thumbnails were made. |
 | `FORM_VALUES` | low | document | Form fields hold values. |
-| `METADATA` | low | document | Document properties are filled in (the keys are listed, the values are not). |
+| `METADATA` | low; medium beside bars | document | Document properties are filled in, in the file or its XMP metadata (the keys are listed, the values are not). Medium when title, subject or keywords say words that stand on no page (`data.unseen`) and the file has bars. |
+| `BOOKMARKS` | low; medium beside bars | document | Bookmarks say words that stand on no page (`data.unseen`), or the pages have no text to compare them with. |
 | `XMP_HISTORY` | low | document | The XMP metadata lists editing steps. |
 | `JAVASCRIPT` | info | document | The file has scripts. |
 | `OCR_LAYER` | info | document | Scanned pages have a text layer. |
@@ -123,7 +127,7 @@ Each object in `bars` has these fields:
 | Field | |
 |---|---|
 | `id`, `page` | `p<page>_b<n>`, numbered top to bottom, then left to right. |
-| `source` | `vector` (a filled rectangle or a thick stroke), `raster` (black pixels of a scanned page) or `redact_annotation` (a mark not applied). |
+| `source` | `vector` (a filled rectangle or a thick stroke), `raster` (black or evenly dark grey pixels of a scanned page) or `redact_annotation` (a mark not applied). |
 | `rect`, `widthPt`, `heightPt` | In points, with the origin at the top left of the page. |
 | `risk` | The worst severity of the bar's findings, or `low` when it has none (`info` when the bar is a design element). |
 | `line` | `{ font, sizePt, fontFrom, before?, after? }`: the font the hidden text is measured in, and the visible text either side (omitted with `--no-context`). `fontFrom` is `neighbour`, `line`, or `page` (the page's most used font of the same family and size, when the line shows nothing but spaces). |
@@ -132,7 +136,7 @@ Each object in `bars` has these fields:
 | `overlayText`, `design` | Light text on the bar: a label such as «(b)(6)», or `design: true` for a dark box with text on it that is not a redaction. |
 | `anchors` | `{ left, right }`: the glyph, space or margin each edge is measured from, or on a scan the printed character next to it (`ink`), whether or not the OCR read it. Each holds `kind`, `char` and `gapPt`. |
 | `vertical` | `{ topAboveBaselineEm, bottomBelowBaselineEm, heightEm, lowBar }`, or `null` on scans. `lowBar` flags vector bars shifted ~1 pt low relative to the baseline, as Adobe Acrobat draws them. |
-| `measurement` | `{ method, widthPt, estChars, edgeOffsetPt, edge, context?, sameWidthBars? }`, or `null` when the width cannot be measured. `method` is `neighbours` (the visible text on both sides — or a justified paragraph's shared right margin — stayed in place) or `box_edges` (the bar is cut to the removed glyphs). `edgeOffsetPt` is `0` for a box drawn from the first pen position, or `1` for the same box 1 pt to the left, as Acrobat draws it. `context`, when present, is `email_localpart`, `email_address`, `salutation_name`, `org_member` or `mail_header`. `sameWidthBars` lists other bars of the same normalized width (`±0.02 em`, or `±1.5 pt` at the same font size on scans). |
+| `measurement` | `{ method, widthPt, estChars, edgeOffsetPt, edge, padPt?, context?, sameWidthBars? }`, or `null` when the width cannot be measured. `method` is `neighbours` (the visible text on both sides — or a justified paragraph's shared right margin — stayed in place) or `box_edges` (the bar is cut to the removed glyphs). `edgeOffsetPt` is `0` for a box drawn from the first pen position, or `1` for the same box 1 pt to the left, as Acrobat draws it. `context`, when present, is `email_localpart`, `email_address`, `salutation_name`, `org_member` or `mail_header`. `sameWidthBars` lists other bars of the same normalized width (`±0.02 em`, or `±1.5 pt` at the same font size on scans). |
 | `fits` | `{ tested, excludedByAlphabet, fitting, bits, phraseFitting?, tolerancePt, scale, calibrationSamples, wordlists }`, or `null`. The number of word-list entries (and two-word pairs in `phraseFitting` for 8+ character non-email spans) that would fit the width, never the entries themselves. |
 | `findings` | The bar's own findings. |
 
@@ -202,6 +206,7 @@ Branch on `code` and `severity`, never on the prose. `profile` alone answers "ho
 | `tools/cli/audit.mjs` | `auditDocument`: bars, hidden text, measurement, calibration, fit count, earlier versions. |
 | `tools/cli/encoded-text.mjs` | Files printed as base64 on the pages: found from the letters, judged by kind (text, PDF, picture), never quoted. Mail signatures (DKIM) are left out. |
 | `tools/cli/edge-traces.mjs` | Letters that darken single pixels of a scanned bar's grey edge. Ink that goes on outside the bar is a neighbour's and does not count. On 985 bars painted over known text and again over white paper: no false alarm. |
+| `tools/cli/hidden-copies.mjs` | Copies the pages do not show: text painted over or outside the page, bookmarks, replacement text, titles, the scan under a drawn bar. Bookmarks, titles and replacement text count only when they say words that stand on no page. |
 | `tools/cli/page-walk.mjs` | `walkPage`: every glyph, fill, stroke and image of a page through a MuPDF device, in drawing order. |
 | `tools/cli/pdf-objects.mjs` | Fonts (widths, ToUnicode, glyph outlines through HarfBuzz), metadata, annotations, attachments, layers, tags, unused objects. |
 | `tools/cli/findings.mjs` | The catalogue: codes, severities, English and German prose. |

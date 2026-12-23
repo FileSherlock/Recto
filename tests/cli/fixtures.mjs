@@ -419,11 +419,11 @@ export const quotedScanBar = () => {
 
 // S: a scan at 96 dpi with three bars whose last row is grey: over clean paper,
 // over the tails of four letters, and over a ruled line that runs on outside.
-export const softEdgedBars = () => {
+export const softEdgedBars = ({ waver = 0 } = {}) => {
   const W = 793, H = 1123, px = new Uint8Array(W * H).fill(255);
   const bar = (y, under) => {
     for (let r = y; r < y + 18; r++) px.fill(0, r * W + 160, r * W + 360);
-    px.fill(153, (y + 18) * W + 160, (y + 18) * W + 360);
+    for (let x = 160; x < 360; x++) px[(y + 18) * W + x] = 153 + waver * ((x * 7) % 3 - 1);
     for (const x of under) px[(y + 18) * W + x] = 60;
   };
   bar(100, []); bar(200, [190, 191, 230, 231, 262, 300, 301]); bar(300, []);
@@ -449,7 +449,79 @@ export const encodedCopy = ({ data = ENCODED_MAIL, before = '> ' } = {}) => {
   return linesAndBars([[72, 760, 'From:'], [72, 740, 'Ich bin nicht im Haus.'], ...code.slice(0, 40).map((l, i) => [40, 700 - 14 * i, l])], [[110, 757, 260, 769]]);
 };
 
+// Copies a bar leaves behind (found by Astra and Carbon, 2026-12): each page has
+// its bar, and the words live on somewhere else in the file.
+let coder = null;
+const latinText = s => `<${[...s].map(c => (coder ??= arial()).encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('')}>`;
+function besideBar({ over = '', props = null, crop = null, after = null, image = null } = {}) {
+  const font = arial(), doc = new mupdf.PDFDocument(), res = doc.newDictionary(), fonts = doc.newDictionary();
+  fonts.put('F1', doc.addFont(font)); res.put('Font', fonts);
+  if (props) { const p = doc.newDictionary(), d = doc.newDictionary(); d.put('ActualText', doc.newString(props)); p.put('MC0', d); res.put('Properties', p); }
+  if (image) { const xo = doc.newDictionary(); xo.put('Im0', image(doc)); res.put('XObject', xo); }
+  const body = `BT /F1 11 Tf 72 700 Td ${latinText('Kontakt und Zeugnis stehen hier offen im Text der Seite.')} Tj ET`;
+  const page = doc.addPage(BOX, 0, res, `${image ? 'q 595 0 0 842 0 0 cm /Im0 Do Q' : body} ${over}`);
+  if (crop) { const c = doc.newArray(); for (const v of crop) c.push(doc.newReal(v)); page.put('CropBox', c); }
+  doc.insertPage(-1, page);
+  doc.subsetFonts();
+  after?.(doc);
+  return save(doc);
+}
+const BAR = 'q 0 g 60 734 480 20 re f Q';
+const secretAt = (x, y, more = '') => `BT ${more} /F1 11 Tf ${x} ${y} Td ${latinText(`Zeugnis ${SECRETS[0]}`)} Tj ET`;
+const scanOf = lines => doc => {
+  const src = new mupdf.PDFDocument(makePageOf(lines)), p = src.loadPage(0);
+  const pix = p.toPixmap([2, 0, 0, 2, 0, 0], mupdf.ColorSpace.DeviceGray, false, true), img = new mupdf.Image(pix);
+  const ref = doc.addImage(img);
+  img.destroy(); pix.destroy(); p.destroy(); src.destroy();
+  return ref;
+};
+const makePageOf = over => besideBar({ over });
+export const HIDDEN_COPIES = {
+  barOverScan: () => besideBar({ image: scanOf(secretAt(72, 740)), over: BAR }),
+  barOverPaper: () => besideBar({ image: scanOf(''), over: BAR }),
+  barOverBurntBar: () => besideBar({ image: scanOf('q 0 g 80 737 100 14 re f 200 737 90 14 re f Q'), over: BAR }),
+  whiteOut: () => besideBar({ over: `${secretAt(72, 740)} q 1 g 60 734 300 20 re f Q` }),
+  whiteOutClippedAway: () => besideBar({ over: `${secretAt(72, 740)} q 60 100 20 20 re W n 1 g 0 0 595 842 re f Q` }),
+  whiteUnderText: () => besideBar({ over: `q 1 g 60 734 300 20 re f Q ${secretAt(72, 740)}` }),
+  cropped: () => besideBar({ over: `${secretAt(72, 800)} ${BAR}`, crop: [0, 80, 595, 760] }),
+  stencilText: () => besideBar({ over: `q ${secretAt(72, 740, '7 Tr')} 0 g 60 734 300 20 re f Q ${BAR}` }),
+  stencilOnly: () => besideBar({ over: `q ${secretAt(72, 740, '7 Tr')} 0 g 60 734 300 20 re f Q` }),
+  upTheMargin: () => besideBar({ over: `BT /F1 11 Tf 0 1 -1 0 100 500 Tm ${latinText(SECRETS[1])} Tj ET q 0 g 89 492 16 138 re f Q` }),
+  frame: () => besideBar({ over: `q 0 G 6 w 60 300 300 200 re S Q ${secretAt(80, 400)}` }),
+  replacement: () => besideBar({ props: `Zeugnis ${SECRETS[0]}`, over: `/Span /MC0 BDC BT /F1 11 Tf 72 740 Td ${latinText(' ')} Tj ET EMC ${BAR}` }),
+  replacementInline: () => besideBar({ over: `/Span <</ActualText (Zeugnis \\132oe Quax)>> BDC BT /F1 11 Tf 72 740 Td ${latinText(' ')} Tj ET EMC ${BAR}` }),
+  replacementSame: () => besideBar({ over: `/Span <</ActualText (Zeugnis)>> BDC BT /F1 11 Tf 72 680 Td ${latinText('Zeugnis')} Tj ET EMC ${BAR}` }),
+  bookmark: (title = `Zeugnis ${SECRETS[0]}`, over = BAR) => besideBar({ over, after: doc => {
+    const item = doc.newDictionary(), ref = doc.addObject(item), out = doc.newDictionary(), dest = doc.newArray();
+    dest.push(doc.findPage(0)); dest.push(doc.newName('Fit'));
+    item.put('Title', doc.newString(title)); item.put('Dest', dest);
+    out.put('First', ref); out.put('Last', ref); out.put('Count', doc.newInteger(1));
+    const o = doc.addObject(out); item.put('Parent', o);
+    doc.getTrailer().get('Root').put('Outlines', o);
+  } }),
+  xmpTitle: (title = `Zeugnis ${SECRETS[0]}`, over = BAR) => besideBar({ over, after: doc => {
+    const d = doc.newDictionary(); d.put('Type', doc.newName('Metadata')); d.put('Subtype', doc.newName('XML'));
+    doc.getTrailer().get('Root').put('Metadata', doc.addStream(`<x><dc:title><rdf:Alt><rdf:li xml:lang="x-default">${title}</rdf:li></rdf:Alt></dc:title></x>`, d));
+  } }),
+  evenMargin: (pads = [1.5, 1.5]) => {
+    const f = arial(), wide = s => [...s].reduce((n, c) => n + f.advanceGlyph(f.encodeCharacter(c.codePointAt(0)), 0) * 11, 0);
+    return besideBar({ over: [['From: ', SECRETS[0], 760], ['To: ', SECRETS[1], 744]].map(([label, name, y], i) =>
+      `BT /F1 11 Tf 72 ${y} Td ${latinText(label)} Tj ET q 0 g ${72 + wide(label) - pads[i]} ${y - 2} ${wide(name) + 2 * pads[i]} 12 re f Q`).join(' ') });
+  },
+  tonerBar: ({ level = 12, x = 200, w = 120, h = 16, photo = false } = {}) => besideBar({ image: doc => {
+    const W = 794, H = 1123, pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, W, H], false);
+    pix.clear(255);
+    const px = pix.getPixels(), stride = pix.getStride();
+    if (photo) for (let y = 150; y < 350; y++) for (let i = 100; i < 500; i++) px[y * stride + i] = 60 + (i * 7 + y * 3) % 40;
+    for (let y = 200; y < 200 + h; y++) for (let i = x; i < x + w; i++) px[y * stride + i] = level;
+    const img = new mupdf.Image(pix), ref = doc.addImage(img);
+    img.destroy(); pix.destroy();
+    return ref;
+  } }),
+};
+
 export const FIXTURES = {
+  ...HIDDEN_COPIES,
   coveredText, blackOnBlack, appliedRedaction, markedNotApplied,
   incrementalRedaction, scanWithOcr, withMetadata, cleanRedaction,
   linkOverBar, headerAndRepeatedBars, acrobatLowBarRedaction, pdftoolsWspeRedaction,

@@ -50,15 +50,45 @@ function rectanglesOf(path, ctm) {
   return rects;
 }
 
+// The areas a thick stroke's level and upright lines paint. The box round the
+// whole path would make one black area of a table's frame.
+function straightLines(path, ctm, lw) {
+  const out = [], half = lw / 2;
+  let at = null, start = null;
+  const line = to => {
+    const dx = Math.abs(to[0] - at[0]), dy = Math.abs(to[1] - at[1]);
+    if (dy <= half && dx > dy) out.push([Math.min(at[0], to[0]), Math.min(at[1], to[1]) - half, Math.max(at[0], to[0]), Math.max(at[1], to[1]) + half]);
+    else if (dx <= half && dy > dx) out.push([Math.min(at[0], to[0]) - half, Math.min(at[1], to[1]), Math.max(at[0], to[0]) + half, Math.max(at[1], to[1])]);
+    at = to;
+  };
+  path.walk({
+    moveTo(x, y) { at = start = apply(ctm, x, y); },
+    lineTo(x, y) { const to = apply(ctm, x, y); if (at) line(to); else at = start = to; },
+    curveTo(a, b, c, d, x, y) { at = apply(ctm, x, y); },
+    closePath() { if (at && start) line(start); },
+  });
+  return out;
+}
+
 // Walk one MuPDF page. → { width, height, glyphs, fills, strokes, images }
 //   glyph: { seq, c, font, x, y, size, adv (pt), dir: [dx, dy], horizontal, mode: fill|stroke|clip|invisible, lum, alpha }
-//   fill:  { seq, rect: [x0, y0, x1, y1], lum, alpha }          one per rectangle; non-rectangular fills as { seq, bbox, shape: true }
+//   fill:  { seq, rect: [x0, y0, x1, y1], lum, alpha, cover, inText }  one per rectangle; non-rectangular fills as { seq, bbox, shape: true }
+//          cover: what it hides for certain (within the clip, no transparency), or null; inText: seen only through letters
 //   stroke:{ seq, rect, lum, alpha, width }                     straight thick strokes (>= 3 pt) as the area they paint
 //   image: { seq, rect, w, h, mask, lum }
 export function walkPage(mupdf, page, { annotations = true } = {}) {
   const bounds = page.getBounds();
   const glyphs = [], fills = [], strokes = [], images = [];
   let seq = 0;
+  // what bounds the painting now: rectangles as they are; any other shape, a
+  // mask or a see-through group leaves open what is covered ('?')
+  const clips = [], groups = [];
+  const clipBy = path => (path ? rectanglesOf(...path) : null);
+  const coverOf = r => {
+    if (clips.includes('?') || clips.includes('text') || groups.includes('?')) return null;
+    const c = clips.reduce((a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])], r);
+    return c[2] > c[0] && c[3] > c[1] ? c : null;
+  };
   const cn = cs => { try { return cs.getNumberOfComponents(); } catch { return 1; } };
 
   const addText = (text, ctm, mode, lum, alpha) => {
@@ -82,7 +112,7 @@ export function walkPage(mupdf, page, { annotations = true } = {}) {
       const s = seq++;
       const lum = luminance(cn(cs), color);
       const rects = rectanglesOf(path, ctm);
-      if (rects) for (const r of rects) fills.push({ seq: s, rect: r, lum, alpha });
+      if (rects) for (const r of rects) fills.push({ seq: s, rect: r, lum, alpha, cover: coverOf(r), inText: clips.includes('text') });
       else fills.push({ seq: s, bbox: path.getBounds(null, ctm), shape: true, lum, alpha });
       path.destroy(); cs.destroy();
     },
@@ -90,15 +120,23 @@ export function walkPage(mupdf, page, { annotations = true } = {}) {
       const s = seq++;
       const lw = stroke.getLineWidth() * Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]));
       if (lw >= 3) {
-        const b = path.getBounds(stroke, ctm);
-        strokes.push({ seq: s, rect: b, lum: luminance(cn(cs), color), alpha, width: lw });
+        const lum = luminance(cn(cs), color);
+        for (const rect of straightLines(path, ctm, lw)) strokes.push({ seq: s, rect, lum, alpha, width: lw });
       }
       path.destroy(); stroke.destroy(); cs.destroy();
     },
     fillText(text, ctm, cs, color, alpha) { addText(text, ctm, 'fill', luminance(cn(cs), color), alpha); text.destroy(); cs.destroy(); },
     strokeText(text, stroke, ctm, cs, color, alpha) { addText(text, ctm, 'stroke', luminance(cn(cs), color), alpha); text.destroy(); stroke.destroy(); cs.destroy(); },
-    clipText(text, ctm) { addText(text, ctm, 'clip', 0, 1); text.destroy(); },
-    clipStrokeText(text, stroke, ctm) { addText(text, ctm, 'clip', 0, 1); text.destroy(); stroke.destroy(); },
+    clipText(text, ctm) { clips.push('text'); addText(text, ctm, 'clip', 0, 1); text.destroy(); },
+    clipStrokeText(text, stroke, ctm) { clips.push('text'); addText(text, ctm, 'clip', 0, 1); text.destroy(); stroke.destroy(); },
+    clipPath(path, evenOdd, ctm) { const r = clipBy([path, ctm]); clips.push(r?.length === 1 ? r[0] : '?'); path.destroy(); },
+    clipStrokePath(path, stroke) { clips.push('?'); path.destroy(); stroke.destroy(); },
+    clipImageMask(image) { clips.push('?'); image.destroy(); },
+    beginMask(area, luminosity, colorspace) { groups.push('?'); colorspace.destroy(); },
+    endMask() { groups.pop(); clips.push('?'); },
+    popClip() { clips.pop(); },
+    beginGroup(area, colorspace, isolated, knockout, blend, alpha) { groups.push(blend === 'Normal' && alpha >= 0.99 ? '' : '?'); colorspace.destroy(); },
+    endGroup() { groups.pop(); },
     ignoreText(text, ctm) { addText(text, ctm, 'invisible', 1, 0); text.destroy(); },
     fillImage(image, ctm, alpha) {
       const p = [apply(ctm, 0, 0), apply(ctm, 1, 0), apply(ctm, 0, 1), apply(ctm, 1, 1)];
@@ -121,6 +159,38 @@ export function walkPage(mupdf, page, { annotations = true } = {}) {
     dev.destroy();
   }
   return { bounds, width: bounds[2] - bounds[0], height: bounds[3] - bounds[1], glyphs, fills, strokes, images };
+}
+
+// The pictures a page paints before operation `before`, alone, as grey pixels:
+// what is in the file under the bars drawn later. `skip`: operations left out.
+export function paintImages(mupdf, page, { before, skip = new Set(), scale = 2 }) {
+  const [bx, by, ex, ey] = page.getBounds();
+  const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, Math.ceil((ex - bx) * scale), Math.ceil((ey - by) * scale)], false);
+  pix.clear(255);
+  const draw = new mupdf.DrawDevice([scale, 0, 0, scale, -bx * scale, -by * scale], pix);
+  let seq = 0;
+  const free = (...all) => { for (const o of all) o.destroy(); };
+  const due = () => { const s = seq++; return s < before && !skip.has(s); };
+  // numbered as walkPage numbers them
+  const dev = new mupdf.Device({
+    fillPath(path, evenOdd, ctm, cs) { seq++; free(path, cs); },
+    strokePath(path, stroke, ctm, cs) { seq++; free(path, stroke, cs); },
+    fillText(text, ctm, cs) { seq++; free(text, cs); },
+    strokeText(text, stroke, ctm, cs) { seq++; free(text, stroke, cs); },
+    clipText(text) { seq++; free(text); },
+    clipStrokeText(text, stroke) { seq++; free(text, stroke); },
+    ignoreText(text) { seq++; free(text); },
+    fillImage(image, ctm, alpha) { if (due()) draw.fillImage(image, ctm, alpha); free(image); },
+    fillImageMask(image, ctm, cs, color, alpha) { if (due()) draw.fillImageMask(image, ctm, cs, color, alpha); free(image, cs); },
+  });
+  try {
+    page.run(dev, [1, 0, 0, 1, 0, 0]);
+    dev.close(); draw.close();
+    const w = pix.getWidth(), h = pix.getHeight(), stride = pix.getStride(), src = pix.getPixels();
+    const gray = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) gray.set(src.subarray(y * stride, y * stride + w), y * w);
+    return { gray, w, h, scale, origin: [bx, by] };
+  } finally { free(dev, draw, pix); }
 }
 
 // A page's kind, from what it paints: text, scan (one image over nearly all

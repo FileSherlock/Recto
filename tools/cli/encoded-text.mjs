@@ -7,7 +7,7 @@
 
 // A mail header's signatures (DKIM, ARC: five or six lines each) are base64 too,
 // and copy nothing: a few lines that decode to nothing known are not reported.
-const MIN_CHARS = 56, MIN_LINES = 3, MIN_UNKNOWN = 20;
+const MIN_CHARS = 40, MIN_LINES = 3, MIN_UNKNOWN = 20;
 const ALPHABET = /[A-Za-z0-9+/=]/g;
 
 // A line of base64: no words, nearly every character in the alphabet (an OCR
@@ -23,17 +23,18 @@ function isCode(text, inside = false) {
   return share(/[A-Z]/g) >= 0.2 && share(/[a-z]/g) >= 0.2 && share(/[0-9]/g) >= 0.04;
 }
 
-/** A page's lines as text, top to bottom: its glyphs by baseline. */
+/** A page's lines as text, top to bottom: each glyph joins the line whose last
+ *  one stands nearest its own height, so a scan fed in askew keeps its lines whole. */
 function linesOf(glyphs) {
-  const rows = new Map();
-  for (const g of glyphs) {
-    if (!g.horizontal || g.mode === 'clip') continue;
-    const key = `${g.mode === 'invisible' ? 'i' : 'v'}${Math.round(g.y)}`;
-    if (!rows.has(key)) rows.set(key, []);
-    rows.get(key).push(g);
+  const rows = { i: [], v: [] };
+  const level = glyphs.filter(g => g.mode !== 'clip' && (g.dir ? g.dir[0] > 0.99 : g.horizontal)).sort((a, b) => a.x - b.x);
+  for (const g of level) {
+    const all = rows[g.mode === 'invisible' ? 'i' : 'v'];
+    let best = null, off = 0.4 * g.size;
+    for (const r of all) { const d = Math.abs(r[r.length - 1].y - g.y); if (d < off) { off = d; best = r; } }
+    if (best) best.push(g); else all.push([g]);
   }
-  return [...rows.values()].map(r => {
-    r.sort((a, b) => a.x - b.x);
+  return [...rows.i, ...rows.v].map(r => {
     let text = '';
     r.forEach((g, i) => {
       const p = r[i - 1];

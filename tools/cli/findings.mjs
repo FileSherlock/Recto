@@ -38,6 +38,58 @@ export const CATALOGUE = {
       fix: 'Den Text selbst entfernen (echte Schwärzung anwenden), nicht nur überdecken; danach prüfen, ob sich in der Fläche noch etwas markieren oder kopieren lässt.',
     },
   },
+  IMAGE_UNDER_BAR: {
+    severity: 'critical', scope: 'bar',
+    en: {
+      title: 'The scan under the bar is still whole',
+      detail: () => 'The bar is only drawn over a picture, and something is printed in the picture there: taking the picture out of the file, or the bar off it, shows it.',
+      fix: 'Black out the picture itself (apply a real redaction that changes images), or print the page to a new picture.',
+    },
+    de: {
+      title: 'Der Scan unter dem Balken ist noch vollständig',
+      detail: () => 'Der Balken ist nur über ein Bild gezeichnet, und im Bild steht dort etwas Gedrucktes: Wer das Bild aus der Datei holt oder den Balken entfernt, sieht es.',
+      fix: 'Das Bild selbst schwärzen (echte Schwärzung, die auch Bilder ändert) oder die Seite neu als Bild ausgeben.',
+    },
+  },
+  COVERED_TEXT: {
+    severity: 'high', scope: 'document',
+    en: {
+      title: 'Text is painted over, not removed',
+      detail: d => `${plural(d.characters, 'character is', 'characters are')} covered by a white or light shape (pages ${d.pages.join(', ')}) and can still be selected, copied or extracted.`,
+      fix: 'Remove the text itself (apply a real redaction); a white shape only hides it from the eye.',
+    },
+    de: {
+      title: 'Text ist nur übermalt, nicht entfernt',
+      detail: d => `${d.characters} Zeichen liegen unter einer weissen oder hellen Fläche (Seiten ${d.pages.join(', ')}) und lassen sich weiterhin markieren, kopieren oder auslesen.`,
+      fix: 'Den Text selbst entfernen (echte Schwärzung anwenden); eine weisse Fläche verbirgt ihn nur vor dem Auge.',
+    },
+  },
+  OFF_PAGE_TEXT: {
+    severity: 'medium', scope: 'document',
+    en: {
+      title: 'Text stands outside the visible page',
+      detail: d => `${plural(d.characters, 'character lies', 'characters lie')} beyond the edge of the page as it is shown (pages ${d.pages.join(', ')}): cropping a page hides its margins and keeps them in the file.`,
+      fix: 'Remove what lies outside the crop box (Acrobat «Sanitize»), or print to a new PDF.',
+    },
+    de: {
+      title: 'Text steht ausserhalb der sichtbaren Seite',
+      detail: d => `${d.characters} Zeichen liegen jenseits des gezeigten Seitenrands (Seiten ${d.pages.join(', ')}): Zuschneiden blendet Ränder nur aus, sie bleiben in der Datei.`,
+      fix: 'Entfernen, was ausserhalb des Zuschnitts liegt (Acrobat «Bereinigen»), oder neu als PDF ausgeben.',
+    },
+  },
+  BOOKMARKS: {
+    severity: 'low', scope: 'document',
+    en: {
+      title: 'Bookmarks carry text of their own',
+      detail: d => `The file has ${plural(d.entries, 'bookmark', 'bookmarks')}.${d.unseen ? ` ${d.unseen === 1 ? 'One word in them stands' : `${d.unseen} words in them stand`} on no page.` : ''}${d.unseen === null ? ' The pages have no text to compare them with.' : ''}`,
+      fix: 'Read the bookmarks after redacting, and rename or delete those that name what was removed.',
+    },
+    de: {
+      title: 'Lesezeichen enthalten eigenen Text',
+      detail: d => `Die Datei hat ${d.entries} Lesezeichen.${d.unseen ? ` ${d.unseen === 1 ? 'Ein Wort darin steht' : `${d.unseen} Wörter darin stehen`} auf keiner Seite.` : ''}${d.unseen === null ? ' Die Seiten enthalten keinen Text zum Vergleichen.' : ''}`,
+      fix: 'Die Lesezeichen nach dem Schwärzen durchlesen und umbenennen oder löschen, was Entferntes nennt.',
+    },
+  },
   LINK_UNDER_BAR: {
     severity: 'critical', scope: 'bar',
     en: {
@@ -108,7 +160,9 @@ export const CATALOGUE = {
     en: {
       title: 'The width of the hidden text can be measured',
       detail: d => {
-        const how = d.method === 'box_edges'
+        const how = d.padPt
+          ? `Several bars of this page begin ${d.padPt} pt before the text they cover, so the text's own edges are known`
+          : d.method === 'box_edges'
           ? 'The bar is cut to the removed characters'
           : 'The visible text on both sides stayed in place';
         const approx = d.estChars != null ? ` (about ${d.estChars} characters)` : '';
@@ -124,7 +178,9 @@ export const CATALOGUE = {
     de: {
       title: 'Die Breite des verdeckten Textes ist messbar',
       detail: d => {
-        const how = d.method === 'box_edges'
+        const how = d.padPt
+          ? `Mehrere Balken dieser Seite beginnen gleich weit (${d.padPt} pt) vor dem Text, die Ränder des Textes sind damit bekannt`
+          : d.method === 'box_edges'
           ? 'Der Balken ist auf die entfernten Zeichen zugeschnitten'
           : 'Der sichtbare Text links und rechts blieb an seinem Platz';
         const approx = d.estChars != null ? ` (etwa ${d.estChars} Zeichen)` : '';
@@ -252,8 +308,8 @@ export const CATALOGUE = {
   },
   METADATA: {
     severity: 'low', scope: 'document',
-    en: { title: 'Document properties', detail: d => `The document properties fill in: ${d.keys.join(', ')}.`, fix: 'Remove metadata that should not travel with the file (Acrobat «Sanitize», File › Properties).' },
-    de: { title: 'Dokumenteigenschaften', detail: d => `Die Dokumenteigenschaften enthalten: ${d.keys.join(', ')}.`, fix: 'Metadaten entfernen, die nicht mitgehen sollen (Acrobat «Bereinigen», Datei › Eigenschaften).' },
+    en: { title: 'Document properties', detail: d => `The document properties fill in: ${d.keys.join(', ')}.${d.unseen ? ` ${d.unseen === 1 ? 'One word in them stands' : `${d.unseen} words in them stand`} on no page.` : ''}`, fix: 'Remove metadata that should not travel with the file (Acrobat «Sanitize», File › Properties).' },
+    de: { title: 'Dokumenteigenschaften', detail: d => `Die Dokumenteigenschaften enthalten: ${d.keys.join(', ')}.${d.unseen ? ` ${d.unseen === 1 ? 'Ein Wort darin steht' : `${d.unseen} Wörter darin stehen`} auf keiner Seite.` : ''}`, fix: 'Metadaten entfernen, die nicht mitgehen sollen (Acrobat «Bereinigen», Datei › Eigenschaften).' },
   },
   XMP_HISTORY: {
     severity: 'low', scope: 'document',

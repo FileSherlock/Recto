@@ -11,11 +11,12 @@ export function summarizeTriage({ result, bars, summary, warnings = [] }) {
   const cleanMeasurable = realBars.filter(b => !b.hiddenText && b.measurement !== null);
   const textUnderBars = realBars.filter(b => b.hiddenText && !b.hiddenText.invisible);
   const linkBars = realBars.filter(b => !!b.linkUnderBar);
+  const imageBars = realBars.filter(b => b.imageUnderBar);
   const unapplied = realBars.filter(b => b.source === 'redact_annotation');
   const lowBars = cleanMeasurable.filter(b => b.vertical?.lowBar);
   const residueFonts = result.fonts.filter(f => f.residue && f.residue.length > 0);
   const widthIntact = cleanMeasurable.length > 0;
-  const vulnerable = widthIntact || textUnderBars.length > 0 || linkBars.length > 0 || unapplied.length > 0;
+  const vulnerable = widthIntact || textUnderBars.length > 0 || imageBars.length > 0 || linkBars.length > 0 || unapplied.length > 0;
 
   return {
     summary: {
@@ -23,6 +24,7 @@ export function summarizeTriage({ result, bars, summary, warnings = [] }) {
       vulnerable,
       widthIntact,
       textUnderBar: textUnderBars.length > 0,
+      imageUnderBar: imageBars.length > 0,
       linkUnderBar: linkBars.length > 0,
       unappliedRedactions: unapplied.length > 0,
       fontSubsetResidue: residueFonts.length > 0,
