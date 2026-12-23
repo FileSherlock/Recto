@@ -410,10 +410,11 @@ after each width recompute and the name carries the verdict: `✓` consistent,
 `✗` contradicted (struck through), `–` no evidence. The label drawn on the bar
 takes the same verdict's colour (`box.labelColor`, a `text_tool` seam the SVG
 text and the pixel view both honour): green when the page vouched for the
-name, amber when it left no evidence. Only a name the page vouched for is written
-on the bar by itself (`isWritten`): that a stranger's name is as wide as the bar
-is no reason to write it into a document. A name that fits by width alone, or that
-the page contradicted, stays in the panel, and is written when the user pins it. It is not taken off the list, because the test also contradicts
+name, amber when it left no evidence. On scanned pages the best width fit
+appears automatically unless the pixels contradict it. On digital pages
+automatic labels are limited to the user's own entries. A contradicted
+entry stays in the panel and appears in red if pinned (`isWritten`).
+It is not taken off the list, because the test also contradicts
 right names: 16 of 304 painted bars whose edges showed anything (151 before the
 test learned what a palette and a link do to an edge, 2026-12-22). A label
 the tester has not judged (yet) is grey — the type's own colour is a green

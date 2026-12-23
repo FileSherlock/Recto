@@ -1782,19 +1782,6 @@ function getBoxMatches(box) {
 // leave the old geometry's verdicts on it. `keep`: the bar is where it was —
 // only the names not judged yet are tested (a wider tolerance let them in).
 const _scoreSeq = new WeakMap();
-/** The names the page's pixels are asked about: those that fit, then the near
- *  misses a verdict could still bring in — none where the names were laid into
- *  the line, which decides the width for good. The closest JUDGE_MOST of them: a
- *  bar more names fit than that is one whose width is not known yet, or never
- *  will be, and asking thousands held up every other bar for half a minute.
- *  → { names, first }, first: how many of them fit */
-const JUDGE_MOST = 400;
-function namesToJudge(box) {
-  const { entries, near } = getBoxMatchInfo(box), laid = !!box.widthRule && penExact(box);
-  const byDiff = list => [...new Set(list.toSorted((a, b) => Math.abs(a.diff ?? 0) - Math.abs(b.diff ?? 0)).map(e => e.name))];
-  const fits = byDiff(entries), names = [...new Set([...fits, ...(laid ? [] : byDiff(near))])].slice(0, JUDGE_MOST);
-  return { names, first: Math.min(fits.length, JUDGE_MOST) };
-}
 async function scoreMatches(box, { keep = false } = {}) {
   const seq = (_scoreSeq.get(box) || 0) + 1;
   _scoreSeq.set(box, seq);
@@ -1802,12 +1789,9 @@ async function scoreMatches(box, { keep = false } = {}) {
   const current = () => _scoreSeq.get(box) === seq && gen === rmDocGen;
   if (!keep) box.verdicts = null;
   if (typeof ocrTestHypothesis !== 'function') return;
+  const { entries, near } = getBoxMatchInfo(box);
   const verdicts = keep ? { ...(box.verdicts || {}) } : {};
-  // the names that fit first, and the bar labelled by them: the near misses are
-  // many, and seldom change what it shows
-  const { names, first } = namesToJudge(box);
-  for (const [k, name] of names.entries()) {
-    if (k === first && k && !keep) { box.verdicts = { ...verdicts }; labelBar(box); }
+  for (const name of new Set([...entries, ...near].map(e => e.name))) {
     if (keep && name in verdicts) continue;
     try { verdicts[name] = await ocrTestHypothesis(box, name); }
     catch (e) { console.warn('[redaction_matching] hypothesis test failed for', name, e); verdicts[name] = null; }
@@ -1889,22 +1873,17 @@ const VERDICT_COLOR = { consistent: '#3ddc84', 'no-evidence': '#fdd663', contrad
 // the type's own colour is a green too close to "the page vouched".
 const UNJUDGED_COLOR = '#dadce0';
 
-/** Is a bar's shown reading written on the page? Where the page itself vouches
- *  for it: letters show at the bar's edge, and they are this name's. That a name
- *  is as wide as the bar is no reason to write a stranger into a document — dozens
- *  of names are, and one of the list's may be the only one and still be wrong. So
- *  what fits by width alone stays in the panel, and is written when the user
- *  picks it or the name is the user's own. Never written unpicked: a near miss,
- *  and what the page's pixels speak against. */
+/** Is a bar's shown reading written on the page? A near miss is no fit, and one
+ *  the page's pixels speak against is nobody's claim: both stay in the panel,
+ *  and are written only when the user pins them. So does a name from a shipped
+ *  list on a page no reader has read letter by letter (a digital PDF, whose bar
+ *  shows no pixel of the text): that a stranger's name is as wide as the bar is
+ *  no reason to write it into somebody's letter. A name of the user's own is
+ *  written. */
 const unreadPage = box => box.refineInfo?.source === 'pdf' || box.refineInfo?.source === 'embedded';
 const isOwnName = (box, e) => !!barNames(box).names.get(e.name)?.some(o => o.list === YOUR_NAMES);
-function isWritten(box, e, loose) {
-  if (box.matchPick === e.key) return true;
-  const v = entryVerdict(box, e);
-  if (loose || v === 'contradicted') return false;
-  // (with nobody on the page to ask the pixels, a width is all there is)
-  return v === 'consistent' || isOwnName(box, e) || (typeof ocrTestHypothesis !== 'function' && !unreadPage(box));
-}
+const isWritten = (box, e, loose) => box.matchPick === e.key
+  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)));
 
 /** Label a bar with its shown reading, as the bar writes it, in the colour of
  *  its verdict, on the edge the refiner knows exactly: a name that ends at a
@@ -1932,8 +1911,8 @@ function labelBar(box) {
 // in, and only a relabel followed — are judged, and the bar labelled again.
 function unjudged(box) {
   if (typeof ocrTestHypothesis !== 'function' || rmUi.measuring.has(box.id) || _measuredKey.get(box) !== barNames(box).key) return false;
-  const v = box.verdicts || {};
-  return namesToJudge(box).names.some(name => !(name in v));
+  const { entries, near } = getBoxMatchInfo(box), v = box.verdicts || {};
+  return [...entries, ...near].some(e => !(e.name in v));
 }
 const _scoreSoon = new Set();
 function rmScoreSoon(id) {

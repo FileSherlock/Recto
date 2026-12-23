@@ -958,7 +958,30 @@ test('the space is settled in the bar\'s own face, again when the bar changes, n
   } finally { delete globalThis.getNaturalSpaceWidth; }
 });
 
-test('only what the page vouches for is written on it, or what the user pins; an unjudged label is grey, not green', () => {
+test('all fitting names and addresses get pixel checks, including candidates after 400', async () => {
+  const names = Array.from({ length: 405 }, (_, i) => i % 2 ? `item${i}@example.invalid` : `Test Label${i}`);
+  useNames([], names);
+  const box = bar({ widths: Object.fromEntries(names.map(name => [name, 120.5])) });
+  utbState.boxes = [box];
+  const calls = [];
+  globalThis.ocrTestHypothesis = async (_, name) => {
+    calls.push(name);
+    return { verdict: name === names.at(-1) ? 'consistent' : 'no-evidence' };
+  };
+  try {
+    await scoreMatches(box);
+    assert.equal(calls.length, names.length);
+    assert.deepEqual(new Set(calls), new Set(names));
+    assert.equal(getBoxMatches(box)[0], names.at(-1));
+    await scoreMatches(box, { keep: true });
+    assert.equal(calls.length, names.length);
+  } finally {
+    delete globalThis.ocrTestHypothesis;
+    useNames(WIDTH_PEOPLE);
+  }
+});
+
+test('width fits on scanned pages are shown in grey or amber until confirmed, and loose matches require a pin', () => {
   useNames(WIDTH_PEOPLE);
   const box = bar({ w: 123 });                       // nothing within the lattice, three near misses within ±3 px
   box.refineInfo = exactInfo(box);
@@ -974,12 +997,12 @@ test('only what the page vouches for is written on it, or what the user pins; an
   utbState.boxes = [fit];
   globalThis.ocrTestHypothesis = async () => ({ verdict: 'consistent' });
   try {
-    // fitting by width alone is no reason to write a name, judged or not yet
+    const best = getBoxMatches(fit)[0];
     labelBar(fit);
-    assert.deepEqual([fit.text, fit.labelColor], ['', null]);
+    assert.deepEqual([fit.text, fit.labelColor], [best, UNJUDGED_COLOR]);
     fit.verdicts = Object.fromEntries(getBoxMatchInfo(fit).matches.map(n => [n, { verdict: 'no-evidence' }]));
     labelBar(fit);
-    assert.equal(fit.text, '');
+    assert.deepEqual([fit.text, fit.labelColor], [best, VERDICT_COLOR['no-evidence']]);
     assert.deepEqual([rmFitCount(fit).n, rmFitWord({ n: 52, left: 52 }), rmFitWord({ n: 52, left: 1 }), rmFitWord({ n: 0, left: 0 })], [null, '52 fit', '1 of 52', 'no fit']);
     // the letters at the edge are this name's: written, in green
     fit.verdicts['Sarah Kellen'] = { verdict: 'consistent' };
