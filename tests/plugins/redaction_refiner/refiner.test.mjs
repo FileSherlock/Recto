@@ -576,6 +576,9 @@ test('punctBindsToward: quotes bind to the word they are glued to', () => {
   // Glued to a word — it has closed that word, so the bar is a separate word.
   assert.equal(R.punctBindsToward('example"', 'left'), false);
   assert.equal(R.punctBindsToward('"and', 'right'), false);
+  // … but "███’s conduct" is the hidden word's own ending, not a quote that closed
+  for (const end of ['’s', "'s", '’s,', '’S', '’ll', '’d']) assert.equal(R.punctBindsToward(end, 'right'), true, end);
+  for (const quoted of ['’some', '’sir’', '’stis', "'the"]) assert.equal(R.punctBindsToward(quoted, 'right'), false, quoted);
   assert.equal(R.punctBindsToward("girls'", 'left'), false);
   // Standing alone — it opens onto the hidden word, flush.
   assert.equal(R.punctBindsToward('"', 'left'), true);

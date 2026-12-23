@@ -587,6 +587,7 @@ const NAME_FIELDS = {
   correspondent: { label: 'a correspondent', why: 'it stands before an address in an e-mail\'s header', on: ['{First} {Last}'], off: ['{Last}, {First}', '{Email}'] },
   correspondents: { label: 'correspondents', why: 'it stands in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}'] },
   titled: { label: 'a last name', why: 'it stands after a title', on: ['{Last}', '{First} {Last}'], off: [] },
+  surname: { label: 'a last name', why: 'this document writes people by their last name alone', on: ['{Last}', '{First} {Last}'], off: [] },
   greeted: { label: 'a first name', why: 'it stands in a greeting', on: ['{First}', '{First} {Last}'], off: ['{Title} {Last}'] },
 };
 const FIELD_LABEL = /^\W{0,3}(from|to|cc|bcc|sent by|reply-to)\s*:/i;
@@ -623,6 +624,42 @@ function barField({ before, after }) {
   return null;
 }
 
+/** Does the document write people by their last name alone, as a filing or a
+ *  report does? Counted in the open text at hand: last names of the lists,
+ *  capitals inside a sentence, with no first name or initial before them —
+ *  one of them at least SURNAME_SEEN times, and at most half as many full
+ *  names. A word the document also writes small is a word, not a name. */
+const SURNAME_SEEN = 3;
+let _surnameHabit = { key: null, yes: false };
+function surnameHabit() {
+  const shown = utbState.boxes.filter(b => (b.type === 'ocr' || b.type === 'embedded') && b.text);
+  const read = new Set(shown.filter(b => b.type === 'ocr').map(b => b.page)), texts = shown.filter(b => b.type === 'ocr' || !read.has(b.page)).map(b => b.text);
+  const key = `${rmDocGen}|${state.namesVersion}|${texts.length}|${texts.reduce((n, t) => n + t.length, 0)}`;
+  if (_surnameHabit.key === key) return _surnameHabit.yes;
+  const first = new Set(), last = new Set(), small = new Set(), alone = new Map();
+  for (const l of state.nameLists) if (l.on) for (const e of l.entries) {
+    for (const n of e?.first || []) first.add(n);
+    for (const n of e?.last || []) if (n.length > 2) last.add(n);
+  }
+  let full = 0;
+  for (const t of texts) {
+    let before = '', end = 0;
+    for (const m of t.matchAll(/\p{L}[\p{L}'’-]*/gu)) {
+      const w = m[0].replace(/['’]s$/, ''), gap = t.slice(end, m.index);
+      if (/^\p{Ll}/u.test(w)) small.add(w);
+      else if (last.has(w)) {
+        if (/^\.? $/.test(gap) && (first.has(before) || /^\p{Lu}$/u.test(before))) full++;
+        else if (before && !/[.!?:]/.test(gap)) alone.set(w, (alone.get(w) || 0) + 1);
+      }
+      before = m[0]; end = m.index + m[0].length;
+    }
+  }
+  const counts = [...alone].filter(([w]) => !small.has(w.toLowerCase())).map(([, n]) => n);
+  const yes = Math.max(0, ...counts) >= SURNAME_SEEN && full * 2 <= counts.reduce((a, b) => a + b, 0);
+  _surnameHabit = { key, yes };
+  return yes;
+}
+
 /** Is a bar in quotes the same text as the address in the bar behind it, to a
  *  pen's width? "a@b.org" <a@b.org> is how a mailer writes an address without a
  *  name; two different texts are as wide as each other once in some hundreds. */
@@ -650,7 +687,7 @@ function twinBar(box) {
 function settleField(box) {
   const s = ensureBoxNameSettings(box);
   if (s.own || typeof utbState === 'undefined') return false;
-  let field = barField(barLine(box));
+  let field = barField(barLine(box)) ?? (surnameHabit() ? 'surname' : null);
   if (field === 'quoted') field = sameAsAddress(box) ? 'twin' : headerNamesByAddress(box) ? 'either' : field;
   if (field === s.field) return false;
   const from = NAME_FIELDS[field], template = nameFormatCopy(completeNameSettings(state.nameSettings));
@@ -1745,6 +1782,19 @@ function getBoxMatches(box) {
 // leave the old geometry's verdicts on it. `keep`: the bar is where it was —
 // only the names not judged yet are tested (a wider tolerance let them in).
 const _scoreSeq = new WeakMap();
+/** The names the page's pixels are asked about: those that fit, then the near
+ *  misses a verdict could still bring in — none where the names were laid into
+ *  the line, which decides the width for good. The closest JUDGE_MOST of them: a
+ *  bar more names fit than that is one whose width is not known yet, or never
+ *  will be, and asking thousands held up every other bar for half a minute.
+ *  → { names, first }, first: how many of them fit */
+const JUDGE_MOST = 400;
+function namesToJudge(box) {
+  const { entries, near } = getBoxMatchInfo(box), laid = !!box.widthRule && penExact(box);
+  const byDiff = list => [...new Set(list.toSorted((a, b) => Math.abs(a.diff ?? 0) - Math.abs(b.diff ?? 0)).map(e => e.name))];
+  const fits = byDiff(entries), names = [...new Set([...fits, ...(laid ? [] : byDiff(near))])].slice(0, JUDGE_MOST);
+  return { names, first: Math.min(fits.length, JUDGE_MOST) };
+}
 async function scoreMatches(box, { keep = false } = {}) {
   const seq = (_scoreSeq.get(box) || 0) + 1;
   _scoreSeq.set(box, seq);
@@ -1752,9 +1802,12 @@ async function scoreMatches(box, { keep = false } = {}) {
   const current = () => _scoreSeq.get(box) === seq && gen === rmDocGen;
   if (!keep) box.verdicts = null;
   if (typeof ocrTestHypothesis !== 'function') return;
-  const { entries, near } = getBoxMatchInfo(box);
   const verdicts = keep ? { ...(box.verdicts || {}) } : {};
-  for (const name of new Set([...entries, ...near].map(e => e.name))) {
+  // the names that fit first, and the bar labelled by them: the near misses are
+  // many, and seldom change what it shows
+  const { names, first } = namesToJudge(box);
+  for (const [k, name] of names.entries()) {
+    if (k === first && k && !keep) { box.verdicts = { ...verdicts }; labelBar(box); }
     if (keep && name in verdicts) continue;
     try { verdicts[name] = await ocrTestHypothesis(box, name); }
     catch (e) { console.warn('[redaction_matching] hypothesis test failed for', name, e); verdicts[name] = null; }
@@ -1836,17 +1889,22 @@ const VERDICT_COLOR = { consistent: '#3ddc84', 'no-evidence': '#fdd663', contrad
 // the type's own colour is a green too close to "the page vouched".
 const UNJUDGED_COLOR = '#dadce0';
 
-/** Is a bar's shown reading written on the page? A near miss is no fit, and one
- *  the page's pixels speak against is nobody's claim: both stay in the panel,
- *  and are written only when the user pins them. So does a name from a shipped
- *  list on a page no reader has read letter by letter (a digital PDF, whose bar
- *  shows no pixel of the text): that a stranger's name is as wide as the bar is
- *  no reason to write it into somebody's letter. A name of the user's own is
- *  written. */
+/** Is a bar's shown reading written on the page? Where the page itself vouches
+ *  for it: letters show at the bar's edge, and they are this name's. That a name
+ *  is as wide as the bar is no reason to write a stranger into a document — dozens
+ *  of names are, and one of the list's may be the only one and still be wrong. So
+ *  what fits by width alone stays in the panel, and is written when the user
+ *  picks it or the name is the user's own. Never written unpicked: a near miss,
+ *  and what the page's pixels speak against. */
 const unreadPage = box => box.refineInfo?.source === 'pdf' || box.refineInfo?.source === 'embedded';
 const isOwnName = (box, e) => !!barNames(box).names.get(e.name)?.some(o => o.list === YOUR_NAMES);
-const isWritten = (box, e, loose) => box.matchPick === e.key
-  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)));
+function isWritten(box, e, loose) {
+  if (box.matchPick === e.key) return true;
+  const v = entryVerdict(box, e);
+  if (loose || v === 'contradicted') return false;
+  // (with nobody on the page to ask the pixels, a width is all there is)
+  return v === 'consistent' || isOwnName(box, e) || (typeof ocrTestHypothesis !== 'function' && !unreadPage(box));
+}
 
 /** Label a bar with its shown reading, as the bar writes it, in the colour of
  *  its verdict, on the edge the refiner knows exactly: a name that ends at a
@@ -1874,8 +1932,8 @@ function labelBar(box) {
 // in, and only a relabel followed — are judged, and the bar labelled again.
 function unjudged(box) {
   if (typeof ocrTestHypothesis !== 'function' || rmUi.measuring.has(box.id) || _measuredKey.get(box) !== barNames(box).key) return false;
-  const { entries, near } = getBoxMatchInfo(box), v = box.verdicts || {};
-  return [...entries, ...near].some(e => !(e.name in v));
+  const v = box.verdicts || {};
+  return namesToJudge(box).names.some(name => !(name in v));
 }
 const _scoreSoon = new Set();
 function rmScoreSoon(id) {
@@ -2195,6 +2253,15 @@ function rmDocumentText() {
 }
 /** The document's bars by how well each can be measured, for the panel while
  *  no bar is selected: a click selects the bar. */
+// What the list leaves of a bar, in a word: how many names fit its width, and
+// how many of those the letters at its edge do not rule out.
+function rmFitCount(box) {
+  if (_measuredKey.get(box) == null) return { n: null, left: null };
+  const { entries, loose } = getBoxMatchInfo(box);
+  return loose ? { n: 0, left: 0 } : { n: entries.length, left: entries.filter(e => entryVerdict(box, e) !== 'contradicted').length };
+}
+const rmFitWord = ({ n, left }) => (n == null ? '…' : !n ? 'no fit' : left < n ? `${rmNumber(left)} of ${rmNumber(n)}` : `${rmNumber(n)} fit`);
+const rmFitTitle = ({ n, left }) => (n == null ? 'not measured yet' : !n ? 'no name of the lists fits' : `${rmNumber(n)} ${n === 1 ? 'name fits' : 'names fit'} by width${left < n ? `, ${rmNumber(left)} ${left === 1 ? 'is' : 'are'} left by the letters that show at its edge` : ''}`);
 function rmOverviewHtml() {
   const bars = getRedactionBoxes().slice().sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
   if (!bars.length) return '';
@@ -2203,7 +2270,7 @@ function rmOverviewHtml() {
   const rows = Object.keys(RM_GRADES).filter(g => by[g]).map(g => `<li class="rm-over-row">
       <span class="rm-grade is-${g}" title="${escAttr(RM_GRADES[g][1])}">${RM_GRADES[g][0]}</span>
       <span class="rm-over-n">${by[g].length}</span>
-      <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(b => `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${b.w.toFixed(1)} px wide">p${b.page} · ${Math.round(b.w)} px</button>`).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
+      <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(b => `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${b.w.toFixed(1)} px wide — ${rmFitTitle(rmFitCount(b))}">p${b.page} · ${rmFitWord(rmFitCount(b))}</button>`).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
     </li>`).join('');
   return `<div class="rm-over">${rmDocumentText()}<p class="rm-over-title">${bars.length} ${bars.length === 1 ? 'bar' : 'bars'} in this document, by how its width is found</p><ul class="rm-over-list">${rows}</ul></div>`;
 }
@@ -2288,7 +2355,7 @@ function rmRenderBar() {
       ${rmTolChip(box)}
       ${rmSubstitute(box) ? `<span class="rm-chip is-warn" title="${escAttr(`${rmSubstitute(box)}: the names are measured in ${rmShapedName(box)}, which may be wider or narrower.`)}">≈ ${escAttr(rmShapedName(box))}</span>` : ''}
       ${box.uppercase ? `<span class="rm-chip is-warn" title="Settings → Letter case applies on top of the format. Set it to “As typed” to let the format decide.">${RM_CASE_CHIP[caseValue(box.uppercase)] || 'Letter case'}</span>` : ''}
-      ${entries.length > 1 ? `<span class="rm-bar-n" title="Several names can share one width. Click one to show it on the bar, or press [ / ] with the bar selected.">${entries.length} ${loose ? 'near' : 'fit'}</span>` : ''}
+      ${entries.length > 1 ? `<span class="rm-bar-n" title="Several names can share one width. Click one to show it on the bar, or press [ / ] with the bar selected.">${entries.length} ${loose ? 'near' : 'fit'}${!loose && rmFitCount(box).left < entries.length ? ` · ${rmFitCount(box).left} left` : ''}</span>` : ''}
     </div>`;
   const linkNote = link ? `<p class="rm-note rm-link">${rmIcon(link.kind === 'row' ? 'swap_horiz' : 'keyboard_return')}${LINK_NOTE[`${link.kind}-${link.role}`]}</p>` : '';
 

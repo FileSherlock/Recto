@@ -59,8 +59,8 @@ for a plugin developed in a repository of its own: the page is built and served 
 folder in place of `web/plugins/<name>/` (the `name` in its `plugin.json`, whatever the folder
 is called), and nothing is written into `web/`.
 
-The PDF directly in `web/assets/pdfs/` is the startup document; without one the app starts
-empty.
+The PDF directly in `web/assets/pdfs/` is the startup document (a published page, and the same
+page with test bars); without one the app starts empty.
 
 ## Test
 

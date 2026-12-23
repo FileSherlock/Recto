@@ -18,10 +18,10 @@ than closeness.
 index.html                the recorded page: the script order the plugins were written against (tests/index-page.test.mjs)
 documents.json            the reference documents: name, source path, sha256, page count, recorded pages
 versions.json             library versions of the recording
-_inputs/                  generated input documents (built from fixed numbers)
+_inputs/                  generated input documents (built from fixed numbers), and the former startup document
 <document>/
   open-document.json      the document's metadata — what Doc.open() must report
-  open-default.json       startup document only: the same, as the startup load reported it
+  open-default.json       `startup` only: the same, as the startup load reported it when it was the startup document
   pages.json              per recorded page: image, thumb, mask, raster (below)
   spans-lean.json         { "<page>": the lean spans of that page }
   spans-full.json.gz      the same with per-character positions
@@ -43,7 +43,7 @@ widths/
 
 | name | source | pages recorded | why |
 |---|---|---|---|
-| `startup` | `web/assets/pdfs/EFTA00434905.pdf` | all 5 | the startup document; scans with an OCR text layer |
+| `startup` | `_inputs/EFTA00434905.pdf` | all 5 | the site's startup document until 2026-12-23; scans with an OCR text layer |
 | `efta00382083` | `tests/samples/EFTA00382083.pdf` | all 25 | |
 | `efta01011184` | `tests/samples/EFTA01011184.pdf` (340 p, 66 MB) | 1, 2, 3, 85, 170, 255, 340 | the large document |
 | `vector` | `_inputs/vector.pdf` | both | born-digital: base-14 Times/Helvetica/Courier, mixed sizes, black rectangles — takes the 96-dpi render path |

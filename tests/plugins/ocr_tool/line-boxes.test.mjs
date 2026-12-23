@@ -1,7 +1,7 @@
 // A page's read becomes text boxes (web/plugins/ocr_tool/line-boxes.js): one
 // box per line segment at the reader's pens, a □ marker per unread band, a
-// redaction box per detected bar — replayed here from the startup document's
-// shipped read (web/plugins/ocr_tool/cache/), the boxes every visitor sees,
+// redaction box per detected bar — replayed here from the read of
+// EFTA00434905 (tests/golden/_inputs/, five pages of e-mail; kept in fixtures/),
 // and from small lines made up for the cases that document does not have.
 // Skipped when the plugin is not installed.
 //
@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN = path.join(HERE, '..', '..', '..', 'web', 'plugins', 'ocr_tool');
 const FILE = path.join(PLUGIN, 'line-boxes.js');
-const CACHE = path.join(PLUGIN, 'cache', '2da97a0ae0a3285da3f28712ee17123ddd4b7754a971277575c8c64e6e417957.json');
+const CACHE = path.join(HERE, 'fixtures', 'EFTA00434905-read.json');
 const skip = !fs.existsSync(FILE) && 'plugin not installed';
 let X, SET_FONTS, boxBetween;
 if (!skip) {
@@ -31,7 +31,7 @@ const opts = () => ({ setFonts: SET_FONTS, boxBetween });
 const cached = () => JSON.parse(fs.readFileSync(CACHE, 'utf8'));
 const allBoxes = data => data.pages.flatMap(pg => X.pageBoxes(pg.page, pg.res, pg.pass, opts()).boxes);
 
-test('the startup document: a box per segment at the pens, the bars split the lines', { skip }, () => {
+test('five pages of e-mail: a box per segment at the pens, the bars split the lines', { skip }, () => {
   const data = cached();
   const p1 = data.pages[0];
   const { boxes, tally } = X.pageBoxes(1, p1.res, p1.pass, opts());

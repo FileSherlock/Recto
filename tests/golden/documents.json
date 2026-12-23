@@ -11,7 +11,7 @@
    4,
    5
   ],
-  "source": "web/assets/pdfs/EFTA00434905.pdf"
+  "source": "tests/golden/_inputs/EFTA00434905.pdf"
  },
  {
   "name": "efta00382083",

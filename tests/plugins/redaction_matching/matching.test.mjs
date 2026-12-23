@@ -247,6 +247,27 @@ test('the redactor\'s padding is measured on the document\'s bars between two pe
   assert.ok(Math.abs(seenPadding() - 2.6) < 1e-9);
 });
 
+test('a document that writes last names alone: a bar in running text hides one', () => {
+  const open = (texts, people = [person('Ada', 'Quinn'), person('Bo', 'Park'), person('Cy', 'Dee')]) => {
+    useNames(people);
+    const [line, b] = lineWithBars('other than ■ and others');
+    utbState.boxes = [line, b, ...texts.map((text, k) => ({ id: `t${k}`, type: 'ocr', page: 1, x: 0, w: 1, y: 900 + 30 * k, h: 1, text }))];
+    settleField(b);
+    return b.nameSettings.field ?? null;
+  };
+  const said = ['concern Quinn’s conduct, Quinn', 'is required, Quinn asserts'];
+  assert.equal(open(said), 'surname');
+  assert.equal(open(said.slice(0, 1)), null, 'twice is not yet a habit');
+  assert.equal(open([...said, 'met Ada Quinn and Bo Park, Cy Dee, A. Quinn']), null, 'as many full names');
+  assert.equal(open(['the Park, the Park, in Park Lane', 'a park']), null, 'a word written small as well');
+  assert.equal(open(['Quinn', '. Quinn', 'end. Quinn']), null, 'what opens a sentence says nothing');
+  // a place on the line still says more
+  useNames([person('Ada', 'Quinn')]);
+  const [line, b] = lineWithBars('Dear ■, Quinn and Quinn and Quinn');
+  utbState.boxes = [line, b]; settleField(b);
+  assert.equal(b.nameSettings.field, 'greeted');
+});
+
 test('a bar the PDF itself measures: its edges, its letters, its tolerance; a stranger is not written into it', async () => {
   useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')], ['Eve']);
   const box = bar({ w: 31, widths: {} });
@@ -937,7 +958,7 @@ test('the space is settled in the bar\'s own face, again when the bar changes, n
   } finally { delete globalThis.getNaturalSpaceWidth; }
 });
 
-test('a near miss is never written on the page unless pinned; an unjudged label is grey, not green', () => {
+test('only what the page vouches for is written on it, or what the user pins; an unjudged label is grey, not green', () => {
   useNames(WIDTH_PEOPLE);
   const box = bar({ w: 123 });                       // nothing within the lattice, three near misses within ±3 px
   box.refineInfo = exactInfo(box);
@@ -953,8 +974,21 @@ test('a near miss is never written on the page unless pinned; an unjudged label 
   utbState.boxes = [fit];
   globalThis.ocrTestHypothesis = async () => ({ verdict: 'consistent' });
   try {
+    // fitting by width alone is no reason to write a name, judged or not yet
     labelBar(fit);
-    assert.equal(fit.labelColor, UNJUDGED_COLOR);
+    assert.deepEqual([fit.text, fit.labelColor], ['', null]);
+    fit.verdicts = Object.fromEntries(getBoxMatchInfo(fit).matches.map(n => [n, { verdict: 'no-evidence' }]));
+    labelBar(fit);
+    assert.equal(fit.text, '');
+    assert.deepEqual([rmFitCount(fit).n, rmFitWord({ n: 52, left: 52 }), rmFitWord({ n: 52, left: 1 }), rmFitWord({ n: 0, left: 0 })], [null, '52 fit', '1 of 52', 'no fit']);
+    // the letters at the edge are this name's: written, in green
+    fit.verdicts['Sarah Kellen'] = { verdict: 'consistent' };
+    labelBar(fit);
+    assert.deepEqual([fit.text, fit.labelColor], ['Sarah Kellen', VERDICT_COLOR.consistent]);
+    fit.verdicts = null; fit.matchPick = 'Justin Nelson';
+    labelBar(fit);
+    assert.deepEqual([fit.text, fit.labelColor], ['Justin Nelson', UNJUDGED_COLOR]);
+    fit.matchPick = null;
     // one the page speaks against is not written either, until it is pinned
     const names = getBoxMatchInfo(fit).matches;
     fit.verdicts = Object.fromEntries(names.map(n => [n, { verdict: 'contradicted' }]));

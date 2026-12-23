@@ -102,6 +102,24 @@ The PDF directly inside `web/assets/pdfs/` is opened automatically when the page
 (alphabetically first when there are several; subfolders are ignored). Swap the file and
 reload. With no PDF there, the viewer starts empty and waits for an upload.
 
+The one shipped, `original-and-test-page.pdf`, is a page of a published court filing
+(EFTA00798017) twice: page 1 as published, page 2 with six black bars painted over words
+page 1 shows, so whatever the tools say of a bar can be checked by turning back a page. The
+page names one person and has no redaction of its own; page 2 says on its face that it is a
+test page. The words under the bars are gone from the picture and from the text layer. The
+bars are of different kinds on purpose:
+
+| Bar | What it is | What it shows |
+|---|---|---|
+| 1, 2 | the name, cut to its box as a redaction program does, letters on both sides | the width leaves some fifty names of the list, the letters' tails in the bar's last row leave one |
+| 3 | the same at the end of a justified line | the paragraph says where the line ends, so it is measured as well |
+| 4 | the name under a wider, higher bar drawn by hand | the width is as exact, but no letter shows: some fifty names stay |
+| 5 | two words that are no name | names fit all the same: a fit is no proof |
+| 6 | several words to the end of the line | nothing useful fits |
+
+It is made by `tools/start-document.mjs` in the recto-eval repository. After a new one, the
+shipped read has to be made again (`web/plugins/ocr_tool/cache/README.md`).
+
 ## Adding Fonts
 
 `web/assets/fonts/fonts.json` is the font catalogue — the one list of faces the text tool

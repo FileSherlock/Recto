@@ -1,7 +1,7 @@
 # Sample documents
 
 The two corpus documents the goldens under `tests/golden/` were recorded from
-(the third, the startup document, is `web/assets/pdfs/`; the rest are generated
+(the third, `startup`, is `tests/golden/_inputs/EFTA00434905.pdf`; the rest are generated
 inputs in `tests/golden/_inputs/`). `tests/golden/documents.json` names each
 with its SHA-256.
 

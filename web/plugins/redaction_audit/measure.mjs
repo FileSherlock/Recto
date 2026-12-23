@@ -28,16 +28,20 @@ const LEFT_TOUCHES = /[([{<"“«„'‘/@\-–]/, LEFT_EITHER = /[.:,;]/;
 const RIGHT_TOUCHES = /[)\]}>"”»'’/@\-–.:,;!?]/;
 
 /** One side: where the hidden text begins (or ends), pt from the bar's edge
- *  outwards, and whether a space may stand there too. null: nothing says. */
-function side(anchor, isLeft, space) {
+ *  outwards, and whether a space may stand there too. null: nothing says.
+ *  cut: how far a bar cut to its text was set to the left; a letter stands
+ *  against the text there, or the space between them is outside the bar and
+ *  can be seen. */
+function side(anchor, isLeft, space, cut) {
   if (!anchor) return null;
-  const c = anchor.kind === 'glyph' ? anchor.char : null;
+  const apart = cut == null ? 0 : anchor.gapPt + (isLeft ? cut : -cut);
+  const c = anchor.kind === 'glyph' && apart < 0.5 * space ? anchor.char : null;
   const touches = !c || (isLeft ? LEFT_TOUCHES : RIGHT_TOUCHES).test(c);
   return { kind: anchor.kind, gap: anchor.gapPt, space: touches || (isLeft && LEFT_EITHER.test(c)) ? 0 : space, either: isLeft && !!c && LEFT_EITHER.test(c) };
 }
 
 const bareName = name => String(name).replace(/^[A-Z]{6}\+/, '');
-const familyOf = name => bareName(name).replace(/(PSMT|MT)$/i, '').split(/[-,]/)[0].toLowerCase();
+const familyOf = name => bareName(name).split(/[-,]/)[0].replace(/(PSMT|PS|MT)$/, '').toLowerCase();   // TimesNewRomanPSMT, TimesNewRomanPS-BoldMT
 const isBold = name => /bold|black|heavy|demi/i.test(name), isItalic = name => /italic|oblique/i.test(name);
 
 /** A page's bars → { page, width, height, origin, bars: [{ rect, cut, x0, x1, left, right,
@@ -83,7 +87,7 @@ export function measurePage({ mupdf, hb, MaskCore, bytes, page }) {
     const space = faces[0].chars[' '];
     const cut = m.edgeOffsetPt ?? null;
     const [r0, , r1] = b.rect;
-    const L = side(b.anchors.left, true, space), R = side(b.anchors.right, false, space);
+    const L = side(b.anchors.left, true, space, cut), R = side(b.anchors.right, false, space, cut);
     if (cut == null && !(L && R)) continue;
     // Letters that touch a cut bar have the space beside them under it, too.
     const x0 = (cut != null ? r0 + cut : r0 - L.gap) + (L?.space ?? 0);

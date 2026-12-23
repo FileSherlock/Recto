@@ -73,6 +73,8 @@
   //                                        has closed it, so the redaction is a
   //                                        separate word; a quote standing
   //                                        alone opens onto the redaction
+  //   's 'd 'll … after the bar            the hidden word's own ending ("███’s
+  //                                        conduct"): flush, no closed quote
   //
   // So `EPSTEIN, ███` has a space the old flush rule ate, while `███, and` is
   // still flush — the same comma, read from the other side.
@@ -86,6 +88,7 @@
   const PUNCT_CLOSE  = /[.,;:!?)\]}»›”…%>]/u;
   const PUNCT_OPEN   = /[([{«‹„‚¿¡<]/u;
   const PUNCT_MEDIAL = /[-–—/\\@&_~]/u;
+  const WORD_ENDING  = /^['’](?:s|d|m|t|ll|re|ve)(?![\p{L}\p{N}])/iu;
 
   // The run of word characters (letters, apostrophes, hyphens) touching the bar:
   // the tail of the left neighbour, the head of the right one.
@@ -305,6 +308,7 @@
     if (!ch) return false;
     if (PUNCT_CLOSE.test(ch)) return side === 'right';   // binds left
     if (PUNCT_OPEN.test(ch)) return side === 'left';     // binds right
+    if (side === 'right' && WORD_ENDING.test(run)) return true;
     // Everything else is settled by what the mark is glued to on its FAR side.
     // A run can stack several marks ('("'), so look past them for a word.
     const rest = side === 'left' ? run.slice(0, -1) : run.slice(1);

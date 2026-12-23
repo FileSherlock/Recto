@@ -39,3 +39,31 @@ test('nothing is measured where the text is still there, or on a scan; no text i
   const out = JSON.stringify(measure(fx.appliedRedaction()));
   for (const word of [...fx.SECRETS, 'Kontakt', 'geehrter']) assert.equal(out.includes(word), false);
 });
+
+// Found by an examiner (2026-12-23): Word places every word by itself and
+// writes no space between them. The gap before the bar is then in plain sight,
+// and was taken for one more hidden space because a comma touched the bar.
+test('a page set word by word: the space beside the bar is outside it', { skip }, async () => {
+  const { fx, measure } = await engine();
+  const { mupdf } = fx, size = 11;
+  const font = new mupdf.Font('Arial', fs.readFileSync(new URL('../../../web/assets/fonts/arial.ttf', import.meta.url)));
+  const hex = s => [...s].map(c => font.encodeCharacter(c.codePointAt(0)).toString(16).padStart(4, '0')).join('');
+  const wide = t => [...t].reduce((w, c) => w + font.advanceGlyph(font.encodeCharacter(c.codePointAt(0)), 0), 0) * size;
+  const doc = new mupdf.PDFDocument(), res = doc.newDictionary(), fonts = doc.newDictionary();
+  fonts.put('F1', doc.addFont(font)); res.put('Font', fonts);
+  let x = 72, text = '', hidden = null;
+  for (const [word, spaced] of [['Dear', true], ['Mustermann', false], [',', true], ['many', true], ['thanks', true], ['and', true], ['kind', true], ['regards', true]]) {
+    text += `BT /F1 ${size} Tf 1 0 0 1 ${x.toFixed(4)} 700 Tm <${hex(word)}> Tj ET `;
+    if (word === 'Mustermann') hidden = [x, x + wide(word)];
+    x += wide(word) + (spaced ? wide(' ') : 0);
+  }
+  doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, res, text));
+  const page = doc.loadPage(0);
+  page.createAnnotation('Redact').setRect([hidden[0], 842 - 709, hidden[1], 842 - 697.5]);
+  page.applyRedactions(true, 0, 0, 0);
+  const { bars } = measure(doc.saveToBuffer('').asUint8Array().slice());
+  assert.equal(bars.length, 1);
+  const [bar] = bars;
+  assert.ok(Math.abs(bar.x0 - hidden[0]) < 0.05 && Math.abs(bar.x1 - hidden[1]) < 0.05, JSON.stringify([bar.x0, bar.x1, hidden]));
+  assert.equal(bar.left?.space ?? 0, 0);
+});

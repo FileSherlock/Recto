@@ -420,7 +420,7 @@ when there are several; subfolders are ignored on purpose). Swap the startup doc
 replacing that file.
 
 ```json
-{ "file": "assets/pdfs/EFTA00434905.pdf", "name": "EFTA00434905.pdf", "bytes": 656725, "v": "2da97a0a" }
+{ "file": "assets/pdfs/original-and-test-page.pdf", "name": "original-and-test-page.pdf", "bytes": 120801, "v": "…" }
 ```
 
 `{ "file": null }` when the folder holds no PDF. `app.js` fetches `<file>?v=<v>` after

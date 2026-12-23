@@ -264,13 +264,19 @@ export function marginsOf(pages, { writer = null, width: pageWidth = 612, place 
   return { ...column, spaced: apart(all, column.edge, column.pitch), ...(place ? { place } : {}) };
 }
 function columnOf(pages, pageWidth) {
-  const every = pages.flat(), trusted = every.filter(m => m.sure), pairs = [], all = trusted.length >= 4 ? trusted : every, asked = new Set(all);
+  const every = pages.flat(), trusted = every.filter(m => m.sure);
   const gaps = pages.flatMap(ms => ms.slice(1).map((m, k) => m.y - ms[k].y)).filter(g => g > 5 && g < 40);
   const pitch = pitchOf(gaps);
-  for (const ms of pages) for (let k = 1; k < ms.length; k++) {
-    const a = ms[k - 1], b = ms[k], gap = b.y - a.y;
-    if (asked.has(a) && asked.has(b) && gap > 0 && gap <= pitch + 2.5 && !b.label && Math.abs(b.size - a.size) < .3 && !a.barEnd && Number.isFinite(b.word)) pairs.push([a.end, a.end + a.blank + b.word]);
-  }
+  const pairsOf = asked => pages.flatMap(ms => ms.slice(1).flatMap((b, k) => {
+    const a = ms[k], gap = b.y - a.y;
+    return asked.has(a) && asked.has(b) && gap > 0 && gap <= pitch + 2.5 && !b.label && Math.abs(b.size - a.size) < .3 && !a.barEnd && Number.isFinite(b.word) ? [[a.end, a.end + a.blank + b.word]] : [];
+  }));
+  // The lines that came back speak for the page, unless no two of them follow
+  // each other: a filled line comes back only once the edge is known, so on a
+  // justified page they are the last lines of its paragraphs, and those say
+  // nothing about the edge.
+  let all = trusted.length >= 4 ? trusted : every, pairs = pairsOf(new Set(all));
+  if (!pairs.length && all !== every) { all = every; pairs = pairsOf(new Set(all)); }
   // (where a bar opens a line its black starts, a little before the text)
   const open = all.filter(m => !m.bar), starts = most(open, m => round(m.left)), lefts = [...new Set(open.map(m => round(m.left)))].filter(x => open.filter(m => Math.abs(m.left - x) < .15).length >= Math.max(2, all.length * .03));
   let left = Math.min(...(lefts.length ? lefts : [starts[0] ?? 72]));
@@ -376,7 +382,9 @@ export function recoverPage(rows, { writer = null, margins = null, width: pageWi
     if (goes) {
       const mid = centred(before, left, [edge, narrow]) && centred(m, left, [edge, narrow]);
       const body = g.length > 1 ? g[1].left : g[0].label ? g[0].text : null;
-      goes = mid || (body != null ? Math.abs(m.left - body) < (m.bar ? 2.5 : .2) : m.left <= before.left + .2 || m.left - before.left <= 72);
+      // (a numbered paragraph of a filing: the number stands indented, the lines after it start at the margin)
+      const numbered = g.length === 1 && g[0].label && before.left > left + 5 && Math.abs(m.left - left) < (m.bar ? 2.5 : .2);
+      goes = mid || numbered || (body != null ? Math.abs(m.left - body) < (m.bar ? 2.5 : .2) : m.left <= before.left + .2 || m.left - before.left <= 72);
       if (goes) { g.mid ??= mid; before.blanks = blanks; }
     }
     if (goes) g.push(m); else groups.push([m]);
@@ -600,7 +608,13 @@ export function lineEnds(paragraphs, p, n, left) {
 export function tryBar(row, at, texts, { writer, margins }, { run, right = 0, start = null, blanks = 1 } = {}) {
   const place = margins?.place ?? null, scale = place?.scale ?? 1;
   if (!WRITERS[writer]) return null;
-  const got = tryTexts(recount(settle([row], place)[0]), at, texts, writer, { run, start, edge: margins.edge - right, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks });
+  // Behind a tab the line is laid from the tab's stop: what stands before it,
+  // the number of a paragraph, moves nothing, and only the blanks after it fill
+  // the line.
+  let laid = recount(settle([row], place)[0]);
+  const from = stretchesOf(laid).filter(([i, , after]) => after === 'tab' && i <= (laid.glyphs[at - 1]?.i ?? -1)).at(-1)?.[0];
+  if (from != null) { const cut = laid.glyphs.findIndex(g => g.i >= from); laid = { ...laid, glyphs: laid.glyphs.slice(cut) }; at -= cut; }
+  const got = tryTexts(laid, at, texts, writer, { run, start, edge: margins.edge - right, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks });
   return got && { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) };
 }
 

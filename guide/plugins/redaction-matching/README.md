@@ -177,7 +177,8 @@ with the formats of that place instead of the defaults (`barField`, `NAME_FIELDS
 | elsewhere in a header line | `{First} {Last}`, `{Last}, {First}[ {M}.]` | `{Email}` |
 | after Mr., Mrs., Ms., Miss, Dr., Prof. | `{Last}`, `{First} {Last}` | |
 | after Dear, Hi, Hello, Hey | `{First}`, `{First} {Last}` | `{Title} {Last}` |
-| in running text | the defaults | |
+| in running text, where the document writes people by their last name alone (`surnameHabit`) | `{Last}`, `{First} {Last}` | |
+| elsewhere in running text | the defaults | |
 
 Which formats a place gets was counted on the open text of 15,000 documents: 89 %
 of what stands between `<` and `>` is an address, 93 % of what follows a title is
@@ -286,10 +287,8 @@ Nothing else is then asked, the bar is graded *Exact*, and `refineInfo.tolerance
 far the page's own words stray from their font. The bar's **Bold** and *Italic* switches
 choose the style. A name with a letter that font lacks is not compared, and counted.
 
-On such a page, and on any digital page, no name of a shipped list is written into a bar by
-itself: that a stranger's name is as wide as the bar is no reason to write it into somebody's
-letter. The panel lists what fits, the user's own names first; one of those, or a name the
-user picks, is written.
+On a digital page the user's own names come first among those that fit, and are written on
+the bar; a digital bar shows no pixel of its text that could vouch for a name of a shipped list.
 
 **What could not be measured is never a width.** The shaper is asked to
 report (`report: true`): the face it measured with, and the characters each
@@ -411,9 +410,10 @@ after each width recompute and the name carries the verdict: `✓` consistent,
 `✗` contradicted (struck through), `–` no evidence. The label drawn on the bar
 takes the same verdict's colour (`box.labelColor`, a `text_tool` seam the SVG
 text and the pixel view both honour): green when the page vouched for the
-name, amber when it left no evidence. A name the page contradicted is not
-written on the bar: it stays in the panel, and shows in red when the user pins
-it (`isWritten`). It is not taken off the list, because the test also contradicts
+name, amber when it left no evidence. Only a name the page vouched for is written
+on the bar by itself (`isWritten`): that a stranger's name is as wide as the bar
+is no reason to write it into a document. A name that fits by width alone, or that
+the page contradicted, stays in the panel, and is written when the user pins it. It is not taken off the list, because the test also contradicts
 right names: 16 of 304 painted bars whose edges showed anything (151 before the
 test learned what a palette and a link do to an edge, 2026-12-22). A label
 the tester has not judged (yet) is grey — the type's own colour is a green
@@ -511,8 +511,9 @@ The *Name matching* panel, top to bottom:
   header sets the formats, a justified paragraph of a Word document gives a bar at a
   line's end its second point, a typewriter's bar only counts letters. Then the
   document's bars by grade (`rmOverviewHtml`):
-  how many of each and a button per bar (`p3 · 142 px`) that goes to its page and
-  selects it — where widths cannot be found is seen before any name is tried.
+  how many of each and a button per bar that goes to its page and
+  selects it, with what the list leaves of it: `p3 · 52 fit` by width, or `p3 · 1 of 52`
+  where the letters at its edge rule the others out — where widths cannot be found is seen before any name is tried.
 - **The name field** — measures what is typed against the selected bar as you
   type (`140.92 px −0.81 too narrow`); Enter (or *Add*) adds it to Your names,
   Shift+Enter starts another line, and a pasted list adds every name.
