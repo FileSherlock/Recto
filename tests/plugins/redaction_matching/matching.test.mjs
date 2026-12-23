@@ -1056,6 +1056,17 @@ test('a bar is answered by the names that fit; near misses that can change nothi
   } finally { delete globalThis.ocrTestHypothesis; }
 });
 
+test('why no name is written: ruled out by the pixels, or never compared with any', () => {
+  useNames(WIDTH_PEOPLE);
+  const box = bar(), { entries } = getBoxMatchInfo(box);
+  assert.ok(entries.length > 1);
+  assert.match(rmUnwritten(box, entries), new RegExp(`^<p class="rm-note">${entries.length} names are as wide as the bar`), 'a digital page: no pixel was asked');
+  assert.doesNotMatch(rmUnwritten(box, entries), /pixels/);
+  box.verdicts = Object.fromEntries(entries.map(e => [e.name, { verdict: 'contradicted' }]));
+  assert.match(rmUnwritten(box, entries), new RegExp(`speak against all ${entries.length} names`));
+  assert.match(rmUnwritten(box, entries.slice(0, 1)), /speak against the one name/);
+});
+
 test('names a wider tolerance lets in are judged before the bar is labelled with them', async () => {
   useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')]);
   const box = bar({ w: 40, tolerance: 0.5, widths: {} });

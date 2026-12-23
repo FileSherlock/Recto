@@ -1974,20 +1974,26 @@ async function selectRedaction(boxId) {
   if (els.upper) els.upper.value = caseValue(box.uppercase);
   if (typeof selectBoxInSVG === 'function') selectBoxInSVG(box.id);
   if (typeof syncToolbarToBox === 'function') syncToolbarToBox(box);
-  // bring the bar into view within the viewer
-  const svgGroup = document.querySelector(`.utb-group[data-id="${box.id}"]`);
-  const viewer = els.viewerContainer;
-  if (svgGroup && viewer) {
-    const parentRect = viewer.getBoundingClientRect();
-    const targetRect = svgGroup.getBoundingClientRect();
-    if (targetRect.top < parentRect.top || targetRect.bottom > parentRect.bottom) {
-      viewer.scrollTo({ top: viewer.scrollTop + (targetRect.top - parentRect.top) - parentRect.height / 2, behavior: 'smooth' });
-    }
-  }
+  rmShowBar(box.id);
   rmUi.allFits = false;
   rmUi.pill = null;   // another bar's formats: the pill selected was one of the last bar's
   labelBar(box);
   rmRenderPanel();
+}
+
+/** Bring a bar into view within the viewer, beside or above the panel. */
+function rmShowBar(id) {
+  const bar = document.querySelector(`.utb-group[data-id="${id}"]`)?.getBoundingClientRect();
+  const viewer = els.viewerContainer, view = viewer?.getBoundingClientRect();
+  if (!bar || !view) return;
+  // on a narrow screen the panel lies over the viewer's foot
+  const panel = els.namesPanel && !els.namesPanel.classList.contains('hidden') ? els.namesPanel.getBoundingClientRect() : null;
+  const over = panel && panel.top > view.top && panel.left < view.right && panel.right > view.left;
+  const foot = over ? Math.min(view.bottom, panel.top) : view.bottom;
+  const to = {};
+  if (bar.top < view.top || bar.bottom > foot) to.top = viewer.scrollTop + (bar.top + bar.bottom) / 2 - (view.top + foot) / 2;
+  if (bar.left < view.left || bar.right > view.right) to.left = viewer.scrollLeft + (bar.left + bar.right) / 2 - (view.left + view.right) / 2;
+  if ('top' in to || 'left' in to) viewer.scrollTo({ ...to, behavior: 'smooth' });
 }
 
 function createNewRedaction(pageNum, x, y, width, height, lineId = null, lineFont = null, lineSizePt = null) {
@@ -2194,7 +2200,7 @@ function rmMeasureText(box) {
       + rmPitchText(box)
       + (tried.length ? ` What stands beside the name is not certain, so each name is also tried ${tried.map(w => RM_READ_WHY[w] || w).join(', and ')}.` : '');
   }
-  if (box.refineInfo?.source === 'pdf' && box.widthFace) return `Each name's width is added up from the letter widths of ${escAttr(box.widthFace)}, the font the PDF itself carries, and compared with the bar's width. If the hidden text is set in another style than the words beside it, switch Bold or Italic on for this bar.`;
+  if (box.refineInfo?.source === 'pdf' && box.widthFace) return `Each name's width is added up from the letter widths of ${escAttr(box.widthFace)}, the font the PDF itself carries,${box.refineInfo.kerning === 'on' ? ' with the letter pairs this line sets closer (Ta, Av),' : ''} and compared with the bar's width.${box.refineInfo.kerning === 'open' ? ' Whether this line sets letter pairs like Ta and Av closer cannot be seen on the page, so a name counts if it fits either way.' : ''} If the hidden text is set in another style than the words beside it, switch Bold or Italic on for this bar.`;
   if (box.widthFace && box.widthLoosePens) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}) and compared with the bar's width. The names could not be laid into the line itself: on this page every letter stands up to a quarter of a pixel off the font's own widths, as where a printer's grid has moved it, and this line does not come back by any printer's rule known here. So a fit says less than on a line that can be laid again.`;
   if (box.widthFace) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}), advanced as its producer advanced them, and compared with the bar's width. The names could not be laid into the line itself: the page's lines do not follow one rule, or an edge is not a letter's.`;
   const f = box.shapedFace;
@@ -2371,7 +2377,7 @@ function rmRenderBar() {
     const rows = (all ? entries : entries.slice(0, RM_FITS_SHOWN))
       .map((e, i) => rmFitRow(box, e, { shown: written && i === index, pickable: true, tagged, loose })).join('');
     body = `${loose ? `<p class="rm-note is-warn">No name fits the pen-exact width (±${+effectiveTolerance(box).toFixed(2)} px). The nearest within ±${+tol.toFixed(2)} px:</p>` : ''}
-      ${!loose && !written ? `<p class="rm-note is-warn">The pixels at the bar's edges speak against ${entries.length === 1 ? 'the one name' : `all ${entries.length} names`} of this width, so none is written on the bar. Click one to write it anyway.</p>` : ''}
+      ${!loose && !written ? rmUnwritten(box, entries) : ''}
       <ol class="rm-fits">${rows}</ol>
       ${all ? '' : `<button type="button" class="rm-more" data-act="more">Show all ${entries.length}</button>`}`;
   }
@@ -2389,6 +2395,15 @@ function rmRenderBar() {
 }
 
 // The name field measures what is typed against the selected bar.
+// Why a bar with names that fit shows none of them: the pixels ruled every one
+// out, or nobody compared any (a digital page shows no letter at a bar's edge),
+// and then a stranger's name is not written on somebody's page for its width.
+function rmUnwritten(box, entries) {
+  const n = entries.length, left = standing(box, entries), pick = 'Click one to write it';
+  if (!left) return `<p class="rm-note is-warn">The pixels at the bar's edges speak against ${n === 1 ? 'the one name' : `all ${n} names`} of this width, so none is written on the bar. ${pick} anyway.</p>`;
+  return `<p class="rm-note">${n === 1 ? 'One name is' : `${n} names are`} as wide as the bar. That alone does not say ${n === 1 ? 'it is the hidden one' : 'which it is, if any'}, so none is written on the bar. ${pick}.</p>`;
+}
+
 async function rmRenderTry() {
   const out = document.getElementById('rm-try');
   if (!out) return;
@@ -2404,9 +2419,13 @@ async function rmRenderTry() {
   if (w == null) { out.textContent = 'Enter adds it to Your names'; return; }
   const d = w - box.w;
   const fits = fitsRange(fitRange(box), d);
+  // as wide as the bar is half the answer where letters show at its edges
+  const v = fits && typeof ocrTestHypothesis === 'function' ? await Promise.resolve(ocrTestHypothesis(box, names[0])).catch(() => null) : null;
+  if (seq !== rmUi.trySeq) return;
+  const ruledOut = v?.verdict === 'contradicted';
   out.innerHTML = `<span class="rm-try-w">${w.toFixed(2)} px</span>
     <span class="rm-px ${fits ? 'is-ok' : 'is-off'}">${rmSigned(d)}</span>
-    <span class="${fits ? 'is-ok' : 'is-off'}">${fits ? 'fits' : d > 0 ? 'too wide' : 'too narrow'}</span>
+    <span class="${fits && !ruledOut ? 'is-ok' : 'is-off'}">${ruledOut ? 'as wide, but the letters at the edge are not its' : fits ? 'fits' : d > 0 ? 'too wide' : 'too narrow'}</span>
     <span class="rm-try-hint">· Enter adds it</span>`;
 }
 
@@ -3091,6 +3110,27 @@ window.PDFHooks?.on('sidepanel:shown', ({ id } = {}) => {
   const panel = els.namesPanel;
   if (panel && id !== panel.id && !panel.classList.contains('hidden')) rmSetPanelOpen(false, { announce: false });
 });
+// A bar pressed on the page brings its names up: the panel is shown, from
+// whichever panel was showing. On release, not on the press: a panel that opens
+// moves the page, and the bar would be dragged along under the pointer. A bar
+// chosen in another panel's list leaves that panel where it is, and with a tool
+// in hand a press on the page is the tool's.
+let rmPressedBar = null;
+document.addEventListener('mousedown', e => {
+  const id = e.button === 0 && !state.activeTool ? e.target.closest?.('svg.text-layer .utb-group')?.dataset.id : null;
+  rmPressedBar = id && utbState.getBox(id)?.type === 'redaction' ? id : null;
+}, true);
+document.addEventListener('mouseup', () => {
+  const id = rmPressedBar;
+  rmPressedBar = null;
+  if (!id || !els.namesPanel?.classList.contains('hidden')) return;
+  setTimeout(() => {                                       // after the release's own handlers
+    if (utbState.selectedId !== id) return;
+    rmSetPanelOpen(true);
+    rmRenderPanel();
+    rmShowBar(id);
+  }, 0);
+}, true);
 // As the user left it — at load, so a panel of a later plugin sees whether
 // this one is showing when it decides whether to show itself.
 (function rmRestorePanel() {

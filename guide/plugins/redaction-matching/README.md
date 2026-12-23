@@ -564,6 +564,11 @@ Whether it is shown is kept in this browser (localStorage
 decides whether to show itself; the first time it is shown. Its size is not
 kept.
 
+A bar pressed on the page shows the panel with its names, from whichever panel was
+open. On the release: opened on the press, the panel would move the page under the
+pointer and the bar would be dragged along. A bar chosen in another panel's list
+leaves that panel in place, and with a tool in hand the press is the tool's.
+
 ## How it attaches
 
 - `web/plugins/redaction_matching/plugin.json` declares the toolbar toggle
