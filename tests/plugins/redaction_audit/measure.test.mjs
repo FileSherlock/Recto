@@ -169,3 +169,74 @@ test('a kerned page vs an unkerned page in the same font: pair kerns apply only 
     }
   }
 });
+
+test('mixed kerning on one page in the same font and size: each bar follows its own line or paragraph', { skip }, async () => {
+  const { fx, hb, measure, measureTextPt } = await engine();
+  const { mupdf } = fx, size = 10.5;
+  const rawFont = fs.readFileSync(new URL('../../../web/assets/fonts/arial.ttf', import.meta.url));
+  const font = new mupdf.Font('Arial', rawFont);
+  const blob = new hb.Blob(new Uint8Array(rawFont)), face = new hb.Face(blob, 0), hbf = new hb.Font(face), upem = face.upem;
+  const kb = face.referenceTable('kern'), dv = new DataView(kb.buffer, kb.byteOffset, kb.byteLength);
+  const legacyPairs = new Map();
+  for (let i = 0, n = dv.getUint16(10), p = 18; i < n && p + 6 <= kb.byteLength; i++, p += 6)
+    legacyPairs.set(dv.getUint16(p) * 65536 + dv.getUint16(p + 2), dv.getInt16(p + 4));
+
+  const tj = (str, kernOn) => {
+    const buf = new hb.Buffer();
+    buf.addText(str);
+    buf.guessSegmentProperties();
+    hb.shape(hbf, buf, [new hb.Feature('kern', 0), new hb.Feature('liga', 0)]);
+    const infos = buf.getGlyphInfos(), pos = buf.getGlyphPositions();
+    const parts = [];
+    for (let i = 0; i < infos.length; i++) {
+      const gid = infos[i].codepoint;
+      let xAdv = pos[i].xAdvance;
+      if (kernOn && i + 1 < infos.length) xAdv += legacyPairs.get(gid * 65536 + infos[i + 1].codepoint) || 0;
+      const shift = ((hbf.glyphHAdvance(gid) - xAdv) / upem) * 1000;
+      parts.push(`<${gid.toString(16).padStart(4, '0')}>`);
+      if (Math.abs(shift) > 0.01) parts.push(shift.toFixed(2));
+    }
+    return `[${parts.join(' ')}] TJ`;
+  };
+
+  const doc = new mupdf.PDFDocument();
+  let bytes;
+  try {
+    const res = doc.newDictionary(), fonts = doc.newDictionary();
+    fonts.put('F1', doc.addFont(font));
+    res.put('Font', fonts);
+    // Heading and row 1 are kerned; row 2 in the exact same font and size is unkerned (with local testable word "Tampa").
+    const stream = [
+      'BT', `/F1 ${size} Tf`,
+      `1 0 0 1 72 760 Tm ${tj('TEST PAGE — PARTICIPANTS AWAY FROM OFFICE', true)}`,
+      `1 0 0 1 72 730 Tm ${tj('Item 1: Witness Tabea Forsberg from Tampa attended today.', true)}`,
+      `1 0 0 1 72 700 Tm ${tj('Item 2: Witness Tabea Forsberg from Tampa attended today.', false)}`,
+      'ET',
+    ].join(' ');
+    doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, res, stream));
+    doc.subsetFonts?.();
+    const page = doc.loadPage(0);
+    try {
+      for (const hit of page.search('Tabea Forsberg')) {
+        const q = hit[0];
+        page.createAnnotation('Redact').setRect([Math.min(q[0], q[4]), Math.min(q[1], q[5]), Math.max(q[2], q[6]), Math.max(q[3], q[7])]);
+      }
+      page.applyRedactions(true, 0, 0, 0);
+    } finally {
+      page.destroy();
+    }
+    bytes = doc.saveToBuffer('').asUint8Array().slice();
+  } finally {
+    doc.destroy();
+  }
+
+  const { bars } = measure(bytes);
+  assert.equal(bars.length, 2);
+  assert.ok(bars[0].faces[0].kern, 'row 1 (kerned) should activate kern');
+  assert.equal(bars[1].faces[0].kern, undefined, 'row 2 (unkerned, despite kerned heading and row 1) should keep kern off');
+  for (const [i, bar] of bars.entries()) {
+    const miss = measureTextPt(bar, 'Tabea Forsberg') - (bar.x1 - bar.x0);
+    assert.ok(Math.abs(miss) <= Math.min(0.05, bar.tolerancePt), `bar ${i + 1} off by ${miss.toFixed(4)} pt`);
+  }
+});
+

@@ -254,9 +254,9 @@ function embeddedFontBytesByRef(mupdf, bytes) {
   return out;
 }
 
-// Observed adjacent pair deltas (in 1/1000 em) on the page for one font family.
-function observedPagePairs(walk, fonts, targetFamily, calFn) {
-  const obs = new Map();
+// Observed adjacent pair deltas (in 1/1000 em) on the page for one font family, keeping (y, size) for local-first checks.
+function familyPairSamples(walk, fonts, targetFamily, calFn) {
+  const samples = [];
   const gs = walk.glyphs;
   for (let i = 0; i + 1 < gs.length; i++) {
     const a = gs[i], b = gs[i + 1];
@@ -273,13 +273,9 @@ function observedPagePairs(walk, fonts, targetFamily, calFn) {
     const delta1000 = dx1000 - nomA;
     // Within-word pair (or explicit space glyph) has |delta| <= 180 units/1000; positioned inter-word gaps are >= +200.
     if (delta1000 < -180 || delta1000 > 140) continue;
-    const pair = ca + cb;
-    if (!obs.has(pair)) obs.set(pair, []);
-    obs.get(pair).push(delta1000);
+    samples.push({ pair: ca + cb, delta1000, y: a.y, size: a.size });
   }
-  const med = new Map();
-  for (const [pair, vals] of obs) med.set(pair, medianOf(vals));
-  return med;
+  return samples;
 }
 
 function widthsMatchPdf(adv1000, pdfChars) {
@@ -292,18 +288,38 @@ function widthsMatchPdf(adv1000, pdfChars) {
   return diffs.length >= MIN_ALPHABET && medianOf(diffs) <= 3.0;
 }
 
-function pageConfirmsKerning(pagePairs, kern1000, producerPath) {
-  if (!kern1000 || !Object.keys(kern1000).length) return false;
-  let errKern = 0, errPlain = 0, tested = 0;
-  for (const [pair, obs] of pagePairs) {
-    const kt = kern1000[pair] || 0;
-    if (Math.abs(kt) < 15) continue;
-    tested++;
+function tierDecision(samples, kern1000) {
+  const byPair = new Map();
+  for (const s of samples) {
+    if (!byPair.has(s.pair)) byPair.set(s.pair, []);
+    byPair.get(s.pair).push(s.delta1000);
+  }
+  let errKern = 0, errPlain = 0;
+  for (const [pair, vals] of byPair) {
+    const obs = medianOf(vals), kt = kern1000[pair] || 0;
     errKern += Math.abs(obs - kt);
     errPlain += Math.abs(obs);
   }
-  if (tested > 0) return errKern < 0.45 * errPlain;
-  return producerPath === 'chromium_print' || producerPath === 'tex';
+  return errKern < 0.45 * errPlain;
+}
+
+// Local-first kerning check for one bar: (1) bar's own line, (2) nearest same-size
+// testable line(s) on the page, (3) same font family on the page, (4) producer fallback.
+function barConfirmsKerning(samples, barRect, sizePt, kern1000, producerPath) {
+  if (!kern1000 || !Object.keys(kern1000).length) return false;
+  const [, y0, , y1] = barRect, midY = 0.5 * (y0 + y1);
+  const testable = samples.filter(s => Math.abs(kern1000[s.pair] || 0) >= 15);
+  if (!testable.length) return producerPath === 'chromium_print' || producerPath === 'tex';
+  const sameSize = testable.filter(s => Math.abs(s.size - sizePt) <= 0.05);
+  const onLine = sameSize.filter(s => s.y >= y0 - 0.2 * sizePt && s.y <= y1 + 0.45 * sizePt);
+  if (onLine.length) return tierDecision(onLine, kern1000);
+  if (sameSize.length) {
+    let minDist = Infinity;
+    for (const s of sameSize) { const d = Math.abs(s.y - midY); if (d < minDist) minDist = d; }
+    const local = sameSize.filter(s => Math.abs(s.y - midY) <= minDist + 1.2 * sizePt);
+    return tierDecision(local, kern1000);
+  }
+  return tierDecision(testable, kern1000);
 }
 
 /** One side: where the hidden text begins (or ends), pt from the bar's edge
@@ -394,16 +410,16 @@ export function measurePage({ mupdf, hb, MaskCore, bytes, page }) {
     return kernCals.get(key);
   };
 
-  const pagePairsByFamily = new Map();
-  const getPagePairs = fam => {
-    if (!pagePairsByFamily.has(fam)) pagePairsByFamily.set(fam, observedPagePairs(walk, fonts, fam, calPlain));
-    return pagePairsByFamily.get(fam);
+  const samplesByFamily = new Map();
+  const getFamilySamples = fam => {
+    if (!samplesByFamily.has(fam)) samplesByFamily.set(fam, familyPairSamples(walk, fonts, fam, calPlain));
+    return samplesByFamily.get(fam);
   };
 
-  const kern1000ByFont = new Map();
-  const resolveKern1000 = g => {
+  const rawTableByFont = new Map();
+  const kernTableFor = g => {
     const cacheKey = g.ref ?? g.baseFont;
-    if (kern1000ByFont.has(cacheKey)) return kern1000ByFont.get(cacheKey);
+    if (rawTableByFont.has(cacheKey)) return rawTableByFont.get(cacheKey);
     let table = null;
     if (hb && g.ref != null) {
       const raw = getEmbeddedStreams().get(g.ref);
@@ -418,23 +434,25 @@ export function measurePage({ mupdf, hb, MaskCore, bytes, page }) {
         table = shipped.kern1000;
       }
     }
-    const fam = familyOf(g.baseFont);
-    const pagePairs = getPagePairs(fam);
-    const active = table && pageConfirmsKerning(pagePairs, table, producerPath) ? table : null;
-    kern1000ByFont.set(cacheKey, active);
-    return active;
+    rawTableByFont.set(cacheKey, table);
+    return table;
   };
 
   const out = [];
   for (const b of bars) {
     const m = b.measurement, l = b.line, f = l && fonts.get(fontKey(l.font));
     if (!m || b.design || b.hiddenText || !f?.chars || [...f.chars.values()].filter(w => w > 0).length < MIN_ALPHABET) continue;
-    const fKern = resolveKern1000(f);
-    let c = calFor(fontKey(l.font), l.sizePt, f.chars, fKern);
+    const fam = familyOf(f.baseFont);
+    const samples = getFamilySamples(fam);
+    const fTable = kernTableFor(f);
+    const barKerns = fTable ? barConfirmsKerning(samples, b.rect, l.sizePt, fTable, producerPath) : false;
+    let c = calFor(fontKey(l.font), l.sizePt, f.chars, barKerns ? fTable : null);
     if (c.sd == null)      // too few words in this font: what another font of the page shows at this size
       for (const [name, g] of fonts) {
         if (!g.chars?.size) continue;
-        const other = calFor(name, l.sizePt, g.chars, resolveKern1000(g));
+        const gTable = kernTableFor(g);
+        const gKerns = gTable ? barConfirmsKerning(getFamilySamples(familyOf(g.baseFont)), b.rect, l.sizePt, gTable, producerPath) : false;
+        const other = calFor(name, l.sizePt, g.chars, gKerns ? gTable : null);
         if (other.sd != null && other.samples > c.samples) c = other;
       }
     const scale = l.sizePt / 1000 * c.k;
@@ -442,11 +460,11 @@ export function measurePage({ mupdf, hb, MaskCore, bytes, page }) {
     for (const g of [f, ...fonts.values()]) {
       const bold = isBold(g.baseFont), italic = isItalic(g.baseFont);
       const style = { font: bareName(g.baseFont), bold, italic, chars: {} };
-      if (familyOf(g.baseFont) !== familyOf(f.baseFont) || !g.chars) continue;
+      if (familyOf(g.baseFont) !== fam || !g.chars) continue;
       for (const [ch, w] of g.chars) if (w > 0) style.chars[ch] = w * scale;
       style.chars[' '] ??= style.chars['\u00a0'] ?? 0.25 * l.sizePt * c.k;
       if (Object.keys(style.chars).length <= MIN_ALPHABET || faces.some(o => o.bold === bold && o.italic === italic)) continue;
-      const k1000 = resolveKern1000(g);
+      const k1000 = barKerns ? kernTableFor(g) : null;
       if (k1000) {
         const kern = {};
         const allowed = new Set(Object.keys(style.chars).filter(ch => pageChars.has(ch)));
