@@ -739,8 +739,8 @@ face's own space instead of the line's: every text up to 37 px off. Under a rule
 that rounds nothing the letters behind the bar now say whether the line is
 stretched (16 of 16 such bars fit; two did not before).
 
-**Open** (`../recto-eval`, `IMPROVEMENTS.md` 21, 25, 26): a line set flush right
-ends where its neighbours end, a centred line's middle is theirs.
+**Open** (`../recto-eval`, `IMPROVEMENTS.md` 21): a line set flush right
+ends where its neighbours end.
 
 ### What kind of document is open (`document-type.js`)
 
@@ -781,13 +781,7 @@ read of the startup document is the browser's shipped read and the headless
 pixel view the smoke test's verdict. Its skill (`.claude/skills/ocr-eval/SKILL.md`
 there) is the loop: the top failure group, a measured counterfactual, the
 change where it belongs, `node run.mjs --against latest`; its
-`IMPROVEMENTS.md` is the worklist. Fixed 2026-10-10 with it: the typed space
-(see Pens, below — typed write-back over the full tier's 30,564 certified
-segments 66.4 % → 77.1 %, 3,267 better, 3 worse and explained) and
-`render.js lineLayout`'s set change inside a word (re-laid lines 112 better,
-0 worse; the Calibri page 17 → 46 of 49); the matcher's seams' space and gaps
-(*The hypothesis seam*, above; 16 better, 0 worse); underline and colour on the
-boxes (above); paragraphs (above). Still open there: coloured lines
+`IMPROVEMENTS.md` is the worklist. Open there: coloured lines
 the colour law leaves uncertified; the shipped Times New Roman, Courier New and
 Segoe UI files are another build than the bundle's sets in a few characters
 each (the report lists them).
@@ -1175,7 +1169,6 @@ widths — with no Text panel it stays in the Settings panel.
   `node tests/smoke/smoke.mjs`. Browser: tol0's `npm run recto-test`
   asserts every byte-clean OCR box reports 0 differing pixels; its
   `tools/verify-recto-pixels.mjs` runs the same check over a folder of PDFs.
-  Design record: [pixel-view-plan.md](pixel-view-plan.md).
 
 ## Faces: `engine/set-fonts.js` and the toolbar default
 
