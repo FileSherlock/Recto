@@ -489,6 +489,7 @@ const { results } = await Shaping.widths({
 | `ligatures` | bool | `true` | `false` turns `liga` and `clig` off: the plain advances a producer that set no ligatures laid on the page |
 | `force_uppercase` | bool | `false` | Measure the uppercased string |
 | `space_width` | number \| `null` | `null` | Substitute this advance (image px) for every space glyph |
+| `chars` | bool | `true` | `false`: widths alone, without where each letter stands |
 
 ```
 width = Σ advance / upem × size × scale / 100          (image pixels)

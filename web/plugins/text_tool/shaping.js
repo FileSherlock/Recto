@@ -10,6 +10,8 @@
 //         no glyph for — they measured as its .notdef) and `face`: { file,
 //         family, style, substitute } — the face that measured, and whether it
 //         is another than the one asked for (no such family, or no such style)
+//   await Shaping.widths({ …, chars: false })
+//       → the widths alone, for lists of thousands
 //   await Shaping.widths({ strings: [text], …, mode: 'justified', block_w })
 //       → { space_width }
 //   await Shaping.fontMetrics({ family, bold, italic, size_px })
@@ -106,6 +108,15 @@
     return hbFace.getLanguageFeatureTags('GPOS', index, 0xFFFF).includes('kern');
   }
 
+  // The letters a width is added up for from a table (createShaper, tabled):
+  // Latin with its accents, figures and the usual signs, each one glyph that
+  // stands where it is typed. Left out is what HarfBuzz treats by rules of its
+  // own: the soft hyphen, marks, other scripts.
+  const PLAIN = [[0x20, 0x7e], [0xa0, 0xac], [0xae, 0x17f], [0x2010, 0x2026]].flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i));
+  const PLACE = new Int16Array(0x2027).fill(-1);
+  PLAIN.forEach((cp, i) => { PLACE[cp] = i; });
+  const LATIN = Uint8Array.from(PLAIN, cp => /\p{Script=Latin}/u.test(String.fromCharCode(cp)));
+
   const isMark = cp => /\p{M}/u.test(String.fromCodePoint(cp));
 
   // hb_kern_machine_t::kern — for each glyph and the next one that is not a
@@ -184,7 +195,8 @@
 
     // Shape one string: [{ gid, cluster, advance }] in font units, clusters
     // counting code points (as Python strings do).
-    function shape(rec, text, { kern, ligatures = true, plain = false }) {
+    // latin: as part of a Latin text, whatever these characters are by themselves.
+    function shape(rec, text, { kern, ligatures = true, plain = false, latin = false }) {
       const codePoints = Array.from(text, c => c.codePointAt(0));
       const features = [new hb.Feature('kern', kern ? 1 : 0)];
       if (!ligatures || plain) features.push(new hb.Feature('liga', 0), new hb.Feature('clig', 0));
@@ -193,6 +205,7 @@
       buffer.reset();
       buffer.addCodePoints(codePoints);
       buffer.guessSegmentProperties();
+      if (latin) buffer.setScript('Latn');
       hb.shape(rec.font, buffer, features);
       const infos = buffer.getGlyphInfos(), positions = buffer.getGlyphPositions();
       const glyphs = infos.map((info, i) => ({ gid: info.codepoint, cluster: info.cluster, advance: positions[i].xAdvance }));
@@ -202,6 +215,64 @@
         if (!rec.gposKern.get(script)) applyKernTable(rec.kernTable, glyphs, codePoints);
       }
       return { glyphs, codePoints };
+    }
+
+    // The widths of a face as numbers, so that a list of names is added up and
+    // not shaped name by name. Filled from what HarfBuzz itself says of one
+    // letter and of two side by side, when they first turn up: whole font
+    // units, what each letter is wide and what a neighbour adds to either of
+    // the two. A text in it comes out as HarfBuzz has it, to the last digit
+    // (tests/width-table.test.mjs: every face, every three characters of a set,
+    // the name lists). A pair that is no such sum, a ligature or a letter that
+    // changes its shape beside another, is marked, and a text with one is shaped.
+    const N = PLAIN.length, SUM = 1, SHAPED = 2;
+    function tableOf(rec, kern, ligatures, latin) {
+      const key = `${+kern}${+ligatures}${+latin}`;
+      rec.tables ??= new Map();
+      if (!rec.tables.has(key)) rec.tables.set(key, { options: { kern, ligatures, latin }, known: new Uint8Array(N), gid: new Int32Array(N), adv: new Int32Array(N),
+        pair: new Uint8Array(N * N), left: new Int16Array(N * N), right: new Int16Array(N * N) });
+      return rec.tables.get(key);
+    }
+    function learnOne(rec, t, a) {
+      const { glyphs } = shape(rec, String.fromCharCode(PLAIN[a]), t.options);
+      t.known[a] = glyphs.length === 1 ? SUM : SHAPED;
+      if (glyphs.length === 1) { t.gid[a] = glyphs[0].gid; t.adv[a] = glyphs[0].advance; }
+    }
+    function learnPair(rec, t, a, b) {
+      const { glyphs: [p, q, more] } = shape(rec, String.fromCharCode(PLAIN[a], PLAIN[b]), t.options), at = a * N + b;
+      const plain = p && q && !more && p.cluster === 0 && q.cluster === 1 && p.gid === t.gid[a] && q.gid === t.gid[b];
+      t.pair[at] = plain ? SUM : SHAPED;
+      if (plain) { t.left[at] = p.advance - t.adv[a]; t.right[at] = q.advance - t.adv[b]; }
+    }
+    // → glyphs as shape() has them, in two arrays used again by the next call:
+    //   { n, gids, advances }; null: this text has to be shaped
+    const gids = [], advances = [], places = [];
+    function tabled(rec, text, { kern, ligatures }) {
+      const n = text.length;
+      let latin = false;
+      for (let i = 0; i < n; i++) {
+        const cp = text.charCodeAt(i), at = cp < PLACE.length ? PLACE[cp] : -1;
+        if (at < 0) return null;
+        places[i] = at;
+        latin ||= LATIN[at] === 1;
+      }
+      const t = tableOf(rec, kern, ligatures, latin);
+      for (let i = 0, before = -1; i < n; i++) {
+        const at = places[i];
+        if (!t.known[at]) learnOne(rec, t, at);
+        if (t.known[at] === SHAPED) return null;
+        gids[i] = t.gid[at];
+        advances[i] = t.adv[at];
+        if (i) {
+          const pair = before * N + at;
+          if (!t.pair[pair]) learnPair(rec, t, before, at);
+          if (t.pair[pair] === SHAPED) return null;
+          advances[i - 1] += t.left[pair];
+          advances[i] += t.right[pair];
+        }
+        before = at;
+      }
+      return { n, gids, advances };
     }
 
     const spaceGlyph = (rec, kern) => shape(rec, ' ', { kern }).glyphs[0]?.gid ?? null;
@@ -241,10 +312,22 @@
         return { space_width: spaces ? Math.max(0.0, (blockW - other) / spaces) : null };
       }
 
-      const report = !!request.report;
+      const report = !!request.report, pens = request.chars !== false;
       const results = strings.map(text => {
         if (!text) return report ? { text, width: 0, missing: [] } : { text, width: 0 };
-        const { glyphs, codePoints } = shape(rec, upper ? text.toUpperCase() : text, { kern, ligatures });
+        const own = upper ? text.toUpperCase() : text, sum = tabled(rec, own, { kern, ligatures });
+        if (sum) {
+          let total = 0;
+          const chars = pens ? [] : null, missing = [];
+          for (let i = 0; i < sum.n; i++) {
+            const gid = sum.gids[i];
+            if (chars) chars.push({ c: own[i], x: total });
+            if (report && gid === 0 && !missing.includes(own[i])) missing.push(own[i]);
+            total += (spaceWidth !== null && spaceGid !== null && gid === spaceGid) ? spaceWidth : (sum.advances[i] / rec.upem) * size * scaleFactor;
+          }
+          return { text, width: total, ...(chars ? { chars } : {}), ...(report ? { missing } : {}) };
+        }
+        const { glyphs, codePoints } = shape(rec, own, { kern, ligatures });
         let total = 0;
         const chars = [], missing = [];
         for (const g of glyphs) {
@@ -255,7 +338,7 @@
             ? spaceWidth
             : (g.advance / rec.upem) * size * scaleFactor;
         }
-        return report ? { text, width: total, chars, missing } : { text, width: total, chars };
+        return { text, width: total, ...(pens ? { chars } : {}), ...(report ? { missing } : {}) };
       });
       return report ? { results, face: faceOf(file, request) } : { results };
     }
@@ -392,10 +475,10 @@
       return rec.word;
     }
 
-    return { widths, fontMetrics, faceMetrics, wordFace, resolve };
+    return { widths, fontMetrics, faceMetrics, wordFace, resolve, face, shape, tabled };
   }
 
-  globalThis.ShapingCore = { createShaper, parseKernTable, CHARS };
+  globalThis.ShapingCore = { createShaper, parseKernTable, CHARS, PLAIN };
 
   // ── browser glue: window.Shaping ─────────────────────────────────────────
 

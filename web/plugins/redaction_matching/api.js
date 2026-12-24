@@ -1246,7 +1246,7 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 // (window.pdfMeasureWidths(box, strings) → { widths, face, lacking } or null).
 // Its widths are the font's own in the file; a name with a letter that font
 // lacks gets none, and no other font is asked.
-const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms
+const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms where every name has to be shaped
 async function measureNames(box, strings) {
   const widths = {};
   let face = null, rule = null, how = null, loosePens = false, open = null, openSide = null, pitch = 0, error = null, shaped = null, unshaped = 0;
@@ -1278,6 +1278,7 @@ async function measureNames(box, strings) {
         ligatures: false,
         space_width: manualSpace ? box.spaceWidth : null,
         report: true,
+        chars: false,              // the widths alone, not where each letter stands
       });
       shaped ||= data?.face || null;
       part.forEach((c, i) => {
