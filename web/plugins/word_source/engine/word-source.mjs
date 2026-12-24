@@ -24,7 +24,7 @@
 // has the font: { kern, openKern, ligature } as word-line.mjs takes them
 // (openKern: the pairs once ligatures are on), or null. With it a document is
 // also tried as a kerned one, which Word's own have been since 2023.
-import { WRITERS, countRuns, designWidth, inTables, layParagraph, letter, placeUnits, sameRun, shareLigature, toUnits } from './word-line.mjs';
+import { WRITERS, countRuns, designWidth, inTables, kernedIn, layParagraph, letter, placeUnits, sameRun, shareLigature, toUnits } from './word-line.mjs';
 import { COVERS, EIGHTH, LABEL as LIST, SPREAD, STEPS, onStep, blankAfter, blankBefore, cutAtDash, evened, explainRow, lettersOf, likelyTwips, pensOf, plainPens, recount, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
 
 const sum = (list, f = v => v) => list.reduce((s, v) => s + f(v), 0);
@@ -102,12 +102,13 @@ const LOOKS = [{ kern: true, ligatures: true }, { kern: true }, { ligatures: tru
 const KERNING = new Set(['word', 'word-printed', 'word-1200', 'word-printed-1200']);
 // A row as a document of that look has it: its runs with what their faces say,
 // and with the widths of a face the tables here do not have. A face nobody has
-// is set without, but by the same rule for the rest.
-export function dressed(row, look, faces) {
+// is set without, but by the same rule for the rest. mode: the document's, once it
+// is known (kernedIn).
+export function dressed(row, look, faces, mode = null) {
   if (!faces || (!look && row.glyphs.every(g => inTables(g.run)))) return row;
   const runs = new Map(), of = run => {
     if (!runs.has(run)) {
-      const f = faces(run) ?? {}, kern = look?.ligatures ? f.openKern : f.kern;
+      const f = faces(run) ?? {}, kern = kernedIn(mode, look?.ligatures ? f.openKern : f.kern);
       runs.set(run, { ...run, ...(f.advance && !inTables(run) ? { advance: f.advance } : {}), ...(look?.kern ? { kern: kern ?? (() => 0) } : {}), ...(look?.ligatures ? { ligature: f.ligature ?? (() => null) } : {}) });
     }
     return runs.get(run);
@@ -488,7 +489,7 @@ function apart(pages, edge, pitch) {
 const centred = (m, left, edges) => edges.find(e => e && Math.abs((m.left + m.end) / 2 - (left + e) / 2) < .35 && m.left > left + 1) ?? null;
 
 export function recoverPage(rows, { writer = null, margins = null, faces = null, width: pageWidth = 612, height: pageHeight = 792 } = {}) {
-  const place = margins?.place ?? null, slack = EIGHTH + (place?.slack ?? 0), ms = measured(settle(rows.map(r => dressed(r, margins?.look, faces)), place), writer, slack, margins?.edge, margins?.left);
+  const place = margins?.place ?? null, slack = EIGHTH + (place?.slack ?? 0), ms = measured(settle(rows.map(r => dressed(r, margins?.look, faces, margins?.mode)), place), writer, slack, margins?.edge, margins?.left);
   if (!ms.length) return { writer, page: null, paragraphs: [], lines: 0, exact: 0, placed: 0, letters: 0 };
   const { left, edge, narrow, pitch, wraps, mode = null } = margins ?? columnOf([ms], pageWidth);
 
@@ -879,7 +880,7 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
   const place = margins?.place ?? null, scale = place?.scale ?? 1;
   if (!WRITERS[writer]) return null;
   // (kerned or not: a face the tables here do not have brings its widths)
-  if (faces) { row = dressed(row, margins?.look ?? null, faces); [{ run }] = dressed({ glyphs: [{ run }] }, margins?.look ?? null, faces).glyphs; }
+  if (faces) { row = dressed(row, margins?.look ?? null, faces, margins?.mode); [{ run }] = dressed({ glyphs: [{ run }] }, margins?.look ?? null, faces, margins?.mode).glyphs; }
   // Behind a tab the line is laid from the tab's stop: what stands before it,
   // the number of a paragraph, moves nothing, and only the blanks after it fill
   // the line.

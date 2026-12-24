@@ -129,6 +129,13 @@ export function letter(c, run, writer) {
 // the ones Windows gives (2010 on).
 //
 // Letters of one look are set as one text, whichever session they are from.
+//
+// Before mode 15 a hyphen and the two dashes are a text of their own: nothing is
+// kerned with them, on either side (asked of Word, every letter and figure in four
+// faces: 88 pairs, none kerned; in mode 15 all of them are. A stop, a slash, an
+// apostrophe, a blank are kerned in both).
+const DASH = /[-\u2013\u2014]/;
+export const kernedIn = (mode, kern) => (!kern || mode == null || mode >= 15 ? kern : (a, b) => (DASH.test(a) || DASH.test(b) ? 0 : kern(a, b)));
 export function joinLetters(glyphs, writer) {
   const { dpi } = WRITERS[writer], plain = g => g && !g.tab && !g.ends && !g.gap && !g.unknown, beside = (g, q) => plain(g) && plain(q) && sameSetting(g.run, q.run);
   if (!glyphs.some(g => g.run?.kern || g.run?.ligature)) return glyphs;
@@ -406,7 +413,9 @@ export function layParagraph({ runs = [], align = 'left', filled = false, known 
   const profile = WRITERS[writer];
   if (!profile) return unsupported('Unknown writer.');
   let estimated = false, at = 0, glyphs = [];
-  for (const [k, run] of runs.entries()) {
+  const old = (mode ?? profile.mode) < 15;
+  for (const [k, own] of runs.entries()) {
+    const run = old && own.kern ? { ...own, kern: kernedIn(14, own.kern) } : own;
     if (!(run.sizePt > 0)) return unsupported('Check the size.');
     const letters = [...run.text];
     for (const [i, c] of letters.entries()) {
