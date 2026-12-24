@@ -366,10 +366,9 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 // Whether the writer's rule holds for this line at all, and whether the line
 // is a filled one, is asked first: is there any text that leaves the letters
 // beside the bar where they are? Rows of everyday letters as wide as the gap
-// (fillers), then a search over widths and grid positions (anyText), and in a
-// filled Word line many more rows. The texts themselves never prove the line: in
-// a long list one fits by chance, and a line laid on its word would say so of no
-// other. So what is said of a text does not depend on which others are asked.
+// (fillers), then a search over widths and grid positions (anyText).
+// The texts themselves never prove the line: in a long list one fits by chance,
+// and a line laid on its word would say so of no other. So what is said of a text does not depend on which others are asked.
 //
 //   row     a line with one bar, everything else of it read
 //   at      the first glyph behind the bar, an index into row.glyphs. 0, no
@@ -413,14 +412,12 @@ export const COVERS = 1.5;
 // one width apart, and only blanks fall between the steps. How wide the gap is
 // the page says to a quarter of a pixel, so every twentieth of a point in there
 // gets a dozen rows. The same gap always gets the same ones.
-// In a filled line a dozen can all miss where the grid cuts inside the gap: with
-// { from: 12, per: 200, tries: 120000 } come the rows after those.
-const EVERYDAY = 'eeeeetttaaaooiiinnnssshhrrddlluucmfwypgb', MORE = { from: 12, per: 200, tries: 120000 };
-function fillers(room, unit, of, size, lead, trail, whole = null, { from = 0, per = 12, tries: most = 6000 } = {}) {
+const EVERYDAY = 'eeeeetttaaaooiiinnnssshhrrddlluucmfwypgb';
+function fillers(room, unit, of, size, lead, trail, whole = null) {
   const some = [...EVERYDAY].map(of).filter(Boolean), blank = of(' '), reach = .2 + unit / 2, bins = new Map();
   let seed = 20261222;
   const roll = n => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16) % n;
-  for (let tries = 0; tries < most && some.length; tries++) {
+  for (let tries = 0; tries < 6000 && some.length; tries++) {
     const row = lead ? [blank] : [];
     let x = (lead + trail) * size(blank);
     while (x < room - reach) { const g = row.length > 1 && row.at(-1) !== blank && !roll(6) ? blank : some[roll(some.length)]; row.push(g); x += size(g); }
@@ -429,9 +426,9 @@ function fillers(room, unit, of, size, lead, trail, whole = null, { from = 0, pe
     // (kerned, a row comes out a little narrower than its letters)
     if (whole && Math.abs((x = whole(made)) - room) > reach) continue;
     const bin = Math.round((x - room) * 20), list = bins.get(bin) ?? bins.set(bin, []).get(bin);
-    if (list.length < per) list.push(made);
+    if (list.length < 12) list.push(made);
   }
-  return [...bins].sort((p, q) => Math.abs(p[0]) - Math.abs(q[0])).flatMap(([, rows]) => rows.slice(from));
+  return [...bins].sort((p, q) => Math.abs(p[0]) - Math.abs(q[0])).flatMap(([, rows]) => rows);
 }
 // The same asked outright: is there any text at all that leaves every letter
 // where it is? On a printer's grid a text leaves the letters behind it two
@@ -555,7 +552,7 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   // say it best
   const inner = a.glyphs.filter(g => g.c === ' ').length, end = set[0].glyphs.findLastIndex(g => !g.part), wider = !final && inner ? (a.seen[end] - a.seen[0] - sumOf(set[0].glyphs.slice(0, end).map(size))) / inner : more[more.length >> 1] ?? 0;
   const share = filled => (filled ? wider : 0), stretched = filled => g => size(g) + (g.c === ' ' ? share(filled) : 0);
-  const made = new Map(), madeUp = (filled, how) => { const key = `${filled} ${!!how}`; return made.get(key) ?? made.set(key, fillers(room, unit, of, stretched(filled), left.length ? 1 : 0, final ? 1 : 0, kerned && (own => ownWide(own, stretched(filled))), how)).get(key); };
+  const made = new Map(), madeUp = filled => made.get(filled) ?? made.set(filled, fillers(room, unit, of, stretched(filled), left.length ? 1 : 0, final ? 1 : 0, kerned && (own => ownWide(own, stretched(filled))))).get(filled);
   const stands = (own, way) => { const off = lay(own, way); return off != null && Math.abs(off) <= slack + SURE; };
   const holds = way => {
     // (without a grid a text leaves its width and nothing else: there the search below finds all of them)
@@ -589,8 +586,6 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   const longest = a.glyphs.length + b.glyphs.length + Math.ceil(room / (.22 * run.sizePt)), kinds = profile.pdf === 'word' && (mode ?? profile.mode) >= 15 ? [...new Set(counted.map(c => (cuts(longest, c) ? c : null)))] : [];
   let ways = kinds.flatMap(cut => how.map(filled => ({ filled, cut })).filter(holds));
   if (!ways.length && !kinds.includes(null)) ways = how.map(filled => ({ filled, cut: null })).filter(holds);
-  if (!ways.length && dpi && profile.pdf === 'word' && how.includes(true))
-    ways = (kinds.length ? kinds : [null]).map(cut => ({ filled: true, cut })).filter(way => madeUp(true, MORE).some(own => stands(own, way)));
   if (!ways.length) return null;
   const off = text => {
     const own = [...text].map(of);
