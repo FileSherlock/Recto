@@ -19,6 +19,7 @@
 // by an older Word 190 come back, 2 with a grid one per cent off
 // (recto-eval, probes/word/SOURCE.md). That is what makes it a test.
 import { justifyUnits, layoutUnits } from './word-layout.mjs';
+import { plainHolds, unknown, widthsOf } from './word-gap.mjs';
 import { WRITERS, countRuns, designWidth, gridOf, joinLetters, letter, mark, placeUnits, piecePens, printedPens, projectorOf, startsPiece, stretchPens, toUnits } from './word-line.mjs';
 
 export const EIGHTH = (.125 + .01) * .75;                 // pixels at 96 dpi, in points
@@ -364,9 +365,9 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 // filled nothing says where the text ended, and there is nothing to ask.
 //
 // Whether the writer's rule holds for this line at all, and whether the line
-// is a filled one, is asked first: is there any text that leaves the letters
-// beside the bar where they are? Rows of everyday letters as wide as the gap
-// (fillers), then a search over widths and grid positions (anyText).
+// is a filled one, is asked first: is there room for a text that leaves the
+// letters beside the bar where they are? That is calculated from the three
+// numbers a text leaves its line (hasRoom, word-gap.mjs); no text is made up for it.
 // The texts themselves never prove the line: in a long list one fits by chance,
 // and a line laid on its word would say so of no other. So what is said of a text does not depend on which others are asked.
 //
@@ -401,76 +402,31 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 // line 378 of 439, 99.7 % and 1.04 %; at a line's start 483 of 601, 99.2 % and
 // .92 %. Lines that are not filled, asked all the same: 75 of 355 pass, and the
 // hidden words fit on 45 % of those. So the paragraph has to say it first.
-const SURE = .02 * .75;                                   // room beyond a clean letter's for the made-up letters, points
+const SURE = .02 * .75;                                   // room beyond a clean letter's for the letters beside the bar, points: the page is read no better
 // Without a grid the lines of one document start up to this far from where
 // most of them do, points: the converters write them so.
 export const SPREAD = .045;
 // How far a black may stay behind what it covers, points: the detector's pixel, and a rim.
 export const COVERS = 1.5;
-// Rows of everyday letters as wide as the gap, a blank at either end that has
-// a letter beyond it and some between: a face's letters are so many steps of
-// one width apart, and only blanks fall between the steps. How wide the gap is
-// the page says to a quarter of a pixel, so every twentieth of a point in there
-// gets a dozen rows. The same gap always gets the same ones.
-const EVERYDAY = 'eeeeetttaaaooiiinnnssshhrrddlluucmfwypgb';
-function fillers(room, unit, of, size, lead, trail, whole = null) {
-  const some = [...EVERYDAY].map(of).filter(Boolean), blank = of(' '), reach = .2 + unit / 2, bins = new Map();
-  let seed = 20261222;
-  const roll = n => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16) % n;
-  for (let tries = 0; tries < 6000 && some.length; tries++) {
-    const row = lead ? [blank] : [];
-    let x = (lead + trail) * size(blank);
-    while (x < room - reach) { const g = row.length > 1 && row.at(-1) !== blank && !roll(6) ? blank : some[roll(some.length)]; row.push(g); x += size(g); }
-    if (x > room + reach) continue;
-    const made = trail ? [...row, blank] : row;
-    // (kerned, a row comes out a little narrower than its letters)
-    if (whole && Math.abs((x = whole(made)) - room) > reach) continue;
-    const bin = Math.round((x - room) * 20), list = bins.get(bin) ?? bins.set(bin, []).get(bin);
-    if (list.length < 12) list.push(made);
-  }
-  return [...bins].sort((p, q) => Math.abs(p[0]) - Math.abs(q[0])).flatMap(([, rows]) => rows);
-}
-// The same asked outright: is there any text at all that leaves every letter
-// where it is? On a printer's grid a text leaves the letters behind it two
-// things, its exact width and by how much the grid is off it there (up to a unit
-// and a half either way), and the number of its letters says where between two
-// of them the layouts meet again (every 1,024 units). So go through all three,
-// nearest the gap first, and where it nearly does, once more in finer steps:
-// a hundredth of a unit can decide which way a letter is rounded. Where the
-// writer cuts by count, every number that may be. Without a grid a text leaves
-// its width and nothing else.
-//   gap     { room, reach }: as measured, and how far around it to look, points
-//   stands  (letters, loose) => how far the letter furthest off is off, loose:
-//           the letters behind the bar may all be off alike; null: cannot be laid
-//   filled  the letters before the bar depend on the width too
-function anyText({ room, reach }, { unit, of, size, lead, trail, counts, filled, limit }, stands) {
-  const blank = of(' '), typical = of('n'), wide = room - (lead + trail) * size(blank), em = typical?.run.sizePt, near = [];
-  if (!typical) return false;
-  const between = letters => [...(lead ? [blank] : []), ...letters, ...(trail ? [blank] : [])], off = (own, loose) => Math.abs(stands(own, loose) ?? Infinity);
-  const made = (exact, n, whole) => {
-    const list = Array.from({ length: n }, (_, k) => ({ ...typical, c: '\ue000', unknown: true, a: exact / n, em: exact / n / typical.ppem, w: Math.round(1000 * exact / n / typical.ppem), b: Math.floor(whole * (k + 1) / n) - Math.floor(whole * k / n) }));
-    return list.every(g => g.b > 0) ? between(list) : null;
-  };
-  for (let step = 0; step * .02 <= reach; step++) for (const sign of step ? [1, -1] : [1]) {
-    const w = wide + sign * step * .02;
-    if (!unit) { if (w > 0 && off(between([{ ...typical, c: '\ue000', unknown: true, em: w / em, w: 1000 * w / em }])) <= limit) return true; continue; }
-    const exact = w / unit, usual = Math.max(1, Math.round(w / (.45 * em))), numbers = [usual];
-    if (exact < 2) continue;
-    for (let d = 1; d < (counts ? 40 : 4); d++) for (const n of [usual - d, usual + d]) if (n > 0 && w / n > .22 * em && w / n < em) numbers.push(n);
-    // (how many letters there are, and how they are rounded, moves what stands behind them by a unit or so, all of it alike)
-    const first = made(exact, usual, Math.round(exact));
-    if (first && off(first, true) > limit + 1.1 * unit) { if (filled) continue; return false; }
-    for (const n of numbers) for (let whole = Math.ceil(exact - 1.5); whole <= exact + 1.5; whole++) {
-      const own = made(exact, n, whole), far = own ? off(own) : Infinity;
-      if (far <= limit) return true;
-      if (far <= limit + 1.1 * unit) near.push([far, exact, n, whole]);
-    }
-  }
-  for (const [, exact, n, whole] of near.sort((p, q) => p[0] - q[0]).slice(0, 16)) for (let k = 1; k < 9; k++) for (const sign of [1, -1]) {
-    const own = made(exact + sign * k * .01, n, whole);
-    if (own && off(own) <= limit) return true;
-  }
-  return false;
+// How often a hidden text has which letters: small ones about in this proportion,
+// and to 160 of them 23 capitals and 4 stops.
+const EVERYDAY = 'eeeeetttaaaooiiinnnssshhrrddlluucmfwypgb', LETTERS = [[EVERYDAY.repeat(4), 1], ['ABCDEFGHIJKLMNOPRSTUVWY', 1], [".,-'", 1]];
+// How often it has no blank inside, one, two; how many letters more or fewer
+// than its width says; how wide a letter is on average, ems.
+const BLANKS = [.4, .4, .2], COUNTS = [[0, .2], [-1, .17], [1, .17], [2, .12], [-2, .12], [3, .07], [-3, .07], [4, .04], [-4, .04]], LETTER = .45;
+// The least room for a text at which its line is one to measure by, points: with less,
+// one text in some thousands has the width the letters ask for. Distiller's spacing jumps
+// with a single unit, so some roundings hold by luck in any line, and at a line's end only
+// the letters on one side say no: there it takes more (chosen on a third of 955 filled
+// lines, by how many hold whose edge is wrong; the other two thirds agree).
+const ROOM = .0003, LUCK = { inside: .003, end: .008 };
+// The units a text of so many letters, `ideal` wide, may have on the grid, and how
+// likely each is: every letter is rounded by up to half a unit.
+function roundings(ideal, letters) {
+  const list = [];
+  for (let v = Math.ceil(ideal - 3); v <= ideal + 3; v++) list.push([v, Math.exp(-((v - ideal) ** 2) / (.18 * letters + .2))]);
+  const all = sumOf(list.map(([, f]) => f));
+  return list.map(([v, f]) => [v, f / all]).filter(([, f]) => f >= .02).sort((p, q) => q[1] - p[1]);
 }
 export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, margin = 0, mode = null, slack = EIGHTH, broken = 1, counted = [], black = null, justified = false }) {
   const profile = WRITERS[writer], { dpi } = profile, left = row.glyphs.slice(0, at), right = row.glyphs.slice(at), unit = dpi ? 72 / dpi : 0;
@@ -531,7 +487,8 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
       if (s.length < glyphs.length) s.push(glyphs.at(-1).b);
       if (s.some((v, i) => !(v > 0) && !glyphs[i].part)) continue;
       const state = {}, tries = [worst(glyphs, seen, s, u, state, loose)];
-      if (profile.pdf === 'distiller' && state.first && Math.abs(tries[0]) > slack) for (const step of [-.1, .1]) tries.push(worst(glyphs, seen, s, u, { previous: { tc: state.first.tc + step, tw: 0, n: 2 } }, loose));
+      // (a single step moves the last of 63 letters by .08 pt: a line made to ask has to be that close)
+      if (profile.pdf === 'distiller' && state.first && Math.abs(tries[0]) > slack && !(own.unknown && Math.abs(tries[0]) > limit + .1)) for (const step of [-.1, .1]) tries.push(worst(glyphs, seen, s, u, { previous: { tc: state.first.tc + step, tw: 0, n: 2 } }, loose));
       for (const t of tries) if (best == null || Math.abs(t) < Math.abs(best)) best = t;
       if (Math.abs(best) <= slack) break;
     }
@@ -552,16 +509,46 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   // say it best
   const inner = a.glyphs.filter(g => g.c === ' ').length, end = set[0].glyphs.findLastIndex(g => !g.part), wider = !final && inner ? (a.seen[end] - a.seen[0] - sumOf(set[0].glyphs.slice(0, end).map(size))) / inner : more[more.length >> 1] ?? 0;
   const share = filled => (filled ? wider : 0), stretched = filled => g => size(g) + (g.c === ' ' ? share(filled) : 0);
-  const made = new Map(), madeUp = filled => made.get(filled) ?? made.set(filled, fillers(room, unit, of, stretched(filled), left.length ? 1 : 0, final ? 1 : 0, kerned && (own => ownWide(own, stretched(filled))))).get(filled);
-  const stands = (own, way) => { const off = lay(own, way); return off != null && Math.abs(off) <= slack + SURE; };
-  const holds = way => {
-    // (without a grid a text leaves its width and nothing else: there the search below finds all of them)
-    if (dpi && madeUp(way.filled).some(own => stands(own, way))) return true;
-    // (Distiller's own rounding is not known well enough: of 26 lines more that
-    // stood so in the archive the hidden word fitted on 19)
-    if (profile.pdf === 'distiller') return false;
-    return anyText({ room, reach: final ? .4 : .7 }, { unit, of, size: stretched(way.filled), lead: left.length ? 1 : 0, trail: final ? 1 : 0, filled: way.filled, limit: slack + SURE, counts: !!way.cut },
-      (own, loose) => lay(own, way, loose));
+  const limit = slack + SURE;
+  const holds = way => (dpi ? hasRoom(way) : plainHolds({ before: set[0], after: set[1], starts: [from - (left.length ? slack : SPREAD), from + (left.length ? slack : SPREAD)], edge: way.filled ? edge : null, limit, wide: plainWidth }));
+  // Is there room for a text on the grid? It leaves its line its width, how it is
+  // rounded and how many letters it has (word-gap.mjs). Go through them in even steps from
+  // the gap's own width on, lay the line with each, and add up the widths with which
+  // every letter in sight stands where it was seen: each counts for as much as rows of
+  // letters have it. At a line's end nothing stands behind that a rounding could move, but
+  // Distiller spaces the letters before the bar by the hidden ones too.
+  const hasRoom = way => {
+    const like = of('n'), em = run.sizePt, space = stretched(way.filled)(blank), sides = (left.length ? 1 : 0) + (final ? 1 : 0), distilled = profile.pdf === 'distiller', moves = final || distilled, least = distilled ? (final ? LUCK.inside : LUCK.end) : ROOM, step = moves ? .02 : .005;
+    if (!like) return false;
+    const often = widthsOf(LETTERS.flatMap(([set, f]) => [...set].flatMap(c => (of(c) ? [[of(c).em, f]] : []))), [run.family, !!run.bold, !!run.italic, writer].join('|'));
+    const share = w => often((w - step / 2) / em, (w + step / 2) / em) * em;
+    let near = [];
+    for (let k = 0; k * step <= (final ? .5 : .7); k++) for (const sign of k ? [1, -1] : [1]) for (const [inner, part] of way.filled ? BLANKS.entries() : [[0, 1]]) {
+      // (in a line that is not filled a blank more in the text is only so much more width)
+      const wide = room + sign * k * step - (sides + inner) * space, worth = wide < .15 * em ? 0 : way.filled ? part * share(wide) : sumOf(BLANKS.map((part, j) => part * share(wide - j * space)));
+      if (worth >= least / 4) near.push({ wide, inner, worth, usual: Math.max(1, Math.round(wide / (LETTER * em))), ideal: wide / unit, off: Infinity });
+    }
+    const laid = ({ ideal, inner }, count, whole, loose = false) => {
+      const own = count > 0 && unknown(count, ideal, whole, like);
+      if (!own) return Infinity;
+      for (let j = inner; j > 0; j--) own.splice(Math.round(count * j / (inner + 1)), 0, blank);
+      return Math.abs(lay(Object.assign([...(left.length ? [blank] : []), ...own, ...(final ? [blank] : [])], { unknown: true }), way, loose) ?? Infinity);
+    };
+    let sum = 0, open = 1;                                          // open: how much of the counts is still to come
+    for (const [more, f] of moves ? COUNTS : [[0, 1]]) {
+      if (sum + open * sumOf(near.map(w => w.worth)) < least) return false;
+      open -= f;
+      for (const w of near) {
+        // (how it is rounded moves what stands behind it by some units, all of it alike)
+        if (!more && laid(w, w.usual, Math.round(w.ideal), true) > limit + 1.5 * unit) continue;
+        w.wholes ??= moves ? roundings(w.ideal, w.usual) : [[Math.round(w.ideal), 1]];
+        for (const [whole, g] of w.wholes) { const off = laid(w, w.usual + more, whole); w.off = Math.min(w.off, off); if (off <= limit) sum += w.worth * f * g; }
+        if (sum >= least) return true;
+      }
+      // (a letter more or less moves a step of the grid, and where the layouts meet: two units)
+      near = near.filter(w => w.off <= limit + 2 * unit);
+    }
+    return false;
   };
   const reaches = final && edge != null && Math.abs(right.at(-1).x + size(final) - edge) < 1.2;
   // a line whose blanks are as the font has them is not filled, whatever its

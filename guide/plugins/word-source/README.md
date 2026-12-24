@@ -78,7 +78,7 @@ comes with the blanks around it. → `{ writer, filled, far, slack, offs }`, pag
 pixels: per text by how much the letter furthest off is off (+ too wide), which
 is a fit up to the slack. Or null: no writer found, a second bar or an unread
 letter in the line, or a line the writer's rule does not hold for. That is asked
-first: is there any text at all that leaves every letter where it is? The OCR tool
+first: is there room for a text that leaves every letter where it is? It is calculated, with no made-up texts. The OCR tool
 asks it where a page has no browser's rule (`ocrMeasureWidths`).
 
 **A hidden text has a width only between two places that are known.** Letters are one
@@ -135,7 +135,7 @@ reason a document was left alone.
 | `word-pages.js` | Pure functions, no DOM (`WordPages`): boxes → rows for the engine, recovered lines → letter positions, a recovered page → Frame text, stories → the Word file's paragraphs |
 | `word-source.js` | The adapter: listens, asks, draws, the bar, undo, the download (`WordSource`) |
 | `desk.mjs`, `worker.mjs` | The engine behind one function that answers messages; the worker around it. Without Workers the page asks the same function directly |
-| `engine/` | `word-source.mjs`, `word-rows.mjs`, `word-line.mjs`, `distiller-line.mjs`, `word-layout.mjs`, `word-tables.mjs`, `word-docx.mjs`, verbatim from tol0 |
+| `engine/` | `word-source.mjs`, `word-rows.mjs`, `word-gap.mjs`, `word-line.mjs`, `distiller-line.mjs`, `word-layout.mjs`, `word-tables.mjs`, `word-docx.mjs`, verbatim from tol0 |
 
 How Word lays a line, how a page is asked for it, and what was measured:
 recto-eval, `probes/word/SOURCE.md`; where it breaks a justified one: `BREAKS.md` there.
