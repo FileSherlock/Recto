@@ -342,7 +342,8 @@
       Doc.pageImageRect(pageNum).catch(() => null),
       Doc.pageSize(pageNum),
     ]);
-    const ptPerPx = 72 / 96;
+    // A standalone image keeps its native pixels and is saved at Letter width.
+    const ptPerPx = 1 / GEO.docPxPerPt();
     const ref = imgRect || [0, 0, size.width * ptPerPx, size.height * ptPerPx];
     const sx = (ref[2] - ref[0]) / Math.max(1, size.width);
     const sy = (ref[3] - ref[1]) / Math.max(1, size.height);

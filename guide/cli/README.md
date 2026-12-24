@@ -56,7 +56,15 @@ On an error, stdout carries `{ "ok": false, "error": { "code", "message" } }`. T
 - `READ_ERROR`
 - `NOT_PDF`
 - `PASSWORD`
+- `PAGE_ERROR` when a page cannot be analyzed. The command stops and identifies the page number.
+- `BATCH_ERROR` when directory triage cannot check one or more PDFs.
 - `INTERNAL` (set `RECTO_DEBUG=1` for the stack on stderr)
+
+Directory triage finishes the other PDFs and keeps each outcome in `results[]`.
+Check `ok` before using `summary.overall`. Any failed file sets `ok` to `false` and
+returns exit code 1, even when a successful file reaches the `--fail-on` threshold.
+`summary.failedFiles` counts failures. The overall severity covers successful
+files only and is `null` when every PDF failed.
 
 ## Output
 
@@ -121,6 +129,8 @@ The `audit` output has these top-level fields:
 - **`fixes`**: one `{ code, severity, fix }` per finding code, worst first. This is the to-do list.
 - **`fonts`**: `[{ name, embedded, subset, alphabet, residue }]`.
 - **`wordlists`**: `{ files, entries, tested }`, or `null`.
+
+Neighbour text and anchors exclude other redaction marks, white-out and off-page text.
 
 Each object in `bars` has these fields:
 

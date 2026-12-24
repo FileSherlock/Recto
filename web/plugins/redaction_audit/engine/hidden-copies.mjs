@@ -49,22 +49,30 @@ export function unseenWords(texts, words) {
 }
 
 /** Characters a later, opaque, light shape covers: white-out. A dark one is a bar. */
-export function coveredText(walk) {
+export function coveredText(walk, obscured) {
   const covers = walk.fills.filter(f => f.cover && f.alpha >= 0.99 && f.lum > 0.25);
   if (!covers.length) return 0;
   const key = g => `${g.c}|${Math.round(g.x)}|${Math.round(g.y)}`;
   const hidden = [], shown = new Set();
   for (const g of walk.glyphs) {
-    if ((g.mode !== 'fill' && g.mode !== 'stroke') || g.alpha < 0.1 || isSpace(g.c)) continue;
     const [x, y] = centerOf(g);
-    if (covers.some(f => f.seq > g.seq && within(f.cover, x, y))) hidden.push(g); else shown.add(key(g));
+    const covered = covers.some(f => f.seq > g.seq && within(f.cover, x, y));
+    // Exclude even a single covered character from neighbouring text and
+    // anchors, independently of the minimum count for a document finding.
+    if (covered) obscured?.add(g);
+    if ((g.mode !== 'fill' && g.mode !== 'stroke') || g.alpha < 0.1 || isSpace(g.c)) continue;
+    if (covered) hidden.push(g); else shown.add(key(g));
   }
   return hidden.filter(g => !shown.has(key(g))).length;      // drawn again on top: seen after all
 }
 
 /** Characters outside the part of the page a viewer shows. */
-export function offPageText(walk) {
-  return walk.glyphs.filter(g => (g.mode === 'fill' || g.mode === 'stroke') && !isSpace(g.c) && !within(walk.bounds, ...centerOf(g), 1)).length;
+export function offPageText(walk, obscured) {
+  return walk.glyphs.filter(g => {
+    if (within(walk.bounds, ...centerOf(g), 1)) return false;
+    obscured?.add(g);
+    return (g.mode === 'fill' || g.mode === 'stroke') && !isSpace(g.c);
+  }).length;
 }
 
 /** The titles of the bookmarks. */

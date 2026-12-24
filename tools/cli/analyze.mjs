@@ -5,7 +5,7 @@
 import { collectFonts, alphabetOf, fontKey, docInfo, xmpInfo, subjectTexts, revisionMarkers, annotations, formFields,
          attachments, scripts, layers, thumbnails, structureText, orphans } from './pdf-objects.mjs';
 import { walkPage, pageKind } from './page-walk.mjs';
-import { finding } from './findings.mjs';
+import { finding, rank } from './findings.mjs';
 import { redactorSignals, redactorTool } from './redactor.mjs';
 import { addWords, coveredText, offPageText, bookmarkTitles, inlineTexts, unseenWords } from './hidden-copies.mjs';
 import { encodedLines, encodedCopy } from './encoded-text.mjs';
@@ -140,7 +140,8 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
         }
         encoded.set(number, encodedLines(walk.glyphs));
         addWords(words, walk.glyphs);
-        const under = coveredText(walk), off = offPageText(walk);
+        const obscured = onPage && selected.has(number) ? new Set() : null;
+        const under = coveredText(walk, obscured), off = offPageText(walk, obscured);
         if (under >= 3) covered.set(number, under);
         if (off >= 3) offPage.set(number, off);
         const kind = pageKind(walk);
@@ -148,10 +149,6 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
         if (kind.startsWith('scan') && hasInvisible) ocrPages++;
         if (selected.has(number)) {
           const [bx, by] = walk.bounds;
-          perPage.push({
-            number, kind, glyphs: walk.glyphs.length, width: round(walk.width), height: round(walk.height),
-            ...((bx || by) ? { origin: [round(bx), round(by)] } : {}),
-          });
           if (onPage) {
             const t = page.getTransform();
             const toPage = (x, y) => [t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]];
@@ -165,12 +162,18 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
             const redactAnnots = annots.filter(a => a.page === number && a.subtype === 'Redact').flatMap(boxesOf);
             const linkAnnots = annots.filter(a => a.page === number && a.subtype === 'Link' && a.uriLength > 0)
               .flatMap(a => boxesOf(a).map(rect => ({ rect, uriLength: a.uriLength, mailto: a.mailto })));
-            onPage({ number, page, walk, kind, redactAnnots, linkAnnots, fonts: fontIndex });
+            onPage({ number, page, walk, kind, redactAnnots, linkAnnots, fonts: fontIndex, obscured });
           }
+          perPage.push({
+            number, kind, glyphs: walk.glyphs.length, width: round(walk.width), height: round(walk.height),
+            ...((bx || by) ? { origin: [round(bx), round(by)] } : {}),
+          });
         }
       } catch (e) {
         if (e instanceof CliError) throw e;
-        perPage.push({ number, error: String(e?.message || e) });
+        // A partial audit cannot clear a release. Avoid quoting PDF content
+        // that an engine exception might include in its message.
+        throw new CliError('PAGE_ERROR', `could not analyze page ${number}`);
       } finally {
         page?.destroy();
       }
@@ -245,6 +248,7 @@ export function analyzeDocument({ mupdf, hb = null, bytes, pages = null, lang = 
     const js = scripts(doc);
     if (js) add('JAVASCRIPT', { count: js });
     if (ocrPages) add('OCR_LAYER', { pages: ocrPages });
+    findings.sort((a, b) => rank(a.severity) - rank(b.severity));
 
     const fontSizes = [...sizes.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([sizePt, glyphs]) => ({ sizePt, glyphs }));
     const gridShare = gridSamples ? gridHits / gridSamples : 0;

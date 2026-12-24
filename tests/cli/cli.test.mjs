@@ -54,6 +54,35 @@ test('--fail-on: exit 3 at or above the threshold, 0 below it', () => {
   assert.equal(run('profile', file('incrementalRedaction'), '--fail-on', 'medium').code, 3);
 });
 
+test('profile ranks covered text ahead of the earlier revision and enforces the higher severity', () => {
+  const r = run('profile', file('incrementalWhiteOut'), '--fail-on', 'high');
+  assert.equal(r.code, 3);
+  assert.equal(r.json.findings[0].code, 'COVERED_TEXT');
+  assert.ok(r.json.findings.some(f => f.code === 'PRIOR_REVISIONS'));
+});
+
+test('a light label cannot downgrade covered text to a design element', () => {
+  const r = run('audit', file('labelledBar'), '--no-wordlist', '--fail-on', 'critical');
+  assert.equal(r.code, 3);
+  assert.equal(r.json.summary.overall, 'critical');
+  assert.equal(r.json.bars[0].risk, 'critical');
+  assert.equal(r.json.bars[0].findings[0].code, 'TEXT_UNDER_BAR');
+  assert.equal(r.json.bars[0].design, undefined);
+  const design = run('audit', file('designOnly'), '--no-wordlist', '--fail-on', 'critical');
+  assert.equal(design.code, 0);
+  assert.equal(design.json.bars[0].design, true);
+  assert.equal(design.json.bars[0].risk, 'info');
+});
+
+test('neighbouring redaction marks and white-out do not leak through --text', () => {
+  for (const name of ['neighbouringMarks', 'adjacentWhiteOut']) {
+    const r = run('audit', file(name), '--text', '--no-wordlist');
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /Here/);
+    for (const word of fx.SECRETS) assert.equal(r.stdout.includes(word), false);
+  }
+});
+
 test('errors: a JSON error object and exit 1 (2 for usage)', () => {
   const missing = run('audit', path.join(dir, 'nope.pdf'));
   assert.equal(missing.code, 1);
@@ -61,6 +90,7 @@ test('errors: a JSON error object and exit 1 (2 for usage)', () => {
   const text = path.join(dir, 'note.pdf');
   fs.writeFileSync(text, 'not a pdf at all');
   assert.equal(run('profile', text).json.error.code, 'NOT_PDF');
+  fs.unlinkSync(text);
   for (const args of [['audit'], ['frobnicate'], ['audit', file('cleanRedaction'), '--lang', 'fr'],
                       ['audit', file('cleanRedaction'), '--fail-on', 'bogus'], ['audit', file('cleanRedaction'), '--pages', 'x']]) {
     const r = run(...args);
@@ -95,6 +125,39 @@ test('schema: every finding code, the fields of all commands', async () => {
   for (const f of r.json.findings) assert.ok(r.json.severities.includes(f.severity) && f.title && 'fix' in f, f.code);
   assert.equal(run('schema', 'audit').json.profile, undefined);
   assert.ok(run('schema', 'triage').json.triage);
+});
+
+test('triage counts invisible OCR as selectable text under a bar', () => {
+  const f = file('scanWithOcr');
+  const r = run('triage', f, '--fail-on', 'critical');
+  assert.equal(r.code, 3);
+  assert.equal(r.json.summary.textUnderBar, true);
+  assert.equal(r.json.summary.vulnerable, true);
+  assert.equal(r.json.counts.textUnderBars, 2);
+  assert.match(run('triage', f, '--text').stdout, /VULNERABLE/);
+});
+
+test('triage fails incomplete directories and preserves successful reports', t => {
+  const batch = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-batch-'));
+  t.after(() => fs.rmSync(batch, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(batch, 'bad.pdf'), 'not a PDF');
+  const failed = run('triage', batch, '--fail-on', 'high');
+  assert.equal(failed.code, 1);
+  assert.equal(failed.json.ok, false);
+  assert.equal(failed.json.error.code, 'BATCH_ERROR');
+  assert.equal(failed.json.results[0].error.code, 'NOT_PDF');
+  assert.equal(failed.json.summary.overall, null);
+  fs.copyFileSync(file('scanWithOcr'), path.join(batch, 'good.pdf'));
+  const mixed = run('triage', batch, '--fail-on', 'high');
+  assert.equal(mixed.code, 1);
+  assert.equal(mixed.json.ok, false);
+  assert.equal(mixed.json.summary.overall, 'critical');
+  assert.equal(mixed.json.summary.failedFiles, 1);
+  assert.equal(mixed.json.summary.textUnderBarFiles, 1);
+  assert.equal(mixed.json.results.length, 2);
+  const text = run('triage', batch, '--text');
+  assert.equal(text.code, 1);
+  assert.match(text.stdout, /could not check 1 of 2/);
 });
 
 test('triage: single PDF and recursive directory batch mode without reading text', () => {

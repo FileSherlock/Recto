@@ -2,6 +2,11 @@
 
 Edits real embedded PDF text lines in place, writes newly added text boxes and page operations (rotate 90°, delete page) into the PDF content stream in a dedicated MuPDF WebAssembly worker, and saves clean single-revision PDFs (`Ctrl+S`).
 
+When a page has edits and redactions, the writer first applies the edits and adds
+the new text boxes. It then reads the updated page and redacts the marked areas
+before saving. Standalone images retain their aspect ratio on a 612-point-wide
+PDF page. Mark positions scale with the original image dimensions.
+
 | File | Role |
 |---|---|
 | `web/plugins/pdf_editor/engine/pdf-writer.mjs` | Pure-JS PDF writer (`editPdf`): surgical glyph removal (`applyRedactions(false, 2, 0, 0)`), vector text writing, three leak-free redaction modes, page rotation/deletion, link/thumbnail cleanup and `subsetFonts()` |

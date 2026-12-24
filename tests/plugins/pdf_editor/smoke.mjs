@@ -1,8 +1,30 @@
 // pdf_editor + redact_tool end-to-end check in the browser smoke test.
 
 export async function exercise(page, doc, note) {
-  if (doc.name !== 'vector') return;
   if (!await page.$('#pe-save-btn')) return;
+  if (doc.name === 'image-png') {
+    const output = await page.evaluate(async () => {
+      if (!window.RedactTool) return null;
+      const { width, height } = await Doc.pageSize(1);
+      const mark = RedactTool.addMark(1, { x: width / 2, y: height / 2, w: 50, h: 20 }, 'line_end');
+      try { return Array.from(await PDFEditor.buildPdfBytes()); }
+      finally { RedactTool.removeMark(mark.id); }
+    });
+    if (!output) return;
+    const { mupdf } = await import('../../cli/fixtures.mjs');
+    const { walkPage } = await import('../../../tools/cli/page-walk.mjs');
+    const pdf = new mupdf.PDFDocument(Uint8Array.from(output));
+    const savedPage = pdf.loadPage(0);
+    try {
+      const { width, height, fills } = walkPage(mupdf, savedPage);
+      const atCentre = fills.some(({ rect, lum }) => rect && lum === 0 &&
+        Math.abs(rect[0] - width / 2) < 0.5 && Math.abs(rect[1] - height / 2) < 0.01);
+      if (!atCentre) throw new Error('pdf_editor: image mark moved on export');
+      note.push('image mark in place');
+    } finally { savedPage.destroy(); pdf.destroy(); }
+    return;
+  }
+  if (doc.name !== 'vector') return;
 
   // a line opened in Edit mode and left as it was is no change, and the page
   // stays where it is; put down, the mode leaves the text layer's switch alone

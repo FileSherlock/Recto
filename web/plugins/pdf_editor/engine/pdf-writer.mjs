@@ -328,6 +328,7 @@ export async function editPdf({
     doc = new mupdf.PDFDocument(data);
   }
 
+  const fontCache = new Map();
   try {
     const {
       redactions = [],
@@ -338,40 +339,49 @@ export async function editPdf({
       sanitize = false,
     } = operations;
 
-    // Cache embedded font objects per PDFDocument
-    const muFontCache = new Map();
-    const pdfFontRefCache = new Map();
-    let fontSeq = 1;
-
+    // Font objects belong to the document. Resource names belong to each page.
     async function loadWriterFont(specOpts) {
       const spec = resolveFontSpec(fontCatalogue, specOpts);
-      if (!muFontCache.has(spec.file)) {
+      if (!fontCache.has(spec.file)) {
         const fontBytes = await loadFontBytes(spec);
-        muFontCache.set(spec.file, new mupdf.Font(spec.family, fontBytes));
+        const muFont = new mupdf.Font(spec.family, fontBytes);
+        try {
+          fontCache.set(spec.file, { muFont, ref: doc.addFont(muFont), spec });
+        } catch (err) {
+          muFont.destroy();
+          throw err;
+        }
       }
-      const muFont = muFontCache.get(spec.file);
-      if (!pdfFontRefCache.has(spec.file)) {
-        pdfFontRefCache.set(spec.file, { resName: `FRecto${fontSeq++}`, ref: doc.addFont(muFont) });
-      }
-      const { resName, ref } = pdfFontRefCache.get(spec.file);
-      return { resName, ref, muFont, spec };
+      return fontCache.get(spec.file);
     }
 
     function bindFontsToPage(pageObj, usedFonts) {
       if (!usedFonts.size) return;
       let res = pageObj.get('Resources');
-      if (isNull(res) || !res.isDictionary()) {
-        const inh = pageObj.getInheritable('Resources');
-        res = doc.newDictionary();
-        if (!isNull(inh) && inh.isDictionary()) inh.forEach((v, k) => res.put(k, v));
-        pageObj.put('Resources', res);
+      let fontDict;
+      try {
+        if (!res.isDictionary()) {
+          res.destroy();
+          res = doc.newDictionary();
+          const inh = pageObj.getInheritable('Resources');
+          try {
+            if (inh.isDictionary()) inh.forEach((v, k) => {
+              try { res.put(k, v); } finally { v.destroy(); }
+            });
+          } finally { inh.destroy(); }
+          pageObj.put('Resources', res);
+        }
+        fontDict = res.get('Font');
+        if (!fontDict.isDictionary()) {
+          fontDict.destroy();
+          fontDict = doc.newDictionary();
+          res.put('Font', fontDict);
+        }
+        for (const [ref, resName] of usedFonts) fontDict.put(resName, ref);
+      } finally {
+        fontDict?.destroy();
+        res.destroy();
       }
-      let fontDict = res.get('Font');
-      if (isNull(fontDict) || !fontDict.isDictionary()) {
-        fontDict = doc.newDictionary();
-        res.put('Font', fontDict);
-      }
-      for (const [resName, ref] of usedFonts) fontDict.put(resName, ref);
     }
 
     const pageCount = doc.countPages();
@@ -384,11 +394,24 @@ export async function editPdf({
     for (const e of textEdits) if (e.page >= 1 && e.page <= pageCount) bucket(e.page).textEdits.push(e);
     for (const b of addedBoxes) if (b.page >= 1 && b.page <= pageCount) bucket(b.page).addedBoxes.push(b);
 
-    let anyRedaction = redactions.length > 0;
+    const anyRedaction = redactions.length > 0;
 
     for (const [pageNum, items] of byPage) {
       const pageIdx = pageNum - 1;
       const pageObj = doc.findPage(pageIdx);
+      try {
+        // Redact the finished page. In particular a formatting change rewrites
+        // an entire span, which must never be appended over a finished bar.
+        if (items.textEdits.length || items.addedBoxes.length)
+          await writePage(pageIdx, pageObj, { ...items, redactions: [] });
+        if (items.redactions.length)
+          await writePage(pageIdx, pageObj, { redactions: items.redactions, textEdits: [], addedBoxes: [] });
+      } finally {
+        pageObj.destroy();
+      }
+    }
+
+    async function writePage(pageIdx, pageObj, items) {
       let page = doc.loadPage(pageIdx);
       let walk, transform, invT;
       try {
@@ -403,10 +426,22 @@ export async function editPdf({
       const eraseRects = [];
       const linkScrubRects = [];
       const usedFonts = new Map();
+      let fontSeq = 1;
       const ensurePageFont = async opts => {
         const f = await loadWriterFont(opts);
-        usedFonts.set(f.resName, f.ref);
-        return f;
+        if (!usedFonts.has(f.ref)) {
+          // An earlier save or an inherited resource may already use FRecto1.
+          const resources = pageObj.getInheritable('Resources');
+          try {
+            for (;;) {
+              const name = `FRecto${fontSeq++}`;
+              const existing = resources.isDictionary() && resources.get('Font', name);
+              if (!existing || existing.isNull()) { usedFonts.set(f.ref, name); break; }
+              existing.destroy();
+            }
+          } finally { resources.destroy(); }
+        }
+        return { ...f, resName: usedFonts.get(f.ref) };
       };
       let streamOut = '';
 
@@ -437,8 +472,9 @@ export async function editPdf({
         const tailEndX = tailGlyphs.length ? Math.max(...tailGlyphs.map(g => g.x + g.adv)) : x1;
 
         if (mode === 'line_end') {
-          const barX0 = Math.max(bx0 + 1, x0 - 0.37);
-          const barX1 = Math.min(bx1 - 12, Math.max(x1 + 2, tailEndX + 2, walk.rightMargin + 2));
+          const barX0 = Math.max(bx0, x0 - 0.37);
+          // Only the estimated margin is inset. Never trim a selection or its tail.
+          const barX1 = Math.min(bx1, Math.max(x1 + 2, tailEndX + 2, Math.min(bx1 - 12, walk.rightMargin + 2)));
           eraseRects.push([barX0, y0 - 0.5, barX1, y1 + 0.5]);
           linkScrubRects.push([barX0, y0 - 1, barX1, y1 + 1]);
           barRectsToDraw.push([barX0, y0, barX1, y1]);
@@ -606,7 +642,10 @@ export async function editPdf({
       page = doc.loadPage(pageIdx);
       try {
         if (eraseRects.length) {
-          for (const r of eraseRects) page.createAnnotation('Redact').setRect(r);
+          for (const r of eraseRects) {
+            const mark = page.createAnnotation('Redact');
+            try { mark.setRect(r); } finally { mark.destroy(); }
+          }
           page.applyRedactions(false, 2, 0, 0);
         } else if (streamOut) {
           page.applyRedactions(false, 0, 0, 0);
@@ -694,6 +733,7 @@ export async function editPdf({
       buf.destroy();
     }
   } finally {
+    for (const { muFont, ref } of fontCache.values()) { ref.destroy(); muFont.destroy(); }
     doc.destroy();
   }
 }

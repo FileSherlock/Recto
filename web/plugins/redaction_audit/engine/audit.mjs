@@ -409,17 +409,17 @@ function calibrate(walk, key, size, widths, kern = null) {
 
 // ── one bar ─────────────────────────────────────────────────────────────────
 
+function inTextBand(g, y0, y1) {
+  if (!g.horizontal || g.mode === 'clip') return false;
+  const t = g.y - 0.78 * g.size, b = g.y + 0.22 * g.size;
+  return Math.min(b, y1) - Math.max(t, y0) >= 0.5 * Math.min(b - t, y1 - y0);
+}
+
 function analyzeBar(bar, ctx) {
   const { walk, kind, lang } = ctx;
   const [x0, y0, x1, y1] = bar.rect;
   const h = y1 - y0;
   const scanPage = kind.startsWith('scan');
-  const extent = g => [g.y - 0.78 * g.size, g.y + 0.22 * g.size];
-  const inBand = g => {
-    if (!g.horizontal || g.mode === 'clip') return false;
-    const [t, b] = extent(g);
-    return Math.min(b, y1) - Math.max(t, y0) >= 0.5 * Math.min(b - t, h);
-  };
   const center = g => g.x + g.adv / 2;
   const inside = g => center(g) > x0 + 0.3 && center(g) < x1 - 0.3;
   const coverSeq = g => { let s = -Infinity; for (const p of bar.pieces) if (center(g) >= p.rect[0] - 0.3 && center(g) <= p.rect[2] + 0.3) s = Math.max(s, p.seq); return s; };
@@ -427,7 +427,7 @@ function analyzeBar(bar, ctx) {
   // glyphs within the bar: painted before it, invisible, or dark text painted
   // on it (as unreadable to the eye as it is readable to a copy) are hidden;
   // light text on it is a label, or the bar is a design element
-  const band = walk.glyphs.filter(inBand);
+  const band = walk.glyphs.filter(g => inTextBand(g, y0, y1));
   const hidden = [], overlay = [];
   let onBar = 0;
   for (const g of band) {
@@ -450,32 +450,43 @@ function analyzeBar(bar, ctx) {
     else overlay.push(g);
   }
   const hiddenText = hidden.length ? { characters: hidden.length, invisible: hidden.filter(g => g.mode === 'invisible').length, onBar } : null;
-  const overlayText = overlay.map(g => g.c).join('');
-  const design = overlayText.length >= 3 && !LABEL.test(overlayText) && overlay.every(g => g.lum >= 0.6);
+  // A glyph can be an apparent label or neighbour here and still be hidden
+  // by a different mark. Check every mark, including unapplied annotations,
+  // even when the two bars do not share enough of a row to block measurement.
+  const others = (ctx.pageBars || []).filter(ob => ob !== bar);
+  const visible = g => {
+    if (ctx.obscured?.has(g)) return false;
+    const [cx, cy] = centerOf(g);
+    return !others.some(({ rect: [l, t, r, b] }) =>
+      cx >= l && cx <= r && ((cy >= t && cy <= b) || inTextBand(g, t, b)));
+  };
+  const overlayText = overlay.filter(visible).map(g => g.c).join('');
 
   // clickable /Link annotations (/URI, e.g. mailto:) left over the bar
   const overLinks = (ctx.linkAnnots || []).filter(l => overlapShare(bar.rect, l.rect) >= 0.25);
-  const linkUnderBar = !design && overLinks.length
+  const linkUnderBar = overLinks.length
     ? { count: overLinks.length, uriLength: Math.max(...overLinks.map(l => l.uriLength)), mailto: overLinks.some(l => l.mailto) }
     : null;
+  const design = !hiddenText && !bar.printUnder && !linkUnderBar &&
+    overlayText.length >= 3 && !LABEL.test(overlayText) && overlay.every(g => g.lum >= 0.6);
 
   // sibling bars on the same row block neighbour search across them
-  const siblings = (ctx.pageBars || []).filter(ob => ob !== bar && ob.source !== 'redact_annotation'
-    && Math.min(ob.rect[3], y1) - Math.max(ob.rect[1], y0) >= 0.45 * Math.min(ob.rect[3] - ob.rect[1], h));
+  const siblings = others.filter(ob =>
+    Math.min(ob.rect[3], y1) - Math.max(ob.rect[1], y0) >= 0.45 * Math.min(ob.rect[3] - ob.rect[1], h));
   const leftStop = Math.max(-Infinity, ...siblings.filter(ob => ob.rect[2] <= x0 + 1).map(ob => ob.rect[2]));
   const rightStop = Math.min(Infinity, ...siblings.filter(ob => ob.rect[0] >= x1 - 1).map(ob => ob.rect[0]));
-  const insideAnySibling = g => siblings.some(ob => center(g) > ob.rect[0] + 0.3 && center(g) < ob.rect[2] - 0.3);
 
   // the bar's text line: the baseline most band glyphs near it share (or elsewhere on the row when a sibling bar intervenes)
   const textOf = g => (scanPage ? g.mode !== 'clip' : (g.mode === 'fill' || g.mode === 'stroke'));
-  const rowCandidates = band.filter(g => textOf(g) && !inside(g) && !insideAnySibling(g) && g.y >= y0 - 0.1 * g.size && g.y <= y1 + 0.35 * g.size);
+  const neighbours = band.filter(g => textOf(g) && (center(g) < x0 || center(g) > x1) && visible(g));
+  const rowCandidates = neighbours.filter(g => g.y >= y0 - 0.1 * g.size && g.y <= y1 + 0.35 * g.size);
   const closeNear = rowCandidates.filter(g => g.x < x1 + 6 * g.size && g.x + g.adv > x0 - 6 * g.size);
   const near = closeNear.length ? closeNear : rowCandidates;
   const baselines = new Map();
   for (const g of near) { const k = Math.round(g.y * 4) / 4; baselines.set(k, (baselines.get(k) || 0) + 1); }
   let baseline = null, best = 0;
   for (const [k, n] of baselines) if (n > best) { best = n; baseline = k; }
-  const line = baseline === null ? [] : band.filter(g => textOf(g) && !inside(g) && !insideAnySibling(g) && Math.abs(g.y - baseline) < 0.25 * g.size).sort((a, b) => a.x - b.x);
+  const line = baseline === null ? [] : neighbours.filter(g => Math.abs(g.y - baseline) < 0.25 * g.size).sort((a, b) => a.x - b.x);
 
   const left = [...line].reverse().find(g => center(g) < x0 + 0.5 && center(g) >= leftStop - 0.3) || null;
   const right = line.find(g => center(g) > x1 - 0.5 && center(g) <= rightStop + 0.3) || null;
@@ -717,7 +728,7 @@ function finalizeBarFindings(b, sameWidthBars, uniform) {
   if (b._ownLength && !uniform) findings.push(finding('BAR_LENGTH', { widthPt: b.widthPt }, { lang }));
   findings.sort((a, c) => rank(a.severity) - rank(c.severity));
   b.findings = findings;
-  b.risk = b.design ? 'info' : (findings.length ? worst(findings.map(f => f.severity)) : 'low');
+  b.risk = findings.length ? worst(findings.map(f => f.severity)) : (b.design ? 'info' : 'low');
   delete b._fitsBar;
   delete b._rawWidthPt;
   delete b._offsetPt;
@@ -821,7 +832,7 @@ export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang =
   const wordIndexCache = new Map();
   const result = analyzeDocument({
     mupdf, hb, bytes, pages, lang, deep: !fast,
-    onPage: ({ number, page, walk, kind, redactAnnots, linkAnnots, fonts }) => {
+    onPage: ({ number, page, walk, kind, redactAnnots, linkAnnots, fonts, obscured }) => {
       const found = findBars({ mupdf, page, walk, kind, MaskCore, redactAnnots });
       const scanPage = kind.startsWith('scan');
       let use = null;
@@ -843,7 +854,7 @@ export function auditDocument({ mupdf, hb, MaskCore, bytes, pages = null, lang =
         : (bx + walk.width - 72);
 
       const ctx = {
-        number, walk, kind, lang, words, wordlistNames, linkAnnots, noContext, margins, pageBars: found,
+        number, walk, kind, lang, words, wordlistNames, linkAnnots, noContext, margins, pageBars: found, obscured,
         font: name => fonts.get(fontKey(name)) ?? null,
         fontAlphabetSize: alphabetSize,
         bodyFont: seed => {

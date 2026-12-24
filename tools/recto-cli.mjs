@@ -19,7 +19,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CliError } from './cli/analyze.mjs';
-import { SEVERITIES, rank, catalogueFor } from './cli/findings.mjs';
+import { SEVERITIES, rank, worst, catalogueFor } from './cli/findings.mjs';
 import { defaultWordlists, loadWordlists } from './cli/wordlist.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -203,12 +203,17 @@ export async function runTriage(target, flags = {}) {
     }
   }
   const okResults = results.filter(r => r.ok);
-  const worstOverall = okResults.reduce((w, r) => (rank(r.summary.overall) < rank(w) ? r.summary.overall : w), 'info');
+  const failedFiles = results.length - okResults.length;
   return {
     directory: path.resolve(target),
+    ...(failedFiles ? {
+      ok: false,
+      error: { code: 'BATCH_ERROR', message: `could not check ${failedFiles} of ${results.length} PDF(s)` },
+    } : {}),
     summary: {
-      overall: worstOverall,
+      overall: failedFiles && !okResults.length ? null : worst(okResults.map(r => r.summary.overall)),
       totalFiles: pdfFiles.length,
+      failedFiles,
       vulnerableFiles: okResults.filter(r => r.summary.vulnerable).length,
       widthIntactFiles: okResults.filter(r => r.summary.widthIntact).length,
       textUnderBarFiles: okResults.filter(r => r.summary.textUnderBar).length,
@@ -245,6 +250,7 @@ export function runSchema(which, flags = {}) {
     wordlists: '{ files, entries, tested } | null',
   };
   const triage = {
+    directory: 'For a directory: results[] for each PDF, summary { overall (successful files only, null if all failed), totalFiles, failedFiles, vulnerableFiles, widthIntactFiles, textUnderBarFiles }. Any failed file sets ok=false and error.code=BATCH_ERROR.',
     summary: '{ overall, vulnerable, widthIntact (applied redaction with 0 hidden chars whose width is still measurable), textUnderBar, imageUnderBar (a bar only drawn over a scan that still shows print there), linkUnderBar, unappliedRedactions, fontSubsetResidue }',
     redactor: redactorDesc,
     producer: '{ path, producer, creator }',
@@ -263,6 +269,7 @@ function textSummary(command, out) {
   const lines = [];
   if (command === 'triage') {
     if (out.results) {
+      if (out.error) lines.push(`[error] ${out.error.message}`);
       lines.push(`recto triage — ${out.directory}: ${out.summary.widthIntactFiles} width-intact / ${out.summary.vulnerableFiles} vulnerable of ${out.summary.totalFiles} PDF(s)`);
       for (const r of out.results) {
         if (!r.ok) { lines.push(`  [error] ${r.file.name}: ${r.error.code}`); continue; }
@@ -333,9 +340,10 @@ async function main(argv) {
     const envelope = { tool: TOOL, version: VERSION, command, ok: true, ...out };
     if (flags.text && command !== 'schema') process.stdout.write(`${textSummary(command, envelope)}\n`);
     else print(envelope, flags);
+    if (!envelope.ok) return 1;
     if (limit && command !== 'schema') {
       const worstSeen = (command === 'audit' || command === 'triage') ? envelope.summary.overall
-        : (envelope.findings[0]?.severity ?? 'info');
+        : worst(envelope.findings.map(f => f.severity));
       if (rank(worstSeen) <= rank(limit)) return 3;
     }
     return 0;

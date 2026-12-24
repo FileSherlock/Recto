@@ -476,7 +476,26 @@ const scanOf = lines => doc => {
   return ref;
 };
 const makePageOf = over => besideBar({ over });
+const onRow = (x, text) => `BT /F1 11 Tf ${x} 740 Td ${latinText(text)} Tj ET`;
+const markedRow = [onRow(60, 'Here'), onRow(100, SECRETS[0]), onRow(200, SECRETS[1]), onRow(275, 'End')].join(' ');
 export const HIDDEN_COPIES = {
+  neighbouringMarks: () => besideBar({ over: markedRow, after: doc => {
+    const page = doc.loadPage(0);
+    try {
+      for (const rect of [[96, 90, 158, 106], [198, 90, 270, 106]]) {
+        const mark = page.createAnnotation('Redact');
+        try { mark.setRect(rect); } finally { mark.destroy(); }
+      }
+    } finally { page.destroy(); }
+  } }),
+  adjacentWhiteOut: () => besideBar({ over: `${markedRow} q 0 g 96 736 104 16 re f 1 g 200 736 70 16 re f Q` }),
+  labelledBar: () => besideBar({ over: `${onRow(100, SECRETS[0])} q 0 g 96 736 90 16 re f 1 g ${onRow(100, 'PRIVATE')} Q` }),
+  designOnly: () => besideBar({ over: `q 0 g 96 736 90 16 re f 1 g ${onRow(100, 'PRIVATE')} Q` }),
+  incrementalWhiteOut: () => {
+    const doc = reopen(HIDDEN_COPIES.whiteOut());
+    doc.setMetaData('info:Title', 'Fixture');
+    return save(doc, 'incremental');
+  },
   barOverScan: () => besideBar({ image: scanOf(secretAt(72, 740)), over: BAR }),
   barOverPaper: () => besideBar({ image: scanOf(''), over: BAR }),
   barOverBurntBar: () => besideBar({ image: scanOf('q 0 g 80 737 100 14 re f 200 737 90 14 re f Q'), over: BAR }),

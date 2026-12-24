@@ -9,7 +9,9 @@ import { auditDocument } from './audit.mjs';
 export function summarizeTriage({ result, bars, summary, warnings = [] }) {
   const realBars = bars.filter(b => !b.design);
   const cleanMeasurable = realBars.filter(b => !b.hiddenText && b.measurement !== null);
-  const textUnderBars = realBars.filter(b => b.hiddenText && !b.hiddenText.invisible);
+  // Invisible OCR is selectable too. "invisible" counts glyphs, including
+  // on bars that also cover ordinary printed text.
+  const textUnderBars = realBars.filter(b => b.hiddenText?.characters > 0);
   const linkBars = realBars.filter(b => !!b.linkUnderBar);
   const imageBars = realBars.filter(b => b.imageUnderBar);
   const unapplied = realBars.filter(b => b.source === 'redact_annotation');

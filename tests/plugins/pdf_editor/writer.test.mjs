@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as fx from '../../cli/fixtures.mjs';
 import { build } from '../../../tools/build.mjs';
@@ -61,13 +62,108 @@ function makeUnredactedWithLink() {
 function pageText(bytes, pageIdx = 0) {
   const doc = new mupdf.PDFDocument(bytes);
   const page = doc.loadPage(pageIdx);
+  let st;
   try {
-    return page.toStructuredText('preserve-whitespace').asText().normalize('NFKC');
+    st = page.toStructuredText('preserve-whitespace');
+    return st.asText().normalize('NFKC');
   } finally {
+    st?.destroy();
     page.destroy();
     doc.destroy();
   }
 }
+
+test('redaction removes the edited span and any added text in the selection, in every mode', { skip }, async () => {
+  const { editPdf } = await import(pathToFileURL(WRITER_PATH).href);
+  const rect = fx.secretRects()[0], src = makeUnredactedWithLink();
+  for (const mode of ['line_end', 'replace', 'random']) {
+    const out = await editPdf({
+      mupdf, bytes: src, fontCatalogue, loadFontBytes, rng: () => 0.8,
+      operations: {
+        textEdits: [{ page: 1, origRect: rect, x: rect[0], baselineY: 82, sizePt: 11,
+          family: 'Arial', text: fx.SECRETS[0], underline: true }],
+        addedBoxes: [
+          { page: 1, rect: [72, 300, 160, 320], text: 'REMOVE', family: 'Arial' },
+          { page: 1, rect: [72, 350, 160, 370], text: 'KEEP', family: 'Arial' },
+        ],
+        redactions: [rect, [72, 300, 160, 320]].map(r => ({ page: 1, rect: r, mode })),
+      },
+    });
+    const text = pageText(out);
+    assert.doesNotMatch(text, /Zoe|Quax|REMOVE/, mode);
+    assert.match(text, /KEEP/, mode);
+    assert.match(text, /Kontakt:/, mode);
+    if (mode === 'replace') assert.match(text, /REDACTED/);
+    const report = auditDocument({ mupdf, hb, bytes: out });
+    assert.ok(report.bars.every(b => !b.hiddenText && !b.linkUnderBar), mode);
+  }
+});
+
+test('an image mark is exported at the same relative position on a Letter-width PDF', { skip }, async () => {
+  const { editPdf } = await import(pathToFileURL(WRITER_PATH).href);
+  const png = fs.readFileSync(path.join(ROOT, 'tests/golden/_inputs/image.png'));
+  const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+  // Exercise the real operation mapper and writer. Only the DOM and the
+  // worker transport are replaced here.
+  const ctx = vm.createContext({
+    URL, Uint8Array, queueMicrotask, state: { pageWidth: width }, assetURL: p => p, PDFHooks: { on() {} },
+    document: { baseURI: 'http://localhost/', getElementById: () => null, querySelector: () => null },
+    Doc: { pageImageRect: async () => null, pageSize: async () => ({ width, height }),
+      bytes: async () => Uint8Array.from(png).buffer },
+    Worker: class {
+      async postMessage({ id, type, imageDoc, operations }) {
+        try {
+          const pdf = type === 'write' && await editPdf({ mupdf, imageDoc, operations });
+          this.onmessage({ data: { id, ok: true, pdfBytes: pdf?.buffer } });
+        } catch (e) { this.onmessage({ data: { id, ok: false, error: e.message } }); }
+      }
+    },
+  });
+  ctx.window = ctx;
+  for (const script of ['core/geometry.js', 'plugins/pdf_editor/pdf-editor.js'])
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'web', script), 'utf8'), ctx);
+  ctx.state.pxPerPt = width / ctx.GEO.PAGE_WIDTH_PT;
+  ctx.PDFEditor.registerSource(async ({ mapperFor, countOnly }) => {
+    if (countOnly) return { count: 1 };
+    const mp = await mapperFor(1);
+    return { redactions: [{ page: 1, mode: 'line_end', rect: mp.rect(width / 2, height / 2, 50, 20) }] };
+  });
+  const bytes = await ctx.PDFEditor.buildPdfBytes();
+  const { bars } = auditDocument({ mupdf, hb, bytes });
+  assert.equal(bars.length, 1);
+  const [x, y, , bottom] = bars[0].rect;
+  assert.ok(Math.abs(x - ctx.GEO.PAGE_WIDTH_PT / 2) < 0.5); // 0.37 pt of left padding
+  assert.ok(Math.abs(y - height / 2 / ctx.state.pxPerPt) < 0.01);
+  assert.ok(Math.abs(bottom - y - 20 / ctx.state.pxPerPt) < 0.01);
+});
+
+test('line end reaches a selection inside the last 12 points of the page', { skip }, async () => {
+  const { editPdf } = await import(pathToFileURL(WRITER_PATH).href);
+  const rect = [550, 300, 595, 322];
+  const src = await editPdf({ mupdf, bytes: makeUnredactedWithLink(), fontCatalogue, loadFontBytes,
+    operations: { addedBoxes: [{ page: 1, rect, text: 'ABCDE', sizePt: 12, family: 'Arial' }] } });
+  assert.match(pageText(src), /ABCDE/);
+  const bytes = await editPdf({ mupdf, bytes: src, fontCatalogue, loadFontBytes,
+    operations: { redactions: [{ page: 1, rect, mode: 'line_end' }] } });
+  assert.equal(pageText(bytes), pageText(makeUnredactedWithLink()));
+  assert.equal(auditDocument({ mupdf, hb, bytes }).bars[0].rect[2], rect[2]);
+});
+
+test('adding a different font on a later save preserves the original line pixel for pixel', { skip }, async () => {
+  const { editPdf } = await import(pathToFileURL(WRITER_PATH).href);
+  const add = (bytes, family, text, y) => editPdf({ mupdf, bytes, fontCatalogue, loadFontBytes,
+    operations: { addedBoxes: [{ page: 1, rect: [72, y, 200, y + 20], family, text, sizePt: 14 }] } });
+  const first = await add(makeUnredactedWithLink(), 'Arial', 'ALPHABET', 200);
+  const second = await add(first, 'Times New Roman', 'Second', 300);
+  function firstLine(bytes) {
+    const doc = new mupdf.PDFDocument(bytes), page = doc.loadPage(0);
+    const pix = page.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false, true);
+    try { return pix.getPixels().slice(190 * pix.getStride(), 230 * pix.getStride()); }
+    finally { pix.destroy(); page.destroy(); doc.destroy(); }
+  }
+  assert.match(pageText(second), /Second/);
+  assert.deepEqual(firstLine(second), firstLine(first));
+});
 
 test('Mode 1 (line_end): redacts to end of line, drops right anchor, strips links & subset residue → LOW risk', { skip }, async () => {
   const { editPdf } = await import(pathToFileURL(WRITER_PATH).href);

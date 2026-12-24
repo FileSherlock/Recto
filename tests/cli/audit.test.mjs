@@ -261,6 +261,24 @@ test('German output: same codes and fields, German prose, and null estChars omit
   }
 });
 
+test('only visible glyphs can be reported as neighbours or anchors', () => {
+  const { bars } = audit(HIDDEN_COPIES.neighbouringMarks());
+  assert.equal(bars.length, 2);
+  assert.ok(bars.every(b => b.source === 'redact_annotation' && b.hiddenText?.characters));
+  assert.equal(bars[0].line.after, 'End');
+  assert.equal(bars[1].line.before, 'Here');
+  const adjacent = audit(HIDDEN_COPIES.adjacentWhiteOut());
+  assert.ok(doc(adjacent, 'COVERED_TEXT'));
+  assert.equal(adjacent.bars[0].line.after, 'End');
+  assert.equal(adjacent.bars[0].anchors.right, null);
+});
+
+test('a page processing failure aborts the audit without quoting document data', () => {
+  const MaskCore = { regions() { throw new Error(SECRETS[0]); } };
+  assert.throws(() => auditDocument({ mupdf, hb, MaskCore, bytes: fx.scanWithOcr() }),
+    { code: 'PAGE_ERROR', message: 'could not analyze page 1' });
+});
+
 test('the output never carries what a bar hides', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-cli-'));
   try {
