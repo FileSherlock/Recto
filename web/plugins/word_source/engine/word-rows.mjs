@@ -516,9 +516,11 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   // the gap's own width on, lay the line with each, and add up the widths with which
   // every letter in sight stands where it was seen: each counts for as much as rows of
   // letters have it. At a line's end nothing stands behind that a rounding could move, but
-  // Distiller spaces the letters before the bar by the hidden ones too.
+  // Distiller spaces the letters before the bar by the hidden ones too. A letter .09 pt off
+  // where .1 is the most leaves a hundredth of a point: the steps have to be finer than that.
+  // (Distiller asks for more room, and a line takes long: there they are not)
   const hasRoom = way => {
-    const like = of('n'), em = run.sizePt, space = stretched(way.filled)(blank), sides = (left.length ? 1 : 0) + (final ? 1 : 0), distilled = profile.pdf === 'distiller', moves = final || distilled, least = distilled ? (final ? LUCK.inside : LUCK.end) : ROOM, step = moves ? .02 : .005;
+    const like = of('n'), em = run.sizePt, space = stretched(way.filled)(blank), sides = (left.length ? 1 : 0) + (final ? 1 : 0), distilled = profile.pdf === 'distiller', moves = final || distilled, least = distilled ? (final ? LUCK.inside : LUCK.end) : ROOM, step = distilled ? .02 : .005;
     if (!like) return false;
     const often = widthsOf(LETTERS.flatMap(([set, f]) => [...set].flatMap(c => (of(c) ? [[of(c).em, f]] : []))), [run.family, !!run.bold, !!run.italic, writer].join('|'));
     const share = w => often((w - step / 2) / em, (w + step / 2) / em) * em;
