@@ -95,8 +95,11 @@ test('the page\'s policy comes first and allows its one inline script by hash, n
   const policy = Object.fromEntries(meta[1].split(';').map(d => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
   const scriptSrc = policy['script-src'] || [];
   assert.ok(!scriptSrc.includes("'unsafe-inline'") && !scriptSrc.includes("'unsafe-eval'"), scriptSrc.join(' '));
+  assert.deepEqual(policy['style-src'], ["'self'", "'unsafe-inline'"]);
+  assert.deepEqual(policy['font-src'], ["'self'"]);
   assert.deepEqual(policy['object-src'], ["'none'"]);
   assert.deepEqual(policy['form-action'], ["'none'"]);
+  assert.ok(!html.includes('googleapis.com') && !html.includes('gstatic.com'), 'no Google Fonts origins');
   const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)].map(m => m[1]);
   assert.equal(inline.length, 1, 'one inline script: the asset map');
   for (const text of inline)

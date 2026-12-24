@@ -388,3 +388,118 @@ test('authored lines keep explicit glyph positions and selectable text after sub
     xs.forEach((x, i) => assert.ok(Math.abs(x - pens[i]) < .001, x + ' vs ' + pens[i]));
   } finally { st.destroy(); page.destroy(); doc.destroy(); }
 });
+
+test('editPdf destroys every temporary PDFObject wrapper it creates', { skip }, async () => {
+  const { editPdf } = await import(pathToFileURL(WRITER_PATH).href);
+  const tracked = [];
+  const proto = mupdf.PDFDocument.prototype;
+  const origNew = proto._fromPDFObjectNew;
+  const origKeep = proto._fromPDFObjectKeep;
+  const origTrailer = proto.getTrailer;
+  const track = obj => { if (obj && obj !== mupdf.PDFObject.Null) tracked.push(obj); return obj; };
+  proto._fromPDFObjectNew = function (...args) { return track(origNew.apply(this, args)); };
+  proto._fromPDFObjectKeep = function (...args) { return track(origKeep.apply(this, args)); };
+  proto.getTrailer = function (...args) { return track(origTrailer.apply(this, args)); };
+  try {
+    // 1. PDF with redaction + /Link scrubbing, text edit, added box, rotation, delete, sanitize
+    const doc = new mupdf.PDFDocument(makeUnredactedWithLink());
+    const blank = doc.addPage([0, 0, 595, 842], 0, doc.newDictionary(), '');
+    doc.insertPage(-1, blank);
+    const twoPage = doc.saveToBuffer('compress').asUint8Array().slice();
+    doc.destroy();
+
+    tracked.length = 0;
+    const [r1] = fx.secretRects();
+    await editPdf({
+      mupdf,
+      bytes: twoPage,
+      fontCatalogue,
+      loadFontBytes,
+      operations: {
+        redactions: [{ page: 1, rect: r1, mode: 'replace' }],
+        textEdits: [{ page: 1, origRect: [72, 130, 140, 145], text: 'Updated', family: 'Arial', sizePt: 11 }],
+        addedBoxes: [{ page: 1, rect: [72, 220, 220, 240], text: 'Added note', family: 'Arial', sizePt: 11 }],
+        rotations: { 1: 90 },
+        deletePages: [2],
+        sanitize: true,
+      },
+    });
+    const leakedPdf = tracked.filter(o => o.pointer !== 0);
+    assert.equal(leakedPdf.length, 0, `leaked ${leakedPdf.length} PDFObject wrapper(s) on PDF edit`);
+
+    // 2. imageDoc creation path
+    tracked.length = 0;
+    const png = fs.readFileSync(path.join(ROOT, 'tests/golden/_inputs/image.png'));
+    const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+    await editPdf({
+      mupdf,
+      imageDoc: { bytes: new Uint8Array(png), widthPx: width, heightPx: height },
+      fontCatalogue,
+      loadFontBytes,
+      operations: { addedBoxes: [{ page: 1, rect: [72, 72, 200, 96], text: 'Scan note', family: 'Arial', sizePt: 12 }] },
+    });
+    const leakedImg = tracked.filter(o => o.pointer !== 0);
+    assert.equal(leakedImg.length, 0, `leaked ${leakedImg.length} PDFObject wrapper(s) on imageDoc edit`);
+  } finally {
+    proto._fromPDFObjectNew = origNew;
+    proto._fromPDFObjectKeep = origKeep;
+    proto.getTrailer = origTrailer;
+  }
+});
+
+test('pdf-editor uses StoryCore.toText, frame fill/stroke, and window.storyLines for wrapped non-Word stories', { skip }, async () => {
+  const { editPdf } = await import(pathToFileURL(WRITER_PATH).href);
+  const src = makeUnredactedWithLink();
+  const captured = {};
+  const ctx = vm.createContext({
+    URL, Uint8Array, queueMicrotask, state: { pageWidth: 793, pageHeight: 1123, pxPerPt: 96 / 72 },
+    assetURL: p => p, PDFHooks: { on() {} },
+    document: { baseURI: 'http://localhost/', getElementById: () => null, querySelector: () => null },
+    Doc: {
+      pageImageRect: async () => null,
+      pageSize: async () => ({ width: 793, height: 1123 }),
+      bytes: async () => src.buffer.slice(src.byteOffset, src.byteOffset + src.byteLength),
+    },
+    Worker: class {
+      async postMessage({ id, type, bytes, operations }) {
+        try {
+          if (type === 'write') {
+            captured.operations = operations;
+            const pdf = await editPdf({ mupdf, bytes: new Uint8Array(bytes), fontCatalogue, loadFontBytes, operations });
+            this.onmessage({ data: { id, ok: true, pdfBytes: pdf.buffer } });
+          } else {
+            this.onmessage({ data: { id, ok: true } });
+          }
+        } catch (e) { this.onmessage({ data: { id, ok: false, error: e.message } }); }
+      }
+    },
+  });
+  ctx.window = ctx;
+  for (const script of ['core/geometry.js', 'plugins/text_tool/story-core.js', 'plugins/pdf_editor/pdf-editor.js'])
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'web', script), 'utf8'), ctx);
+
+  const story = ctx.StoryCore.fromText('First line Second line', { fontFamily: 'Arial', sizePt: 11 });
+  ctx.utbState = {
+    boxes: [{
+      id: 'b_story', type: 'harfbuzz', textMode: 'frame', page: 1,
+      x: 96, y: 300, w: 160, h: 80, text: '',
+      fontFamily: 'Arial', sizePt: 11, story,
+      frame: { fill: '#eeeeee', stroke: '#333333', strokeWidth: 1 },
+    }],
+  };
+  ctx.window.storyLines = async () => [
+    { text: 'First ', xs: [100, 106, 109, 113, 119, 122], baselineY: 315, sizePt: 11, family: 'Arial', bold: false, italic: false, color: '#000000', underline: false, strikethrough: false },
+    { text: 'line', xs: [125, 128, 131, 137], baselineY: 315, sizePt: 11, family: 'Arial', bold: true, italic: false, color: '#cc0000', underline: false, strikethrough: false },
+    { text: 'Second line', xs: [100, 107, 113, 119, 125, 131, 137, 140, 143, 146, 152], baselineY: 332, sizePt: 11, family: 'Arial', bold: false, italic: false, color: '#000000', underline: false, strikethrough: false },
+  ];
+
+  const out = await ctx.PDFEditor.buildPdfBytes();
+  assert.equal(captured.operations.addedBoxes.length, 1);
+  assert.equal(captured.operations.addedBoxes[0].fillColor, '#eeeeee');
+  assert.equal(captured.operations.addedBoxes[0].strokeColor, '#333333');
+  assert.equal(captured.operations.addedBoxes[0].strokeWidthPt, 1);
+  assert.equal(captured.operations.addedBoxes[0].lines.length, 3);
+  const txt = pageText(out, 0);
+  assert.match(txt, /First\s*line/);
+  assert.match(txt, /Second line/);
+});

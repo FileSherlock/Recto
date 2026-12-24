@@ -249,6 +249,7 @@ flowchart TB
     PE["pdf_editor (Embedded text editor, MuPDF writer worker, Apply & Save PDF)"]
     RT["redact_tool (3 length-hiding modes: Line end, REDACTED, Random + reflow)"]
     OCR["ocr_tool (BlindOCR, FreeType 2.13 port, Producer Law, Pixel/Hypothesis View)"]
+    WS["word_source (Word paragraph & layout recovery, editable Frame text, .docx export)"]
     VR["vector_redactions (Born-digital vector bar detector & stacked-bar splitter)"]
     RR["redaction_refiner (Word corpus, sibling bar & remnant solver)"]
     WL["wordlist_de_fr (German/Swiss/French word list & abbreviations)"]
@@ -265,6 +266,7 @@ flowchart TB
   VR -.->|"Guarded MaskCore / utbState"| TT
   WL -.->|"RECTO_ASSETS + addAbbreviations"| RR
   OCR -.->|"Guarded seams (utbPixelRender, ocrTestHypothesis)"| TT
+  WS -.->|"Guarded utbState / Shaping"| TT
   OCR -.-> RM
   RR -.->|"redaction:refined"| RM
 ```
@@ -275,6 +277,7 @@ redact_tool        ──guarded globals──> pdf_editor, text_tool ──> co
 vector_redactions  ──guarded globals──> webgl_mask, embedded_text_viewer, text_tool ──> core
 redaction_matching ──runtime globals──> text_tool ──> core
 ocr_tool           ──runtime globals──> text_tool ──> core
+word_source        ──runtime globals──> text_tool ──> core
 base64_tool        ──runtime globals──> text_tool ──> core
 image_adjust       ──Doc, PDFHooks──────────────────> core
 redaction_audit    ──Doc, PDFHooks──────────────────> core
@@ -286,7 +289,7 @@ wordlist_de_fr     ──RECTO_ASSETS + guarded addAbbreviations──> (redacti
 Load order follows each manifest's `order` (ties by name): `embedded_text_viewer` 10,
 `pdf_editor` 15, `webgl_mask` 20, `image_adjust` 25, `redact_tool` 28, `base64_tool` 30,
 `redaction_audit` 35, `redaction_matching` 40, `vector_redactions` 48, `redaction_refiner` 50,
-`wordlist_de_fr` 52, `ocr_tool` 60, `text_tool` 70. None of the attachments above depends on it — they resolve
+`wordlist_de_fr` 52, `ocr_tool` 60, `word_source` 62, `text_tool` 70. None of the attachments above depends on it — they resolve
 at call time, inside event handlers.
 
 - **`redaction_matching` attaches to `text_tool` through guarded globals**, not imports. See

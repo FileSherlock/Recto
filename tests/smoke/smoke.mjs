@@ -7,7 +7,7 @@
 // input and then: waits for the page and its text, selects a text box, clicks
 // every toolbar toggle and every formatting switch, turns a page — and fails on
 // ANY console error, page error or failed request, and on any request that goes
-// anywhere but the site itself and Google Fonts. An installed plugin may add
+// anywhere but the site itself. An installed plugin may add
 // its own steps: tests/plugins/<name>/smoke.mjs exporting any of
 //   switches           ids to click on and off along with the core's
 //   settle(page, doc)  wait until the plugin is done with a freshly opened document
@@ -39,7 +39,11 @@ const CHROME = option('--chrome') || process.env.CHROME || [
   '/snap/bin/chromium', '/usr/bin/microsoft-edge',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
-].find(p => fs.existsSync(p));
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Google/Chrome/Application/chrome.exe'),
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+].filter(Boolean).find(p => fs.existsSync(p));
 const PUPPETEER = [path.join(ROOT, 'node_modules'), path.join(ROOT, '..', 'tol0', 'node_modules')]
   .map(dir => path.join(dir, 'puppeteer-core', 'lib', 'esm', 'puppeteer', 'puppeteer-core.js')).find(p => fs.existsSync(p));
 if (!PUPPETEER || !CHROME) {
@@ -89,11 +93,11 @@ async function main() {
     page.on('requestfailed', r => { if (!r.url().startsWith('blob:')) problems.push(`request failed: ${r.url()}`); });
     page.on('response', r => { if (r.status() >= 400) problems.push(`${r.status()}: ${r.url()}`); });
     // The document never leaves the browser: no request goes anywhere but the
-    // site itself — and Google Fonts for the page's icon and UI fonts.
-    const LOCAL = new URL(base).origin, FONTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//;
+    // site itself.
+    const LOCAL = new URL(base).origin;
     page.on('request', r => {
       const url = r.url();
-      if (/^(blob|data):/.test(url) || url.startsWith(LOCAL + '/') || FONTS.test(url)) return;
+      if (/^(blob|data):/.test(url) || url.startsWith(LOCAL + '/')) return;
       problems.push(`request to elsewhere: ${url.slice(0, 120)}`);
     });
 

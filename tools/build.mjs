@@ -237,8 +237,8 @@ export function contentSecurityPolicy(inline = []) {
   return [
     "default-src 'self'",
     ["script-src 'self' 'wasm-unsafe-eval'", ...hashes].join(' '),
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
     "img-src 'self' blob: data:",
     "connect-src 'self' blob: data:",
     "worker-src 'self' blob:",
@@ -285,7 +285,7 @@ function render(template, plugins, assets, modules) {
   // inline script but the asset map above (allowed by its hash), no plugin, no
   // form that sends anywhere. WebAssembly (MuPDF, HarfBuzz) needs
   // 'wasm-unsafe-eval'; styles may be inline (fragments and SVG carry style
-  // attributes); Google Fonts serves the icon and UI fonts; blob: is what page
+  // attributes); fonts are self-hosted under core/fonts/; blob: is what page
   // rasters, the hashing worker and a fetch of a page image use.
   if (!html.includes('<!-- @csp -->')) throw new Error('index.template.html: marker @csp is missing');
   html = html.replace('<!-- @csp -->', () =>

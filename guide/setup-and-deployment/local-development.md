@@ -118,8 +118,9 @@ bars are of different kinds on purpose:
 | 5 | two words that are no name | names fit all the same: a fit is no proof |
 | 6 | several words to the end of the line | nothing useful fits |
 
-It is made by `tools/start-document.mjs` in the recto-eval repository. After a new one, the
-shipped read has to be made again (`web/plugins/ocr_tool/cache/README.md`).
+It is made by `tools/start-document.mjs` in the recto-eval repository. After a new one,
+regenerate any precomputed plugin caches shipped for the startup document (see
+`guide/plugins/`).
 
 ## Adding Fonts
 

@@ -319,10 +319,20 @@ export async function editPdf({
     const img = new mupdf.Image(imageDoc.bytes instanceof Uint8Array ? imageDoc.bytes : new Uint8Array(imageDoc.bytes));
     const res = doc.newDictionary();
     const xo = doc.newDictionary();
-    xo.put('Im0', doc.addImage(img));
-    img.destroy?.();
-    res.put('XObject', xo);
-    doc.insertPage(-1, doc.addPage([0, 0, wPt, hPt], 0, res, `q ${wPt} 0 0 ${hPt} 0 0 cm /Im0 Do Q\n`));
+    let imRef = null, pageRef = null;
+    try {
+      imRef = doc.addImage(img);
+      xo.put('Im0', imRef);
+      res.put('XObject', xo);
+      pageRef = doc.addPage([0, 0, wPt, hPt], 0, res, `q ${wPt} 0 0 ${hPt} 0 0 cm /Im0 Do Q\n`);
+      doc.insertPage(-1, pageRef);
+    } finally {
+      pageRef?.destroy();
+      imRef?.destroy();
+      xo.destroy();
+      res.destroy();
+      img.destroy?.();
+    }
   } else {
     const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     doc = new mupdf.PDFDocument(data);
@@ -660,38 +670,70 @@ export async function editPdf({
       // Remove overlapping /Link annotations in PDF dictionary space
       if (linkScrubRects.length) {
         const annots = pageObj.get('Annots');
-        if (!isNull(annots) && annots.isArray()) {
-          const kept = doc.newArray();
-          for (let i = 0; i < annots.length; i++) {
-            const a = annots.get(i);
-            const sub = a?.get('Subtype')?.isName() ? a.get('Subtype').asName() : '';
-            if (sub === 'Link' || sub === 'Redact') {
-              const rObj = a.get('Rect');
-              if (!isNull(rObj) && rObj.isArray() && rObj.length >= 4) {
-                const pA = applyPt(transform, rObj.get(0).asNumber(), rObj.get(1).asNumber());
-                const pB = applyPt(transform, rObj.get(2).asNumber(), rObj.get(3).asNumber());
-                const aRect = [Math.min(pA[0], pB[0]), Math.min(pA[1], pB[1]), Math.max(pA[0], pB[0]), Math.max(pA[1], pB[1])];
-                if (linkScrubRects.some(sr => overlapRect(sr, aRect))) continue;
+        try {
+          if (!isNull(annots) && annots.isArray()) {
+            const kept = doc.newArray();
+            try {
+              for (let i = 0; i < annots.length; i++) {
+                const a = annots.get(i);
+                try {
+                  const subObj = a?.get('Subtype');
+                  let sub = '';
+                  try {
+                    sub = subObj?.isName() ? subObj.asName() : '';
+                  } finally { subObj?.destroy(); }
+                  if (sub === 'Link' || sub === 'Redact') {
+                    const rObj = a.get('Rect');
+                    try {
+                      if (!isNull(rObj) && rObj.isArray() && rObj.length >= 4) {
+                        const c0 = rObj.get(0), c1 = rObj.get(1), c2 = rObj.get(2), c3 = rObj.get(3);
+                        let pA, pB;
+                        try {
+                          pA = applyPt(transform, c0.asNumber(), c1.asNumber());
+                          pB = applyPt(transform, c2.asNumber(), c3.asNumber());
+                        } finally {
+                          c0.destroy(); c1.destroy(); c2.destroy(); c3.destroy();
+                        }
+                        const aRect = [Math.min(pA[0], pB[0]), Math.min(pA[1], pB[1]), Math.max(pA[0], pB[0]), Math.max(pA[1], pB[1])];
+                        if (linkScrubRects.some(sr => overlapRect(sr, aRect))) continue;
+                      }
+                    } finally { rObj.destroy(); }
+                  }
+                  kept.push(a);
+                } finally { a?.destroy(); }
               }
-            }
-            kept.push(a);
+              if (kept.length) pageObj.put('Annots', kept);
+              else pageObj.delete('Annots');
+            } finally { kept.destroy(); }
           }
-          if (kept.length) pageObj.put('Annots', kept);
-          else pageObj.delete('Annots');
-        }
+        } finally { annots.destroy(); }
       }
 
       // Append our crisp vector commands
       if (streamOut) {
-        const newStream = doc.addStream(streamOut, doc.newDictionary());
+        const streamDict = doc.newDictionary();
+        const newStream = doc.addStream(streamOut, streamDict);
         const cur = pageObj.get('Contents');
         const arr = doc.newArray();
-        if (!isNull(cur)) {
-          if (cur.isArray()) { for (let i = 0; i < cur.length; i++) arr.push(cur.get(i)); }
-          else arr.push(cur);
+        try {
+          if (!isNull(cur)) {
+            if (cur.isArray()) {
+              for (let i = 0; i < cur.length; i++) {
+                const item = cur.get(i);
+                try { arr.push(item); } finally { item.destroy(); }
+              }
+            } else {
+              arr.push(cur);
+            }
+          }
+          arr.push(newStream);
+          pageObj.put('Contents', arr);
+        } finally {
+          arr.destroy();
+          cur.destroy();
+          newStream.destroy();
+          streamDict.destroy();
         }
-        arr.push(newStream);
-        pageObj.put('Contents', arr);
       }
     }
 
@@ -700,9 +742,15 @@ export async function editPdf({
       const pNum = Number(pStr);
       if (!delta || pNum < 1 || pNum > doc.countPages()) continue;
       const pObj = doc.findPage(pNum - 1);
-      const curObj = pObj.getInheritable('Rotate');
-      const cur = !isNull(curObj) && curObj.isNumber() ? curObj.asNumber() : 0;
-      pObj.put('Rotate', doc.newInteger((((cur + delta) % 360) + 360) % 360));
+      try {
+        const curObj = pObj.getInheritable('Rotate');
+        let cur = 0;
+        try {
+          cur = !isNull(curObj) && curObj.isNumber() ? curObj.asNumber() : 0;
+        } finally { curObj.destroy(); }
+        const rotObj = doc.newInteger((((cur + delta) % 360) + 360) % 360);
+        try { pObj.put('Rotate', rotObj); } finally { rotObj.destroy(); }
+      } finally { pObj.destroy(); }
     }
 
     // 5. Page deletions (descending index order, keeping at least 1 page)
@@ -717,11 +765,17 @@ export async function editPdf({
     // 6. Sanitize & re-subset fonts so no removed glyph outlines or thumbnails remain
     if (anyRedaction || sanitize || textEdits.length > 0) {
       for (let i = 0; i < doc.countPages(); i++) {
-        doc.findPage(i).delete('Thumb');
+        const pObj = doc.findPage(i);
+        try { pObj.delete('Thumb'); } finally { pObj.destroy(); }
       }
       if (anyRedaction || sanitize) {
-        const root = doc.getTrailer()?.get('Root');
-        if (!isNull(root) && root.isDictionary()) root.delete('Metadata');
+        const trailer = doc.getTrailer();
+        try {
+          const root = trailer?.get('Root');
+          try {
+            if (!isNull(root) && root.isDictionary()) root.delete('Metadata');
+          } finally { root?.destroy(); }
+        } finally { trailer?.destroy(); }
       }
     }
     doc.subsetFonts();

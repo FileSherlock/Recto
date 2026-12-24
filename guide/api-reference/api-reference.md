@@ -364,7 +364,7 @@ First in `<head>` (the `@csp` marker) is the page's content security policy, a
 scripts, workers and fetches from the site itself only (`blob:` too, for page rasters, the
 hashing worker and a fetch of a page image), WebAssembly allowed (`'wasm-unsafe-eval'`), no
 inline script but the asset map — allowed by its SHA-256 — and no inline event handler,
-inline styles allowed, Google Fonts for the icon and UI fonts, no `<object>`, no form that
+inline styles allowed, self-hosted icon and UI fonts (`font-src 'self'`), no `<object>`, no form that
 sends anywhere. The browser refuses whatever else and logs it as a console error.
 
 ### `web/generated/plugins.json`

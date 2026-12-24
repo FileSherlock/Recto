@@ -100,4 +100,54 @@ export async function exercise(page, doc, note) {
     throw new Error(`pdf_editor worker returned invalid PDF (${check.header}, ${check.bytes} B)`);
   }
   note.push(`pdf write ${check.bytes} B`);
+
+  // Non-Word Frame story exported while its page is unmounted keeps soft wrapping,
+  // per-run styling, and frame fill/stroke.
+  const frameOut = await page.evaluate(async () => {
+    if (!window.StoryCore || !window.UnifiedTextBox || !window.storyLines) return null;
+    const story = {
+      paragraphs: [{
+        attrs: {},
+        runs: [
+          { text: 'Alpha beta gamma delta ', attrs: { fontFamily: 'Arial', sizePt: 11 } },
+          { text: 'epsilon zeta eta theta', attrs: { fontFamily: 'Arial', sizePt: 11, bold: true, color: '#cc0000' } },
+        ],
+      }],
+    };
+    const box = new UnifiedTextBox({
+      id: 'smoke_frame_export',
+      type: 'harfbuzz',
+      textMode: 'frame',
+      page: 1,
+      x: 96, y: 300, w: 120, h: 120,
+      fontFamily: 'Arial', sizePt: 11,
+      story,
+      frame: { fill: '#eeeeee', stroke: '#333333', strokeWidth: 1, insetLeft: 4, insetTop: 4, insetRight: 4, insetBottom: 4 },
+    });
+    utbState.addBox(box);
+    // Navigate to page 2 so page 1 is unmounted from #viewer
+    await goToPage(2);
+    try {
+      const pdfBytes = await PDFEditor.buildPdfBytes({ forceClean: true });
+      return Array.from(pdfBytes);
+    } finally {
+      utbState.boxes = utbState.boxes.filter(b => b.id !== 'smoke_frame_export');
+      await goToPage(1);
+    }
+  });
+  if (frameOut) {
+    const { mupdf } = await import('../../cli/fixtures.mjs');
+    const { walkPage } = await import('../../../tools/cli/page-walk.mjs');
+    const pdf = new mupdf.PDFDocument(Uint8Array.from(frameOut));
+    const savedPage = pdf.loadPage(0);
+    try {
+      const { glyphs, fills } = walkPage(mupdf, savedPage);
+      const inFrame = glyphs.filter(g => g.x >= 70 && g.x <= 165 && g.y >= 220 && g.y <= 320 && /\S/.test(g.c));
+      const ys = new Set(inFrame.map(g => Math.round(g.y)));
+      if (ys.size < 2) throw new Error(`pdf_editor: unmounted Frame story did not wrap (${ys.size} baseline(s), ${inFrame.length} glyphs)`);
+      const hasFill = fills.some(f => f.rect && f.rect[0] >= 68 && f.rect[0] <= 76 && f.rect[1] >= 220 && f.rect[1] <= 230 && f.lum > 0.8 && f.lum < 0.99);
+      if (!hasFill) throw new Error('pdf_editor: unmounted Frame story missing frame fill');
+      note.push(`frame wrapped ${ys.size} lines`);
+    } finally { savedPage.destroy(); pdf.destroy(); }
+  }
 }

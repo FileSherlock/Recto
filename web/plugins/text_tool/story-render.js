@@ -789,6 +789,149 @@
     } finally { svg.remove(); }
   };
 
+  // Extract soft-wrapped lines, exact character pens, baselines, list markers,
+  // and per-run styles for any StoryCore box (including unmounted pages).
+  window.storyLines = async box => {
+    if (!box?.story) return null;
+    if (WordStory.enabled(box)) return window.storyWordLines(box);
+    const px = GEO.docPxPerPt();
+    await Promise.all(WordPlan.facesOf(box.story).map(async a => {
+      const key = faceKey(a);
+      if (!metrics.has(key)) {
+        const m = await Shaping.faceMetrics({ family: a.fontFamily, bold: a.bold, italic: a.italic }).catch(() => null);
+        metrics.set(key, m);
+      }
+      const style = (a.italic ? 'italic ' : '') + (a.bold ? 'bold ' : '');
+      await document.fonts?.load?.(style + a.sizePt * px + 'px ' + JSON.stringify(a.fontFamily)).catch(() => {});
+    }));
+    const copy = { ...box }, svg = document.createElementNS(SVG_NS, 'svg');
+    const g = document.createElementNS(SVG_NS, 'g');
+    svg.setAttribute('width', '10000');
+    svg.setAttribute('height', '10000');
+    svg.style.cssText = 'position:fixed;top:0;left:0;width:10000px;height:10000px;visibility:hidden;pointer-events:none';
+    svg.appendChild(g);
+    document.body.appendChild(svg);
+    try {
+      layoutStoryBox(g, copy);
+      const map = flowMap(g, copy);
+      if (!map) return null;
+      const frame = SC.frameOf(copy.frame);
+      const clipRight = copy.textMode === 'frame' && frame.hideOverflow
+        ? map.flow.getBoundingClientRect().right + 0.5 : Infinity;
+
+      const pieces = [];
+      for (const pe of map.flow.querySelectorAll('.tt-para')) {
+        const para = copy.story.paragraphs[+pe.dataset.p];
+        if (!para) continue;
+
+        if (pe.dataset.marker) {
+          const mk = el('span', 'tt-marker-measure');
+          mk.style.cssText = 'position:absolute;left:var(--tt-marker-x,0);top:var(--tt-marker-y,0);text-indent:0;white-space:pre';
+          mk.textContent = pe.dataset.marker;
+          pe.appendChild(mk);
+          const node = mk.firstChild;
+          if (node && node.nodeType === 3 && node.data.length) {
+            const a0 = { ...SC.charOf(para.runs[0].attrs), underline: 'none', strike: 'none' };
+            const starts = SC.charStarts(node.data);
+            let cur = null;
+            for (let k = 0; k < starts.length; k++) {
+              const i = starts[k], j = starts[k + 1] ?? node.length, ch = node.data.slice(i, j);
+              if (ch === '\n' || ch === '\t' || ch === SOFT_HYPHEN) { cur = null; continue; }
+              const r = document.createRange();
+              r.setStart(node, i); r.setEnd(node, j);
+              const q = r.getClientRects()[0];
+              if (!q || q.left >= clipRight) { cur = null; continue; }
+              if (ch === ' ' && q.width < 0.05) { cur = null; continue; }
+              if (!cur || Math.abs(q.top + q.height / 2 - (cur.top + cur.height / 2)) >= Math.min(q.height, cur.height) / 2) {
+                cur = { node, i0: i, a: a0, sizePt: a0.sizePt, top: q.top, height: q.height, chars: [] };
+                pieces.push(cur);
+              }
+              const cps = [...ch], x0 = map.docX(q.left), w = q.width / map.k;
+              for (let ci = 0; ci < cps.length; ci++) {
+                cur.chars.push({ cp: cps[ci], x: x0 + (cps.length > 1 ? (w * ci) / cps.length : 0) });
+              }
+            }
+          }
+        }
+
+        for (const lf of pe.querySelectorAll('.tt-leaf')) {
+          const node = lf.firstChild;
+          if (!node || node.nodeType !== 3 || !node.data.length) continue;
+          const o0 = +lf.dataset.o;
+          const a = SC.charOf(SC.runAttrsAt(para, o0 + 1));
+          const drop = lf.closest('.tt-drop');
+          const smallCaps = !!lf.closest('.tt-smallcaps');
+          let sizePt = drop ? +drop.dataset.px / px : a.sizePt;
+          if (!drop && smallCaps) sizePt *= scaled(a, copy, px).smallCaps;
+          if (!drop && (a.position === 'super' || a.position === 'sub')) sizePt *= 0.583;
+
+          const starts = SC.charStarts(node.data);
+          let cur = null;
+          for (let k = 0; k < starts.length; k++) {
+            const i = starts[k], j = starts[k + 1] ?? node.length, ch = node.data.slice(i, j);
+            if (ch === '\n' || ch === '\t' || ch === SOFT_HYPHEN) { cur = null; continue; }
+            const r = document.createRange();
+            r.setStart(node, i); r.setEnd(node, j);
+            const q = r.getClientRects()[0];
+            if (!q || q.left >= clipRight) { cur = null; continue; }
+            if (ch === ' ' && q.width < 0.05) { cur = null; continue; }
+            if (!cur || Math.abs(q.top + q.height / 2 - (cur.top + cur.height / 2)) >= Math.min(q.height, cur.height) / 2) {
+              cur = { node, i0: i, a, sizePt, top: q.top, height: q.height, chars: [] };
+              pieces.push(cur);
+            }
+            const drawn = (a.caps === 'all' || smallCaps) ? ch.toUpperCase() : ch;
+            const cps = [...drawn], x0 = map.docX(q.left), w = q.width / map.k;
+            for (let ci = 0; ci < cps.length; ci++) {
+              cur.chars.push({ cp: cps[ci], x: x0 + (cps.length > 1 ? (w * ci) / cps.length : 0) });
+            }
+          }
+        }
+      }
+
+      if (!pieces.length) return [];
+
+      // Measure exact baselines in reverse order so splitting a text node never
+      // invalidates earlier offsets in the same node.
+      const probes = [];
+      for (let n = pieces.length - 1; n >= 0; n--) {
+        const p = pieces[n];
+        const at = p.i0 ? p.node.splitText(p.i0) : p.node;
+        const probe = el('span', 'tt-probe');
+        at.parentNode.insertBefore(probe, at);
+        probes[n] = probe;
+      }
+      pieces.forEach((p, n) => { p.baselineY = map.docY(probes[n].getBoundingClientRect().top); });
+      for (const probe of probes) probe.remove();
+      if (copy.textMode === 'artistic' && copy._baselineOffset != null) {
+        const kept = copy.y + copy._baselineOffset;
+        for (const p of pieces) if (Math.abs(p.baselineY - kept) < 0.01) p.baselineY = kept;
+      }
+
+      const out = [];
+      for (let n = 0; n < pieces.length; n++) {
+        const p = pieces[n];
+        const next = pieces[n + 1];
+        if (!next || Math.abs(next.baselineY - p.baselineY) > 2) {
+          while (p.chars.length && p.chars[p.chars.length - 1].cp === ' ') p.chars.pop();
+        }
+        if (!p.chars.length) continue;
+        out.push({
+          text: p.chars.map(c => c.cp).join(''),
+          xs: p.chars.map(c => c.x),
+          baselineY: p.baselineY,
+          sizePt: p.sizePt,
+          family: p.a.fontFamily,
+          bold: !!p.a.bold,
+          italic: !!p.a.italic,
+          color: p.a.color,
+          underline: p.a.underline !== 'none',
+          strikethrough: p.a.strike !== 'none',
+        });
+      }
+      return out;
+    } finally { svg.remove(); }
+  };
+
   function renderStoryBox(g, box) {
     if (!box.story) return;
     layoutStoryBox(g, box);

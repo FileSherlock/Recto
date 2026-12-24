@@ -279,6 +279,17 @@
     }));
   }
 
+  function boxFrameShape(box) {
+    const fr = box.textMode === 'frame'
+      ? (window.StoryCore?.frameOf?.(box.frame) || box.frame || {})
+      : (box.frame || null);
+    if (!fr) return { fillColor: null, strokeColor: null, strokeWidthPt: 1 };
+    const fillColor = fr.fillOn ? fr.fill : (box.textMode === 'frame' ? fr.fill || null : null);
+    const strokeWidthPt = fr.strokeWidth ?? fr.strokeW ?? 1;
+    const strokeColor = fr.strokeOn ? fr.stroke : (box.textMode === 'frame' && fr.stroke && strokeWidthPt > 0 ? fr.stroke : null);
+    return { fillColor: fillColor || null, strokeColor: strokeColor || null, strokeWidthPt: strokeWidthPt || 1 };
+  }
+
   function countPendingChanges() {
     let count = 0;
     if (typeof utbState !== 'undefined') {
@@ -296,7 +307,10 @@
         }
       }
       for (const box of utbState.boxes) {
-        if (box.type === 'harfbuzz' && (box.text?.trim() || box.story)) count++;
+        if (box.type !== 'harfbuzz') continue;
+        const txt = box.text || (box.story && window.StoryCore?.toText?.(box.story)) || '';
+        const { fillColor, strokeColor } = boxFrameShape(box);
+        if (txt.trim() || fillColor || strokeColor) count++;
       }
     }
     for (const fn of peState.sources) {
@@ -411,37 +425,30 @@
         if (box.type !== 'harfbuzz') continue;
         const mp = await mapperFor(box.page);
         let plainText = box.text || '';
-        if (!plainText && box.story && window.StoryCore?.plainText) {
-          plainText = window.StoryCore.plainText(box.story);
+        if (!plainText && box.story && window.StoryCore?.toText) {
+          plainText = window.StoryCore.toText(box.story);
         }
-        if (!plainText.trim() && !box.frame?.fillOn && !box.frame?.strokeOn) continue;
+        const { fillColor, strokeColor, strokeWidthPt } = boxFrameShape(box);
+        if (!plainText.trim() && !fillColor && !strokeColor) continue;
 
         const lines = [];
-        // Read laid-out lines from story SVG / DOM when present, else split lines
-        const group = document.querySelector(`.utb-group[data-id="${box.id}"]`);
-        const storySpans = group ? [...group.querySelectorAll('.tt-story-line')] : [];
-        const wordLines = await window.storyWordLines?.(box);
-        if (wordLines) {
-          for (const { xs, baselineY, ...ln } of wordLines) {
+        const storyLines = await (window.storyLines?.(box) ?? window.storyWordLines?.(box));
+        if (storyLines) {
+          for (const { xs, baselineY, ...ln } of storyLines) {
+            if (!ln.text) continue;
             const pens = xs.map(mp.x);
             lines.push({ ...ln, x: pens[0], pens, baselineY: mp.y(baselineY) });
           }
-        } else if (storySpans.length) {
-          storySpans.forEach((lnEl, idx) => {
-            const t = lnEl.textContent || '';
+        } else {
+          const pxPerPt = GEO.docPxPerPt();
+          const insetX = box.frame?.insetLeft != null ? box.frame.insetLeft * pxPerPt : (box.frame?.insetL || 0);
+          const insetY = box.frame?.insetTop != null ? box.frame.insetTop * pxPerPt : (box.frame?.insetT || 0);
+          const basePx = typeof computeBaseline === 'function' ? computeBaseline(box) : (box.y + insetY + box.h * 0.82);
+          plainText.split(/\r?\n/).forEach((t, idx) => {
             if (!t) return;
             lines.push({
               text: t,
-              x: mp.x(box.x + (box.frame?.insetL || 0)),
-              baselineY: mp.y(box.y + (box.frame?.insetT || 0)) + (box.sizePt || 12) * (0.88 + idx * 1.2),
-            });
-          });
-        } else {
-          const basePx = typeof computeBaseline === 'function' ? computeBaseline(box) : (box.y + box.h * 0.82);
-          plainText.split(/\r?\n/).forEach((t, idx) => {
-            lines.push({
-              text: t,
-              x: mp.x(box.x),
+              x: mp.x(box.x + insetX),
               baselineY: mp.y(basePx) + idx * (box.sizePt || 12) * 1.2,
             });
           });
@@ -458,9 +465,9 @@
           letterSpacing: box.letterSpacing || 0,
           sizePt: box.sizePt || 12,
           color: box.color || '#000000',
-          fillColor: box.frame?.fillOn ? box.frame.fill : null,
-          strokeColor: box.frame?.strokeOn ? box.frame.stroke : null,
-          strokeWidthPt: box.frame?.strokeW || 1,
+          fillColor,
+          strokeColor,
+          strokeWidthPt,
           lines,
         });
       }

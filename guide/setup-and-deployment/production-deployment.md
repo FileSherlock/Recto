@@ -105,9 +105,8 @@ Cross-Origin-Embedder-Policy: credentialless
 These two headers make the page cross-origin isolated, which exposes
 `performance.measureUserAgentSpecificMemory()` — a way to measure the wasm heap and the
 workers. The app does not need them; the dev server sends them so memory can be checked
-during development. Prefer `credentialless` to `require-corp`: the page loads web
-fonts from a public CDN, and `credentialless` keeps those loading without each of them
-having to opt in with a `Cross-Origin-Resource-Policy` header.
+during development. All UI fonts are self-hosted under `web/core/fonts/`, so the page makes
+no cross-origin requests.
 
 ### 5. Optional: compression
 
@@ -123,9 +122,8 @@ site's own files and nothing else. A policy the host adds as a header applies on
 (a resource must pass both), so it has to allow what the page does: WebAssembly
 compilation (`'wasm-unsafe-eval'` in `script-src`), workers from the site itself and from a
 `blob:` URL (`worker-src 'self' blob:` — the hashing worker is created from a blob),
-`blob:` images (`img-src` — page rasters are blob URLs), the inline asset map in
-`index.html` (its hash is in the page's own policy and changes with every build), and the
-Google Fonts origins the template names. Only a header can set `frame-ancestors`, which a
+`blob:` images (`img-src` — page rasters are blob URLs), and the inline asset map in
+`index.html` (its hash is in the page's own policy and changes with every build). Only a header can set `frame-ancestors`, which a
 `<meta>` policy ignores.
 
 ### Example: the rules in one place
@@ -193,4 +191,6 @@ machine, not on the server (the server needs no node and no checkout).
 Actions tab); a failing test stops it before anything is uploaded. It needs one repository secret, `DEPLOY_SSH_KEY` — the private half of a key made
 only for this, whose public half is in the server's `authorized_keys` — and it pins the server's
 host key, so that line changes if the server is reinstalled. For another host, change the address,
-the host key and the target path in the workflow and the scripts.
+the host key and the target path in the workflow and the scripts. When provisioning a deploy key,
+prefer a dedicated unprivileged deploy user that owns only the site directory (or an `rrsync`
+restricted key in `authorized_keys`) rather than `root`.

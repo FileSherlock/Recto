@@ -87,8 +87,8 @@ very files the browser runs.
 |---------|------|---------|
 | MuPDF 1.28.0 (WebAssembly) | `web/vendor/mupdf/` | Opens PDFs, decodes embedded scans, renders pages, structured text |
 | harfbuzzjs 1.6.1 = HarfBuzz 14.4.0 (WebAssembly) | `web/vendor/harfbuzz/` | Text shaping for width measurement |
-| Material Symbols | Google Fonts | Toolbar icons |
-| Inter font | Google Fonts | UI typography |
+| Material Symbols Outlined | `web/core/fonts/` (self-hosted) | Toolbar icons |
+| Inter font | `web/core/fonts/` (self-hosted) | UI typography |
 
 The vendored builds are pinned and copied in verbatim; `web/vendor/README.md` lists
 versions, licences and what an upgrade has to check.

@@ -21,10 +21,43 @@
     armed: false,
     mode: 'line_end', // 'line_end' | 'replace' | 'random'
     marks: [],        // [{ id, page, x, y, w, h, mode, onBar, randomWidthPx }]
+    pageSizes: new Map(),
     selectedId: null,
     seq: 1,
     dragging: null,   // { page, container, svg, x0, y0, x1, y1, rectEl }
   };
+
+  function pageSizeOf(pageNum) {
+    if (rtState.pageSizes.has(pageNum)) return rtState.pageSizes.get(pageNum);
+    if (pageNum === state?.currentPage && state?.pageWidth) {
+      const sz = { width: state.pageWidth, height: state.pageHeight || 1056 };
+      rtState.pageSizes.set(pageNum, sz);
+      return sz;
+    }
+    if (pageNum === 1 && typeof Doc !== 'undefined' && Doc?.info?.pageWidth) {
+      const sz = { width: Doc.info.pageWidth, height: Doc.info.pageHeight || 1056 };
+      rtState.pageSizes.set(1, sz);
+      return sz;
+    }
+    if (typeof Doc !== 'undefined' && typeof Doc?.pageSize === 'function') {
+      const docHash = state?.docHash;
+      Doc.pageSize(pageNum).then(sz => {
+        if (!sz?.width || (docHash && state?.docHash !== docHash)) return;
+        rtState.pageSizes.set(pageNum, sz);
+        let changed = false;
+        for (const m of rtState.marks) {
+          if (m.page !== pageNum) continue;
+          const maxAvail = Math.max(40, sz.width - 36 - m.x);
+          if (m.randomWidthPx > maxAvail) {
+            m.randomWidthPx = Number(maxAvail.toFixed(1));
+            changed = true;
+          }
+        }
+        if (changed && state?.currentPage === pageNum) renderPageMarks(pageNum);
+      }).catch(() => {});
+    }
+    return { width: state?.pageWidth || 816, height: state?.pageHeight || 1056 };
+  }
 
   function cryptoFloat() {
     if (globalThis.crypto?.getRandomValues) {
@@ -49,7 +82,7 @@
   }
 
   function pageRightMarginPx(pageNum) {
-    const pageW = state?.pageWidth || 816;
+    const pageW = pageSizeOf(pageNum).width;
     if (typeof utbState === 'undefined') return Math.max(120, pageW - 72);
     const ends = utbState.boxes
       .filter(b => b.page === pageNum && (b.type === 'embedded' || b.type === 'ocr') && b.w > 4)
@@ -156,7 +189,7 @@
   }
 
   function addMark(pageNum, rect, mode = rtState.mode) {
-    const pageW = state?.pageWidth || 816;
+    const pageW = pageSizeOf(pageNum).width;
     const maxAvail = Math.max(40, pageW - 36 - rect.x);
     const onBar = liesOnBar(pageNum, rect);
     const mark = {
@@ -191,10 +224,9 @@
 
   // ── Rendering SVG preview marks & toolbar sync ──────────────────────────
 
-  function getOrCreateOverlay(container) {
+  function getOrCreateOverlay(container, pageNum = state?.currentPage || 1) {
     let svg = container.querySelector('svg.rt-overlay-layer');
-    const pw = state?.pageWidth || 816;
-    const ph = state?.pageHeight || 1056;
+    const { width: pw, height: ph } = pageSizeOf(pageNum);
     if (!svg) {
       svg = document.createElementNS(SVG_NS, 'svg');
       svg.setAttribute('class', 'rt-overlay-layer');
@@ -212,7 +244,7 @@
       container.querySelector('svg.rt-overlay-layer')?.remove();
       return;
     }
-    const svg = getOrCreateOverlay(container);
+    const svg = getOrCreateOverlay(container, pageNum);
     const dragEl = rtState.dragging?.rectEl || null;
     const rightMargin = pageRightMarginPx(pageNum);
     const nodes = [];
@@ -361,7 +393,7 @@
         if (sel) {
           sel.mode = mode;
           if (mode === 'random') {
-            const maxAvail = Math.max(40, (state?.pageWidth || 816) - 36 - sel.x);
+            const maxAvail = Math.max(40, pageSizeOf(sel.page).width - 36 - sel.x);
             sel.randomWidthPx = rollRandomWidthPx(sel.w, maxAvail);
           }
         }
@@ -385,7 +417,7 @@
         e.preventDefault();
         const pageNum = parseInt(container.id.replace('pageContainer', ''), 10) || (state?.currentPage || 1);
         const start = clientToPagePx(container, e.clientX, e.clientY);
-        const svg = getOrCreateOverlay(container);
+        const svg = getOrCreateOverlay(container, pageNum);
         const rectEl = document.createElementNS(SVG_NS, 'rect');
         rectEl.setAttribute('class', 'rt-drag-box');
         rectEl.setAttribute('x', start.x);
@@ -498,11 +530,15 @@
 
   PDFHooks.on('document:opening', () => {
     rtState.marks = [];
+    rtState.pageSizes.clear();
     rtState.selectedId = null;
     syncUiAndRender();
   });
 
   PDFHooks.on('page:rendered', ({ pageNum } = {}) => {
+    if (pageNum && state?.pageWidth) {
+      rtState.pageSizes.set(pageNum, { width: state.pageWidth, height: state.pageHeight || 1056 });
+    }
     if (pageNum) renderPageMarks(pageNum);
   });
 

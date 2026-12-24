@@ -1,0 +1,17 @@
+UI and Icon Fonts bundled in web/core/fonts/
+
+- material-symbols-outlined.woff2
+  Google Material Symbols Outlined
+  Licensed under the Apache License, Version 2.0
+  https://www.apache.org/licenses/LICENSE-2.0
+
+- inter-cyrillic-ext.woff2
+  inter-cyrillic.woff2
+  inter-greek-ext.woff2
+  inter-greek.woff2
+  inter-vietnamese.woff2
+  inter-latin-ext.woff2
+  inter-latin.woff2
+  Inter by Rasmus Andersson (variable font, weights 400–700)
+  Licensed under the SIL Open Font License, Version 1.1
+  https://openfontlicense.org
