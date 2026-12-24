@@ -264,7 +264,7 @@ test('visible words across a gap do not anchor a bar in the middle of a line', {
   }
 });
 
-test('a supplied text can verify a filled Word line when the artificial widths miss it', { skip }, () => {
+test('a filled Word line is proven by made-up texts alone, and a text gets the same answer whichever others are asked', { skip }, () => {
   const run = { family: 'Times New Roman', sizePt: 12 }, mode = 14, origin = 72, width = 467;
   const text = 'the quick brown fox jumps over a lazy dog, and every good boy does fine while nobody minds the small print of an old contract.';
   const { lines: [line] } = layParagraph({ align: 'justify', runs: [{ ...run, text }] }, { origin, width, mode }, 'word');
@@ -272,9 +272,10 @@ test('a supplied text can verify a filled Word line when the artificial widths m
   const glyphs = [...text.slice(0, line.to).trimEnd()].flatMap((c, i) => c === ' ' || (i >= first && i < after) ? [] : [{ c, i, x: seen(line.pens[i]) * PT, run }]);
   const row = { text: text.slice(0, line.to).replace('jumps', '     '), glyphs, bars: [[line.pens[first] - 1, line.pens[after] + 1]] };
   const ask = texts => tryBar(row, glyphs.findIndex(g => g.i > first), texts, { writer: 'word', margins: { left: origin, edge: origin + width, mode } }, { run });
-  assert.equal(ask([' testing ']), null, 'no text verified the line');
+  // (the first dozen rows for each width miss this line)
   const got = ask([' testing ', ' jumps ']);
   assert.ok(got.filled && got.offs[0] > got.slack && Math.abs(got.offs[1]) <= got.slack);
+  assert.deepEqual([ask([' testing ']).offs, ask([' jumps ']).offs], [[got.offs[0]], [got.offs[1]]]);
   row.bars[0][1] -= 12;
   assert.deepEqual(ask([' jumps ']), { why: 'tab', side: 'right' }, 'a real text still needs two anchors');
 });

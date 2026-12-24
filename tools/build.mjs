@@ -177,19 +177,44 @@ function assetMap(plugins) {
 // belongs to it. The folder lies as deep as plugins/<name>/, so a path that leads
 // out of the plugin (../../assets/fonts/…) leads to the same place. assetURL() knows.
 const IMPORTS = /^\s*(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|^\s*import\s*['"]([^'"]+)['"]/gm;
-const importsOf = file => [...fs.readFileSync(file, 'utf8').matchAll(IMPORTS)].map(m => m[1] ?? m[2]).filter(to => to.startsWith('.'));
+// (strings are matched to be kept: a pattern like 'web/*.js' opens no comment)
+const uncommented = text => text.replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, m => m[0] === '/' ? ' ' : m);
+const importsOf = file => [...uncommented(fs.readFileSync(file, 'utf8')).matchAll(IMPORTS)].map(m => m[1] ?? m[2]).filter(to => to.startsWith('.'));
+// What lies in a plugin's folder where it is developed, and no page asks for.
+const ASIDE = /(^|\/)(node_modules|tests?|\.[^/]+)\/|\.test\.m?js$/;
+const scriptsIn = (root, files = walk(root)) => files.map(f => [posix(path.relative(root, f)), f]).filter(([rel]) => /\.m?js$/.test(rel) && !ASIDE.test(rel));
+
+// The scripts and modules the page may load, '<plugin>/<file>': those in the
+// plugin.json files, and from there every one that a loaded one names, by an import
+// or as the file a worker starts with (another plugin's too).
+function loadedOf(plugins) {
+  const all = new Map(plugins.flatMap(p => scriptsIn(folderOf.get(p)).map(([rel, file]) => [`${p.name}/${rel}`, file])));
+  const loaded = new Set(plugins.flatMap(p => [...p.scripts_before_viewer, ...p.scripts_after_app].map(f => `${p.name}/${f}`)).filter(key => all.has(key)));
+  const named = new Map([...all.keys()].map(key => [key, new RegExp(`(?<![\\w.-])${path.posix.basename(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`)]));
+  // (a Set grows while it is gone through)
+  for (const key of loaded) {
+    const text = uncommented(fs.readFileSync(all.get(key), 'utf8'));
+    for (const [other, name] of named) if (!loaded.has(other) && name.test(text)) loaded.add(other);
+  }
+  return loaded;
+}
 
 // → { urls: { 'plugins/<name>/…': 'generated/<name>-<hash>/…' }, files: { '<name>-<hash>/…': its source } }
 function modulesOf(plugins) {
   const urls = {}, files = {};
+  let loaded = null;
   for (const p of plugins) {
-    const root = folderOf.get(p), all = new Map(walk(root).map(f => [posix(path.relative(root, f)), f]));
-    const own = new Set([...all.keys()].filter(rel => rel.endsWith('.mjs') || (rel.endsWith('.js') && importsOf(all.get(rel)).length)));
+    const root = folderOf.get(p), walked = walk(root), all = new Map(walked.map(f => [posix(path.relative(root, f)), f]));
+    const own = new Set(scriptsIn(root, walked).filter(([rel, file]) => rel.endsWith('.mjs') || importsOf(file).length).map(([rel]) => rel));
     // (a Set grows while it is gone through: what an imported file imports comes too)
     for (const rel of own) for (const to of importsOf(all.get(rel))) {
       const at = path.posix.join(path.posix.dirname(rel), to);
-      if (all.has(at)) own.add(at);
-      else throw new Error(`plugins/${p.name}/${rel} imports ${to}, which is not in the plugin`);
+      if (all.has(at)) { own.add(at); continue; }
+      // a tool that lies beside the plugin may import what it likes; what the page loads may not
+      loaded ??= loadedOf(plugins);
+      if (loaded.has(`${p.name}/${rel}`)) throw new Error(`plugins/${p.name}/${rel} imports ${to}, which is not in the plugin`);
+      own.delete(rel);
+      break;
     }
     if (!own.size) continue;
     const sorted = [...own].sort().map(rel => [rel, all.get(rel)]);

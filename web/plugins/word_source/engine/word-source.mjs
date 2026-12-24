@@ -866,7 +866,8 @@ export function lineEnds(paragraphs, p, n, left) {
 // start: where the line starts, for a bar with no letters before it; blanks:
 // how many the line was broken at; counted: where it stands in Word's count of
 // letters (check), if the paragraph knows; to: where the paragraph's filled
-// lines end, if they say it better than the margins (lineEnds). A bar with no letters behind it (at:
+// lines end, if they say it better than the margins (lineEnds); justified: the
+// paragraph may fill this line. A bar with no letters behind it (at:
 // row.glyphs.length) can be asked in a filled line only. Whether this is one,
 // and where a line starts, lineEnds knows. In points, start and right as the
 // writer had them, the rest as the page is seen.
@@ -874,7 +875,7 @@ export function lineEnds(paragraphs, p, n, left) {
 //      nothing: 'short', the black ends before the edge the line would fill (or
 //      begins behind the line's start), 'tab', nothing but a tab behind it; or
 //      null, not a line this can be asked of
-export function tryBar(row, at, texts, { writer, margins, faces = null }, { run, right = 0, start = null, blanks = 1, counted = null, to = null } = {}) {
+export function tryBar(row, at, texts, { writer, margins, faces = null }, { run, right = 0, start = null, blanks = 1, counted = null, to = null, justified = false } = {}) {
   const place = margins?.place ?? null, scale = place?.scale ?? 1;
   if (!WRITERS[writer]) return null;
   // (kerned or not: a face the tables here do not have brings its widths)
@@ -901,7 +902,7 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
     edge = null;
   }
   const [head] = laid.glyphs, place0 = counted?.findLast(([i]) => i <= (at ? head.was ?? head.i : -1));
-  const got = tryTexts(laid, at, texts, writer, { run, start, margin: margins.left ?? 0, edge, black, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
+  const got = tryTexts(laid, at, texts, writer, { run, start, margin: margins.left ?? 0, edge, black, justified, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
   return got?.offs ? { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) } : got;
 }
 

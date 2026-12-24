@@ -87,19 +87,23 @@ and not behind a tab: what follows a tab stands at its stop, whatever the bar hi
 Without two places there is an answer all the same, but it is why there is no width.
 When the gap is too large for the line's spaces, `{ writer, why: 'tab', side }`
 identifies the affected side (`left`, `right` or `both`) even between two words.
-A tab indistinguishable from a space can still go undetected.
+How wide a space is here the line's visible ones say: in a narrow justified column
+one can be 40 pt wide. A line that shows none and may be a filled one is not asked (null). A tab
+indistinguishable from a space can still go undetected.
 
 For a filled line saved by Word, a search over artificial widths can miss a
 printer-grid break inside the gap. If that search fails after the anchors are
-checked, the supplied texts get a final pass. At least one must put every
-visible letter back within the measured slack. This can give a different
-answer for a different list.
+checked, a second round tries many more made-up rows. The supplied texts never
+prove the line themselves: one of a long list would do so by chance, and then be
+the one that fits. So a text gets the same answer alone (the name field) and in a
+list, and a line nothing proves is not asked.
 
-On the 28 generated documents in recto-eval (`probes/word/BREAKS.md`, seeds
-612230715 and 612230714), one Georgia file was unrecognized. With the known
-word included, 523 of 549 two-anchor bars were answered, up from 516. The
-known word fit all 523. None of the 353 one-anchor bars was answered. These
-counts cover the Word engine through the desk, before the panel's pixel tests.
+On 28 generated documents (seeds 612230715 and 612230714, one Georgia file
+unrecognized) the first search alone answered 516 of 549 two-anchor bars, the
+known word fit all of them, and none of the 353 one-anchor bars was answered.
+Those documents have not been asked again with the second round. On simulated
+lines, 462 bars over two- and three-part names, 442 are answered and the hidden
+name fits all 442. These counts cover the Word engine, before the panel's pixel tests.
 
 In a file of Word 2013 or later the paragraph counts, too: Word cuts its text every 256
 letters, the hidden ones included, and the letters behind a cut stand a little elsewhere.

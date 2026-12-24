@@ -450,7 +450,8 @@ Rules:
 - A **module** that imports others (`.mjs`, or a worker) comes from `generated/<plugin>-<hash>/…`, a copy
   the build makes of the plugin's modules, named by the content of them all (`window.RECTO_MODULES`: path → address).
   What a module imports by a relative path carries no hash of its own, and a browser may have kept an old
-  copy of it. In that folder it finds only what belongs to it. The build stops at an import that is not in the plugin.
+  copy of it. In that folder it finds only what belongs to it. The build stops where a file the page loads
+  (followed by name from the scripts in `plugin.json`) imports something that is not in the plugin.
 - `RECTO_ASSETS` doubles as a directory listing a static host cannot give: `path in window.RECTO_ASSETS` says whether a file shipped, without a request.
 - A URL handed **to a worker** (for `importScripts` or `import()` inside it) must be absolute, because a worker resolves relative URLs against its own script: `new URL(assetURL(path), document.baseURI).href`.
 - Face files are not in the map; their hashes travel in `generated/fonts.json` (`hashes`).

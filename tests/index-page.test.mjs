@@ -169,11 +169,35 @@ test('modules that import one another are served together, from a folder named b
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('what lies beside a plugin and is never loaded does not stop the build', t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-beside-')), name = 'beside_probe';
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(tmp, file)), { recursive: true }); fs.writeFileSync(path.join(tmp, file), text); };
+  const served = () => Object.keys(build({ write: false, overlay: { [name]: tmp } }).modules.urls).filter(u => u.startsWith(`plugins/${name}/`)).map(u => u.slice(`plugins/${name}/`.length)).sort();
+  put('plugin.json', JSON.stringify({ name, scripts_after_app: ['main.js'] }));
+  put('main.js', `// tools/pack.mjs makes it\nconst HOME = 'plugins/${name}/', FILES = '*/x/*.js';\nnew Worker(assetURL(HOME + 'worker.js'), { type: 'module' });`);
+  put('worker.js', "/* the page starts it like this:\n\n  import { start } from './example.js';\n*/\nimport { a } from './engine/a.mjs';\n");
+  put('engine/a.mjs', 'export const a = 1;\n');
+  const own = ['engine/a.mjs', 'worker.js'];
+  assert.deepEqual(served(), own);
+  // a dependency that leaves its extensions out, a test and a tool that import from outside
+  put('node_modules/dep/index.js', "import { q } from './other';\n");
+  put('node_modules/dep/other.js', 'export const q = 1;\n');
+  put('tests/a.test.mjs', "import { build } from '../../../tools/build.mjs';\n");
+  put('engine/a.test.mjs', "import { build } from '../../../tools/build.mjs';\n");
+  put('tools/pack.mjs', "import { build } from '../../Recto/tools/build.mjs';\n");
+  assert.deepEqual(served(), own);
+  // but what the page loads has to find what it imports, however deep
+  put('engine/a.mjs', "export const a = 1;\nexport { b } from './b.mjs';\n");
+  assert.throws(served, /engine\/a\.mjs imports \.\/b\.mjs/);
+});
+
 test('an overlaid worker and its imports stay available across a reload', { timeout: 30000 }, async t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recto-worker-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const name = 'overlay_probe', dep = path.join(tmp, 'dep.js');
-  fs.writeFileSync(path.join(tmp, 'plugin.json'), JSON.stringify({ name }));
+  fs.writeFileSync(path.join(tmp, 'plugin.json'), JSON.stringify({ name, scripts_after_app: ['main.js'] }));
+  fs.writeFileSync(path.join(tmp, 'main.js'), `new Worker(assetURL('plugins/${name}/worker.mjs'), { type: 'module' });`);
   fs.writeFileSync(path.join(tmp, 'worker.mjs'), "import './dep.js';");
   fs.writeFileSync(dep, 'export const version = 1;');
   const server = spawn(process.execPath, [path.join(WEB, '..', 'tools', 'serve.mjs'), '0', '--plugin', tmp],

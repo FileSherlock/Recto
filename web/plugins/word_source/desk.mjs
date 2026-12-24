@@ -60,8 +60,9 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
       // a width needs two places: what the letters do not hold, the paragraph has to
       if (far === 'end' && !ends?.edge) return { why: paragraph?.align !== 'justify' ? 'ragged' : n === paragraph.rows.length - 1 ? 'last' : 'unproven' };
       if (far === 'start' && ends?.start == null) return { why: 'unproven' };
+      // (justified: a last or a centred line may be a filled one whose paragraph came back in pieces)
       const { blanks = 1, counted = null } = paragraph?.rows[n] ?? {};
-      const got = tryBar(m.row, m.at, m.texts, found, { run: m.run, right, start: far === 'start' ? ends.start : null, to: ends?.to ?? null, blanks, counted });
+      const got = tryBar(m.row, m.at, m.texts, found, { run: m.run, right, start: far === 'start' ? ends.start : null, to: ends?.to ?? null, blanks, counted, justified: !!paragraph && paragraph.align !== 'left' });
       if (got?.offs) return { ...got, far };
       if (got?.why) return got;
       return far ? { why: 'layout' } : null;
