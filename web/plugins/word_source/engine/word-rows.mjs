@@ -390,6 +390,14 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 //           text is. How wide a blank is here the line's visible ones say
 //   justified  the paragraph may fill this line, up to an edge nobody may know.
 //           If it shows no blank, nothing tells a wide one from a tab
+//   seams   the document was edited: Word starts a new piece of text where somebody
+//           did, and with it the pen goes back to the grid. So many such seams may
+//           stand in the line (findEdits, as in an open one), under the black too,
+//           where nobody sees them: what they move is not the text's fault. 0 for a
+//           document that shows none: there a seam is only a way to make a text fit
+//   edited  its open lines need several each: two may also stand in the line while
+//           it is asked whether it has room
+//   tab     the start is a measured pen (a tab stop other lines show), not a margin
 //   -> { slack, offs, filled }, points: per text the letter standing furthest
 //      off, + where the text is too wide, - where it is too narrow; null for a
 //      text with a letter the face lacks. It fits up to the slack. filled: the

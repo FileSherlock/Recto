@@ -851,6 +851,7 @@ function check(p, page, writer, slack) {
     }
     if (!r.exact) { seams.splice(0, seams.length, ...best.seams); lay(); }
   }
+  p.seams = seams.length;
   // Count only extra restarts needed after Word's automatic cuts. An
   // incomplete or covered paragraph cannot establish the editing pattern.
   if (seams.length >= 2 && !p.label && p.rows.every(r => r.row.whole !== false && !r.row.bars?.length)) {
@@ -1004,7 +1005,7 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
     edge = null;
   }
   const [head] = laid.glyphs, place0 = counted?.findLast(([i]) => i <= (at ? head.was ?? head.i : -1));
-  const got = tryTexts(laid, at, texts, writer, { run, start, tab: listStart != null, seams: SEAMS, edited: margins.edited, margin: margins.left ?? 0, edge, black, justified, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
+  const got = tryTexts(laid, at, texts, writer, { run, start, tab: listStart != null, seams: margins.seams ? SEAMS : 0, edited: margins.edited, margin: margins.left ?? 0, edge, black, justified, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
   return got?.offs ? { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) } : got;
 }
 
@@ -1083,6 +1084,8 @@ export function recoverDocument(pages, { lines = null, faces = null } = {}) {
   const just = out.flatMap(r => r?.paragraphs.filter(p => p.align === 'justify' && p.rows.length > 1).map(p => [p, r.page]) ?? []);
   const shrunk = just.some(([p, page]) => p.rows.slice(0, -1).some(r => { const s = r.found.stretches.at(-1); return r.found.exact && r.found.justified && s.glyphs && sum(s.glyphs, g => g.em * g.run.sizePt) > page.edge - p.right - s.x + .5; }));
   if (mode >= 15 && shrunk && just.length >= 5 && just.filter(([p]) => p.breaks).length >= .75 * just.length) { margins.shrinks = true; if (just.some(([p]) => !p.breaks)) out = all(mode); }
+  // Was it edited? Then a line may have seams under a bar too (tryBar).
+  if (out.some(r => r?.paragraphs.some(p => p.seams))) margins.seams = true;
   // Only a document with repeated evidence of extra PDF pieces can use
   // them to establish room. Require two open lines with at least two
   // breaks each, confirmed by the paragraph after Word's own cuts.

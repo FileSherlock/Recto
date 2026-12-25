@@ -90,6 +90,11 @@ letter in the line, or a line the writer's rule does not hold for. That is asked
 first: is there room for a text that leaves every letter where it is? It is calculated, with no made-up texts. The OCR tool
 asks it where a page has no browser's rule (`ocrMeasureWidths`).
 
+In a document that was edited, Word starts a new piece of text at each edit and the letters
+behind it move a little. Such a seam may lie under the bar, where nobody sees it, so each
+text may have some in its line, up to four, as an open line may. Documents without a seam
+elsewhere are held to the strict rule.
+
 **A hidden text has a width only between two places that are known.** Letters are one
 if they stand right beside the black, with no more than the text's own blanks between,
 and not behind a tab: what follows a tab stands at its stop, whatever the bar hides.
@@ -113,10 +118,9 @@ lines must agree on where the body starts. If they do, the text is laid
 from that position and the tab replaces the leading blank. Conflicting
 stops leave the width unproven.
 
-Word may start a new piece of PDF text in the middle of a run. If a
-continuous layout fails after the independent width check, the tool tries
-the same piece boundaries it allows on open lines. The printer advances
-and the tolerance for each visible letter stay fixed.
+These seams are tried only after the independent width check, and only if
+the line does not fit without one. The printer advances and the tolerance
+for each visible letter stay fixed.
 
 The independent width check can also use up to two positioning breaks
 between visible anchors. This requires two fully read lines in uncovered
