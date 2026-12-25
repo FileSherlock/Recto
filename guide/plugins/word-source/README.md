@@ -95,6 +95,10 @@ behind it move a little. Such a seam may lie under the bar, where nobody sees it
 text may have some in its line, up to four, as an open line may. Documents without a seam
 elsewhere are held to the strict rule.
 
+Where fewer than three open lines in five come back, something moves the letters that is
+not known. There a text may miss by a quarter of a pixel, elsewhere by an eighth. Which
+lines are asked stays the same.
+
 **A hidden text has a width only between two places that are known.** Letters are one
 if they stand right beside the black, with no more than the text's own blanks between,
 and not behind a tab: what follows a tab stands at its stop, whatever the bar hides.

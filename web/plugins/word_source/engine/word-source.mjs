@@ -83,14 +83,14 @@ export function whoWrote(rows, { edge: about = null, left = null, sample = 60, w
     tried.push(...some);
     if (some.some(t => t.exact >= .9 * t.rows)) break;
   }
-  let best = tried.toSorted((a, b) => b.placed - a.placed)[0];
+  let best = tried.toSorted((a, b) => b.placed - a.placed)[0], again = null;
   // A single piece break and a few votes for the edge can miss a heavily
   // edited or justified document. Check the leading grid on more open rows,
   // still requiring the same share and the same precision on every letter.
   if (['word', 'classic'].includes(best.writer) && best.exact >= 4 && best.exact < .4 * best.rows &&
       (best.exact >= .3 * best.rows || (about != null && long.filter(r => nearEdge(r, about)).length >= .4 * long.length))) {
     const more = spread(eligible, 2 * sample).map(r => recount(dressed(r, best.look, faces)));
-    const [again] = tryWriters(more, [best.writer], { about, left, slack, review: true });
+    [again] = tryWriters(more, [best.writer], { about, left, slack, review: true });
     if (again.exact >= 4 && again.exact >= .4 * again.rows) {
       if (best.look) again.look = best.look;
       tried[tried.indexOf(best)] = again;
@@ -99,7 +99,7 @@ export function whoWrote(rows, { edge: about = null, left = null, sample = 60, w
   }
   const { modes } = best;
   const profile = WRITERS[best.writer], found = best.exact >= 4 && best.exact >= (profile.dpi === 1200 || profile.pdf !== 'word' ? .6 : .4) * best.rows;
-  return { writer: found ? best.writer : null, share: best.rows ? best.exact / best.rows : 0, tried, look: found ? best.look ?? null : null, edge: found && best.of > 1 ? best.edge : null,
+  return { writer: found ? best.writer : null, ...(found && best === again ? { second: true } : {}), share: best.rows ? best.exact / best.rows : 0, tried, look: found ? best.look ?? null : null, edge: found && best.of > 1 ? best.edge : null,
     // (one line more or less is chance)
     mode: found && Math.abs(modes[14] - modes[15]) > 1 + .1 * (modes[14] + modes[15]) ? (modes[14] > modes[15] ? 14 : 15) : null };
 }
@@ -1006,7 +1006,8 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
   }
   const [head] = laid.glyphs, place0 = counted?.findLast(([i]) => i <= (at ? head.was ?? head.i : -1));
   const got = tryTexts(laid, at, texts, writer, { run, start, tab: listStart != null, seams: margins.seams ? SEAMS : 0, edited: margins.edited, margin: margins.left ?? 0, edge, black, justified, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
-  return got?.offs ? { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) } : got;
+  // (the line was asked whether it has room at the strict limit, as in any document)
+  return got?.offs ? { ...got, slack: got.slack * (margins.loose ? 2 : 1) * scale, offs: got.offs.map(v => v && v * scale) } : got;
 }
 
 // How much room a filled line has left, points, once the next line's first word
@@ -1065,7 +1066,9 @@ export function recoverDocument(pages, { lines = null, faces = null } = {}) {
   const may = qualifies({ w: first?.w, h: first?.h, lines: lines ?? (first?.rows || []).map(r => ({ text: r.text, y: r.y })) });
   if (!may.ok) return { source: null, ...may, pages: [] };
   const seen = marginsOf(pages.map(p => p.rows.map(r => dressed(r, null, faces)))), as = whoWrote(pages.flatMap(p => p.rows), { edge: seen.edge, left: seen.left, faces });
-  const { writer, share, tried, mode: shared, place = null, look = null, edge: exact = null } = as.writer ? as : whoPrinted(pages.map(p => p.rows), { edge: seen.edge }) ?? as;
+  // (a writer only the second look found may be a printer's file: whichever explains more of it)
+  const printed = !as.writer || as.second ? whoPrinted(pages.map(p => p.rows), { edge: seen.edge }) : null;
+  const { writer, share, tried, mode: shared, place = null, look = null, edge: exact = null } = printed && (!as.writer || printed.share > as.share) ? printed : as;
   const margins = marginsOf(pages.map(p => p.rows.map(r => dressed(r, look, faces))), { writer, place, edge: seen.edge, filled: place ? null : exact });
   if (look) margins.look = look;
   const all = mode => pages.map(p => p.w === 816 && p.h === 1056 ? recoverPage(p.rows, { writer, faces, margins: { ...margins, mode } }) : null);
@@ -1090,6 +1093,13 @@ export function recoverDocument(pages, { lines = null, faces = null } = {}) {
   // them to establish room. Require two open lines with at least two
   // breaks each, confirmed by the paragraph after Word's own cuts.
   if (sum(out, page => page ? sum(page.paragraphs, p => p.rows.filter(r => r.edited).length) : 0) >= 2) margins.edited = true;
+  // Where fewer than three open lines in five come back, something moves the
+  // letters that is not known: a hidden text is not refused for an eighth of a
+  // pixel there, only for a quarter (tryBar).
+  if (WRITERS[writer]?.dpi && WRITERS[writer].pdf === 'word') {
+    const open = out.flatMap(page => page ? page.paragraphs.flatMap(p => p.rows) : []).filter(r => !r.row.bars?.length && r.row.whole !== false && r.row.glyphs.length >= 12);
+    if (open.filter(r => r.exact).length < .6 * open.length) margins.loose = true;
+  }
   const { votes, of } = margins.wraps;
   // no writer brings the lines back, but margins and line breaks are Word's
   const alike = !writer && of >= 8 && votes >= .85 * of && nearQuarter(margins.left) && nearQuarter(margins.edge);

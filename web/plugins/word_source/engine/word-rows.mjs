@@ -502,6 +502,14 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
       const state = {}, tries = [worst(glyphs, seen, s, u, state, loose)];
       // (a single step moves the last of 63 letters by .08 pt: a line made to ask has to be that close)
       if (profile.pdf === 'distiller' && state.first && Math.abs(tries[0]) > slack && !(own.unknown && Math.abs(tries[0]) > limit + .1)) for (const step of [-.1, .1]) tries.push(worst(glyphs, seen, s, u, { previous: { tc: state.first.tc + step, tw: 0, n: 2 } }, loose));
+      // (one seam first, wherever it does best: findEdits below takes only what is within the slack
+      // to the last letter, and the page's own rounding may leave the right text a hair over it.
+      // Whether the line is one to ask is asked without)
+      if (seams && final && !own.unknown && profile.pdf === 'word' && Math.abs(tries[0]) > slack && Math.abs(tries[0]) < slack + .75) for (let k = 1; k <= a.glyphs.length + own.length; k++) {
+        if (glyphs[k].part) continue;
+        tries.push(worst(glyphs.with(k, { ...glyphs[k], block: true }), seen, s, u, {}));
+        if (Math.abs(tries.at(-1)) <= slack) break;
+      }
       for (const t of tries) if (best == null || Math.abs(t) < Math.abs(best)) best = t;
       if (Math.abs(best) <= slack) return best;
       retry?.push({ u, units: s });
