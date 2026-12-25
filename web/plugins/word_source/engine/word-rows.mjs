@@ -388,6 +388,10 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 //           text is. How wide a blank is here the line's visible ones say
 //   justified  the paragraph may fill this line, up to an edge nobody may know.
 //           If it shows no blank, nothing tells a wide one from a tab
+//   seam    the document was edited: Word starts a new piece of text where somebody
+//           did, and with it the pen goes back to the grid (findEdits). One such seam
+//           may stand in the line up to the first letter behind the bar, under the
+//           black too, where nobody sees it: what it moves is not the text's fault
 //   -> { slack, offs, filled }, points: per text the letter standing furthest
 //      off, + where the text is too wide, - where it is too narrow; null for a
 //      text with a letter the face lacks. It fits up to the slack. filled: the
@@ -428,7 +432,7 @@ function roundings(ideal, letters) {
   const all = sumOf(list.map(([, f]) => f));
   return list.map(([v, f]) => [v, f / all]).filter(([, f]) => f >= .02).sort((p, q) => q[1] - p[1]);
 }
-export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, margin = 0, mode = null, slack = EIGHTH, broken = 1, counted = [], black = null, justified = false }) {
+export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, margin = 0, mode = null, slack = EIGHTH, broken = 1, counted = [], black = null, justified = false, seam = false }) {
   const profile = WRITERS[writer], { dpi } = profile, left = row.glyphs.slice(0, at), right = row.glyphs.slice(at), unit = dpi ? 72 / dpi : 0;
   if (!(left.length || right.length) || (!left.length && start == null) || (!right.length && edge == null) || row.whole === false) return null;
   const side = list => {
@@ -489,6 +493,13 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
       const state = {}, tries = [worst(glyphs, seen, s, u, state, loose)];
       // (a single step moves the last of 63 letters by .08 pt: a line made to ask has to be that close)
       if (profile.pdf === 'distiller' && state.first && Math.abs(tries[0]) > slack && !(own.unknown && Math.abs(tries[0]) > limit + .1)) for (const step of [-.1, .1]) tries.push(worst(glyphs, seen, s, u, { previous: { tc: state.first.tc + step, tw: 0, n: 2 } }, loose));
+      // (whether the line is one to ask was asked without a seam. One moves the letters behind it by
+      // less than a pixel; at a line's end there are none, and before the bar they speak for themselves)
+      if (seam && final && !own.unknown && profile.pdf === 'word' && Math.abs(tries[0]) > slack && Math.abs(tries[0]) < slack + .75) for (let k = 1; k <= a.glyphs.length + own.length; k++) {
+        if (glyphs[k].part) continue;
+        tries.push(worst(glyphs.with(k, { ...glyphs[k], block: true }), seen, s, u, {}));
+        if (Math.abs(tries.at(-1)) <= slack) break;
+      }
       for (const t of tries) if (best == null || Math.abs(t) < Math.abs(best)) best = t;
       if (Math.abs(best) <= slack) break;
     }

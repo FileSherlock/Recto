@@ -81,6 +81,10 @@ letter in the line, or a line the writer's rule does not hold for. That is asked
 first: is there room for a text that leaves every letter where it is? It is calculated, with no made-up texts. The OCR tool
 asks it where a page has no browser's rule (`ocrMeasureWidths`).
 
+In a document that was edited, Word starts a new piece of text at each edit and the letters
+behind it move a little. Such a seam may lie under the bar, where nobody sees it, so each
+text may have one there. Documents without a seam elsewhere are held to the strict rule.
+
 **A hidden text has a width only between two places that are known.** Letters are one
 if they stand right beside the black, with no more than the text's own blanks between,
 and not behind a tab: what follows a tab stands at its stop, whatever the bar hides.
