@@ -81,9 +81,9 @@
       const pages = [...read.values()].map(({ w, h, rows }) => ({ w, h, rows }));
       let found = await ask({ type: 'look', pages });
       if (!live(seq)) return;
-      // not all lines came back, or by today's Word only: is it kerned, as
-      // Word's new documents are? (An older one, or a converter's, is not.)
-      if (found.why !== 'mail' && found.why !== 'size' && !(found.writer && (found.share >= .9 || !/^word/.test(found.writer)))) {
+      // A plain-width converter can narrowly beat Word before the font's
+      // kerning and ligatures have been measured.
+      if (WP.needsFaces(found)) {
         const faces = await facesOf(pages.flatMap(p => p.rows));
         ws.fonts = !!faces;
         if (faces) found = await ask({ type: 'look', pages, faces });

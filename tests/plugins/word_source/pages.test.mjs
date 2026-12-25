@@ -255,6 +255,46 @@ test('which texts fit a bar is asked of its line: the hidden words do, longer on
   assert.equal(WP.rowAround(read, { x: 0, w: 1 }, box, box), null);
 });
 
+test('a partial plain-width match still gets checked with kerning and ligatures', { skip }, () => {
+  assert.ok(WP.needsFaces({ writer: 'exact', share: 44 / 60 }));
+  assert.ok(WP.needsFaces({ writer: 'word-1200', share: .8 }));
+  assert.ok(WP.needsFaces({ writer: null, share: 0 }));
+  assert.ok(!WP.needsFaces({ writer: 'exact', share: .95 }));
+  assert.ok(WP.needsFaces({ writer: 'classic', share: .7 }));
+  assert.ok(!WP.needsFaces({ writer: 'classic-printed', share: .7 }));
+  for (const why of ['mail', 'size']) assert.ok(!WP.needsFaces({ why }));
+});
+
+test('a covered list item starts at the stop shared by visible items, even with less than a space after the number', { skip }, () => {
+  const run = { family: 'Times New Roman', sizePt: 12 }, writer = 'word-1200', origin = 72;
+  const item = (i, indent, cover = false) => {
+    const head = (10 + i) + '.', body = 'Garden gate repairs and cleaning', text = head + (indent ? '\t' : ' ') + body;
+    const { lines: [line] } = layParagraph({ left: indent, first: -indent, runs: [{ ...run, text }] }, { origin, width: 468 }, writer);
+    const after = text.indexOf('repairs'), inside = k => cover && k > head.length && k < after;
+    const glyphs = [...text].flatMap((c, k) => /\s/.test(c) || inside(k) ? [] : [{ c, i: k, x: seen(line.pens[k]) * PT, run }]);
+    return { y: 84 + 14 * i, glyphs, text: [...text].map((c, k) => inside(k) || c === '\t' ? ' ' : c).join(''),
+      bars: cover ? [[line.pens[4] - .75, line.pens[after] - 2]] : [] };
+  };
+  const check = (stops, indent = 16.75) => {
+    const answer = desk(), row = item(0, indent, true), rows = [row, ...stops.map((x, i) => item(i + 1, x))];
+    const found = answer({ type: 'look', pages: [{ w: 816, h: 1056, rows }] });
+    assert.equal(found.writer, writer);
+    const page = answer({ type: 'page', page: 1, rows });
+    const ask = texts => answer({ type: 'try', page: 1, index: 0, row, at: 3, texts, run });
+    return { paragraph: page.paragraphs[0], ask };
+  };
+  const { paragraph, ask } = check(Array(7).fill(16.75));
+  assert.equal(paragraph.left, 16.75);
+  const texts = [' Garden gate ', ' Garden gates ', ' Garden '], got = ask(texts);
+  assert.equal(got.slack, .10125);
+  assert.ok(Math.abs(got.offs[0]) <= got.slack && got.offs[1] > got.slack && got.offs[2] < -got.slack);
+  assert.deepEqual(got.offs, texts.map(t => ask([t]).offs[0]));
+  const plain = check(Array(7).fill(0), 0).ask(texts);
+  assert.ok(Math.abs(plain.offs[0]) <= plain.slack && plain.offs[1] > plain.slack && plain.offs[2] < -plain.slack);
+  assert.equal(check([16.75, 30, 30, 30, 30, 30]).ask(texts).why, 'unproven');
+  assert.equal(check([16.75, 16.75, 16.75, 19, 19, 19]).ask(texts).why, 'unproven');
+});
+
 test('visible words across a gap do not anchor a bar in the middle of a line', { skip }, () => {
   const { answer } = recover(documents[0]);
   const run = { family: 'Times New Roman', sizePt: 12 }, glyphs = [{ c: 'a', i: 0, x: 72, run }, { c: 'b', i: 2, x: 144, run }];

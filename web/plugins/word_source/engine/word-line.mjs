@@ -157,7 +157,10 @@ export function joinLetters(glyphs, writer) {
     }
     i = to - 1;
   }
-  if (dpi) for (const g of out) if ((g.run?.kern || g.run?.ligature) && plain(g) && !g.part) g.b = Math.round(g.em * g.ppem);
+  // Older Word can kern pairs on top of its measured printer widths.
+  // The pair adjustment rounds separately, leaving unkerned letters alone.
+  const classicPair = g => writer === 'classic' && g.run?.kern && !g.run.ligature;
+  if (dpi) for (const g of out) if ((g.run?.kern || g.run?.ligature) && !classicPair(g) && plain(g) && !g.part) g.b = Math.round(g.em * g.ppem);
   for (let i = 0; i < out.length; i++) {
     const g = out[i];
     if (g.part || !g.run?.kern) continue;
@@ -168,7 +171,10 @@ export function joinLetters(glyphs, writer) {
     if (!closer) continue;
     g.em += closer;
     g.kerned = closer;
-    if (dpi) { g.a += closer * g.run.sizePt / unit; g.b = Math.round(g.em * g.ppem); }
+    if (dpi) {
+      g.a += closer * g.run.sizePt / unit;
+      g.b = classicPair(g) ? g.b + Math.round(closer * g.ppem) : Math.round(g.em * g.ppem);
+    }
   }
   return out;
 }

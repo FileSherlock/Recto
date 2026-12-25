@@ -44,8 +44,8 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
       // (by number: a page that was moved since has its letters where the writer had them by now)
       const r = recoverPage(m.rows.map((row, index) => ({ ...row, index })), found), indexOf = q => q.row.index;
       // (what a line's neighbours have to say of it, for 'try')
-      if (m.page != null) set.set(m.page, r.paragraphs.map(({ align, left, right, first, rows }) => ({ align, left, right, first,
-        rows: rows.map(({ exact, plain, starts, ends, barStart, blanks, counted, row }) => ({ exact, plain, starts, ends, barStart, blanks, counted, index: row.index })) })));
+      if (m.page != null) set.set(m.page, r.paragraphs.map(({ align, left, right, first, rows, kern }) => ({ align, left, right, first, kern,
+        rows: rows.map(({ exact, plain, starts, ends, barStart, listStart, blanks, counted, row }) => ({ exact, plain, starts, ends, barStart, listStart, blanks, counted, index: row.index })) })));
       return { page: r.page, lines: r.lines, exact: r.exact, paragraphs: r.paragraphs.map(p => ({
         align: p.align, filled: p.filled, left: p.left, right: p.right, first: p.first, label: p.label, tabs: p.tabs, y: p.y, lead: p.lead, gap: p.gap, breaks: p.breaks, known: p.known,
         runs: p.runs.map(({ text, family, bold, italic, sizePt, underline, color, edit, gap, kern, ligature }) => ({ text, family, bold, italic, sizePt, underline, color, edit, gap, ...(kern ? { kern: true } : {}), ...(ligature ? { ligatures: true } : {}) })),
@@ -61,8 +61,9 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
       if (far === 'end' && !ends?.edge) return { why: paragraph?.align !== 'justify' ? 'ragged' : n === paragraph.rows.length - 1 ? 'last' : 'unproven' };
       if (far === 'start' && ends?.start == null) return { why: 'unproven' };
       // (justified: a last or a centred line may be a filled one whose paragraph came back in pieces)
-      const { blanks = 1, counted = null } = paragraph?.rows[n] ?? {};
-      const got = tryBar(m.row, m.at, m.texts, found, { run: m.run, right, start: far === 'start' ? ends.start : null, to: ends?.to ?? null, blanks, counted, justified: !!paragraph && paragraph.align !== 'left' });
+      const { blanks = 1, counted = null, listStart } = paragraph?.rows[n] ?? {};
+      const source = paragraph?.kern ? { ...found, margins: { ...found.margins, look: { kern: true } } } : found;
+      const got = tryBar(m.row, m.at, m.texts, source, { run: m.run, right, listStart, start: far === 'start' ? ends.start : null, to: ends?.to ?? null, blanks, counted, justified: !!paragraph && paragraph.align !== 'left' });
       if (got?.offs) return { ...got, far };
       if (got?.why) return got;
       return far ? { why: 'layout' } : null;

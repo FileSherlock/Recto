@@ -315,5 +315,7 @@
     return `Laid by ${WRITER[found.writer] || found.writer}${found.margins.look?.kern ? ', kerned' : ''}, ${margins}${totals?.lines ? ` · ${totals.exact} of ${totals.lines} lines match letter for letter` : ''}`;
   }
 
-  globalThis.WordPages = { rowsOf, sourceOf, placesOf, tally, pairsOf, textsOf, rowAround, familyOf, storiesOf, fitDown, coveredBy, paragraphsOf, docxOf, verdict, WRITER };
+  const needsFaces = ({ why, writer, share }) => why !== 'mail' && why !== 'size' &&
+    (!writer || (share < .9 && (writer === 'exact' || writer === 'classic' || /^word/.test(writer))));
+  globalThis.WordPages = { rowsOf, sourceOf, placesOf, tally, pairsOf, textsOf, rowAround, familyOf, storiesOf, fitDown, coveredBy, paragraphsOf, docxOf, verdict, needsFaces, WRITER };
 })();

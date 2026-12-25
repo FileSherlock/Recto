@@ -209,18 +209,20 @@ function textsOf(row, parts, writer, { ahead, cuts, opens, closes }) {
   }
   const put = (t, side) => {
     const blank = side === 'lead' ? blankOf(t.glyphs[0].run) : t.blank;
+    if (!blank) return false;                             // a mark can be known without its font's space
     if (side === 'lead') { t.glyphs = [{ ...blank, opens: true }, ...t.glyphs]; t.seen = [, ...t.seen]; } else t.glyphs = [...t.glyphs, blank];
     t[side] = 1;
+    return true;
   };
   for (const [k, t] of texts.entries()) {
     const first = row.text[t.from], last = row.text[t.to - 1], next = texts[k + 1];
-    if (!k && opens && blankAfter(first)) put(t, 'lead');
-    if (!next) { if (closes && blankBefore(last)) put(t, 'trail'); continue; }
+    if (!k && opens && blankAfter(first) && !put(t, 'lead')) return null;
+    if (!next) { if (closes && blankBefore(last) && !put(t, 'trail')) return null; continue; }
     const g = t.glyphs.at(-1), size = g.run.sizePt, width = c => designWidth(c, g.run) * size;
     const room = next.seen[0] - t.seen.at(-1) - g.em * size, blanks = [blankBefore(last), blankAfter(row.text[next.from])];
     if (room - blanks.filter(Boolean).length * width(' ') <= 2) continue;
-    if (blanks[0]) put(t, 'trail');
-    if (blanks[1]) put(next, 'lead');
+    if (blanks[0] && !put(t, 'trail')) return null;
+    if (blanks[1] && !put(next, 'lead')) return null;
   }
   return texts;
 }
@@ -428,7 +430,7 @@ function roundings(ideal, letters) {
   const all = sumOf(list.map(([, f]) => f));
   return list.map(([v, f]) => [v, f / all]).filter(([, f]) => f >= .02).sort((p, q) => q[1] - p[1]);
 }
-export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, margin = 0, mode = null, slack = EIGHTH, broken = 1, counted = [], black = null, justified = false }) {
+export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, tab = false, seams = 0, edited = false, margin = 0, mode = null, slack = EIGHTH, broken = 1, counted = [], black = null, justified = false }) {
   const profile = WRITERS[writer], { dpi } = profile, left = row.glyphs.slice(0, at), right = row.glyphs.slice(at), unit = dpi ? 72 / dpi : 0;
   if (!(left.length || right.length) || (!left.length && start == null) || (!right.length && edge == null) || row.whole === false) return null;
   const side = list => {
@@ -453,10 +455,12 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   const ownWide = (own, wide) => { if (!kerned) return sumOf(own.map(wide)); const p = a.glyphs.at(-1), n = b.glyphs[0], all = [...(p ? [p] : []), ...own, ...(n ? [n] : [])]; return sumOf(join(all).map(wide)) - (p ? wide(p) : 0) - (n ? wide(n) : 0); };
   const size = g => g.em * g.run.sizePt, project = dpi && projectOf(profile), grid = dpi && { ...gridOf(dpi), mode: mode ?? profile.mode };
   const last = a.glyphs.at(-1), final = b.glyphs.at(-1), begins = last ? a.seen.at(-1) + size(last) : start, room = (final ? b.seen[0] : edge) - begins, from = left.length ? a.seen[0] : start;
-  const units = !dpi ? [] : !left.length ? [placeUnits(dpi, margin, start - margin)] : [0, -1, 1, -2, 2, -3, 3].map(d => Math.round(from / unit) + d).filter(u => Math.abs(project(u) - from) <= slack);
+  // A shared tab supplies a measured pen, just as a visible letter does.
+  const measured = left.length || tab;
+  const units = !dpi ? [] : !measured ? [placeUnits(dpi, margin, start - margin)] : [0, -1, 1, -2, 2, -3, 3].map(d => Math.round(from / unit) + d).filter(u => Math.abs(project(u) - from) <= slack);
   if ((dpi && !units.length) || !(room > 0)) return null;
   // (a filled line's column is measured from where it starts, not from the unit it stands on)
-  const exact = new Map(units.map(u => [u, left.length ? twipsOf(u, dpi, margin)[0] : start]));
+  const exact = new Map(units.map(u => [u, measured ? twipsOf(u, dpi, margin)[0] : start]));
   // (loose: the letters behind the bar are held to one another only, not to their place)
   const furthest = (pens, seen, loose = false) => {
     let off = 0, lo = Infinity, hi = -Infinity;
@@ -473,13 +477,14 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   const cuts = (n, { at, from }) => { for (let k = 1; k < n; k++) if ((at + k) % 512 === 0 || (at + k - from) % 256 === 0) return true; return false; };
   // the line with these glyphs in the gap, from the start that suits it best;
   // null where it cannot be laid
-  const lay = (own, { filled, cut }, loose = false) => {
+  const lay = (own, { filled, cut }, loose = false, breaks = seams) => {
     let glyphs = whole(own);
     if (cut && cuts(glyphs.length, cut)) glyphs = countRuns(glyphs.map(g => ({ ...g })), mode ?? profile.mode, cut);
     const seen = [...a.seen];
     b.seen.forEach((x, i) => { seen[a.glyphs.length + own.length + i] = x; });
     if (kerned) glyphs.forEach((g, i) => { if (g.part) seen[i] = undefined; });
     if (!dpi) return layPlain(glyphs, seen, filled);
+    const retry = breaks && profile.pdf === 'word' ? [] : null;
     let best = null;
     for (const u of units) {
       let s;
@@ -490,7 +495,14 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
       // (a single step moves the last of 63 letters by .08 pt: a line made to ask has to be that close)
       if (profile.pdf === 'distiller' && state.first && Math.abs(tries[0]) > slack && !(own.unknown && Math.abs(tries[0]) > limit + .1)) for (const step of [-.1, .1]) tries.push(worst(glyphs, seen, s, u, { previous: { tc: state.first.tc + step, tw: 0, n: 2 } }, loose));
       for (const t of tries) if (best == null || Math.abs(t) < Math.abs(best)) best = t;
-      if (Math.abs(best) <= slack) break;
+      if (Math.abs(best) <= slack) return best;
+      retry?.push({ u, units: s });
+    }
+    // Word can restart a PDF piece inside a run. After a failed continuous
+    // layout, retry the same printer advances with the open row's rule.
+    if (retry) for (const { u, units } of retry) {
+      const edits = findEdits(glyphs, units, seen, u, dpi, breaks, slack);
+      if (edits) return furthest(pensOf({ glyphs, units, u, edits }, profile), seen);
     }
     return best;
   };
@@ -530,25 +542,38 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
       const wide = room + sign * k * step - (sides + inner) * space, worth = wide < .15 * em ? 0 : way.filled ? part * share(wide) : sumOf(BLANKS.map((part, j) => part * share(wide - j * space)));
       if (worth >= least / 4) near.push({ wide, inner, worth, usual: Math.max(1, Math.round(wide / (LETTER * em))), ideal: wide / unit, off: Infinity });
     }
-    const laid = ({ ideal, inner }, count, whole, loose = false) => {
+    const laid = ({ ideal, inner }, count, whole, loose = false, breaks = 0) => {
       const own = count > 0 && unknown(count, ideal, whole, like);
       if (!own) return Infinity;
       for (let j = inner; j > 0; j--) own.splice(Math.round(count * j / (inner + 1)), 0, blank);
-      return Math.abs(lay(Object.assign([...(left.length ? [blank] : []), ...own, ...(final ? [blank] : [])], { unknown: true }), way, loose) ?? Infinity);
+      return Math.abs(lay(Object.assign([...(left.length ? [blank] : []), ...own, ...(final ? [blank] : [])], { unknown: true }), way, loose, breaks) ?? Infinity);
     };
+    const retry = edited && seams && last && final && profile.pdf === 'word' && row.glyphs.length >= 12 ? [] : null;
     let sum = 0, open = 1;                                          // open: how much of the counts is still to come
     for (const [more, f] of moves ? COUNTS : [[0, 1]]) {
-      if (sum + open * sumOf(near.map(w => w.worth)) < least) return false;
+      if (sum + open * sumOf(near.map(w => w.worth)) < least) break;
       open -= f;
       for (const w of near) {
         // (how it is rounded moves what stands behind it by some units, all of it alike)
         if (!more && laid(w, w.usual, Math.round(w.ideal), true) > limit + 1.5 * unit) continue;
         w.wholes ??= moves ? roundings(w.ideal, w.usual) : [[Math.round(w.ideal), 1]];
-        for (const [whole, g] of w.wholes) { const off = laid(w, w.usual + more, whole); w.off = Math.min(w.off, off); if (off <= limit) sum += w.worth * f * g; }
+        for (const [whole, g] of w.wholes) {
+          const count = w.usual + more, off = laid(w, count, whole), weight = w.worth * f * g;
+          w.off = Math.min(w.off, off);
+          if (off <= limit) sum += weight;
+          else if (retry && off <= limit + 3 * unit) retry.push({ w, count, whole, off, weight });
+        }
         if (sum >= least) return true;
       }
       // (a letter more or less moves a step of the grid, and where the layouts meet: two units)
       near = near.filter(w => w.off <= limit + 2 * unit);
+    }
+    // A restart in the visible text can defeat every continuous layout.
+    // Recheck a bounded set of the likeliest synthetic widths. Each rounding
+    // counts only once. No proposed text participates in this check.
+    if (retry) for (const { w, count, whole, weight } of retry.sort((a, b) => b.weight - a.weight || a.off - b.off).slice(0, 64)) {
+      if (laid(w, count, whole, false, Math.min(2, seams)) <= slack) sum += weight;
+      if (sum >= least) return true;
     }
     return false;
   };
@@ -692,8 +717,9 @@ export function explainRow(row, writer, { end = null, start = null, margin = 0, 
       for (let k = 1; k < inside.length; k++) {
         const a = inside[k - 1], b = inside[k];
         if (b.i === a.i + 1) continue;
-        const own = letter(a.c, a.run, writer).em * a.run.sizePt, blank = letter(' ', a.run, writer).em * a.run.sizePt;
-        const extra = b.x - a.x - own - (b.i - a.i - 1) * blank;
+        const own = designWidth(a.c, a.run), blank = designWidth(' ', a.run);
+        if (own == null || blank == null) continue;       // no evidence for a tab in an unmeasured gap
+        const extra = b.x - a.x - (own + (b.i - a.i - 1) * blank) * a.run.sizePt;
         if (Math.abs(extra) > .4 && (!cut || Math.abs(extra) > cut.extra)) cut = { a, b, extra: Math.abs(extra) };
       }
       const one = cut && explainParts(row, [[from, cut.a.i + 1]], writer, { ...options, closes: false }), two = cut && explainParts(row, [[cut.b.i, to]], writer, { ...options, opens: false, starts: null });

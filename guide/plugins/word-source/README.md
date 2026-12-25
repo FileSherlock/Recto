@@ -48,6 +48,12 @@ everything that compares with the page's pixels.
 
 On a page without a scan the PDF's own text is asked, on a scan the reader's lines.
 
+If the leading 600 dpi Word layout falls short, the engine can check more
+visible lines, including indented ones, for a shared edge. The required
+share of exact lines stays at 40 percent, with a minimum of four.
+In a justified paragraph, visible lines can narrow the right indent to a
+few twips. Covered lines have no vote on that indent.
+
 ## Where the lines break
 
 Text over the page wraps where Word would wrap it, also after typing. For that the plugin
@@ -59,6 +65,9 @@ finds out what Word's rule needs, and none of it is guessed from the look of the
 - **Kerning and ligatures.** Word's own new documents have had both since 2023. If the lines
   do not come back plain they are asked again with what the fonts say of letters side by side.
   That needs the app's font files, so the page hands their pairs to the worker (`pairsOf`).
+  On older Word pages, a paragraph can use pair spacing even when the rest
+  of the page does not. At least two open lines must improve and all
+  previously explained lines must still fit.
 - **Margins and indents** to a twip, Word's own unit, in inches or centimetres.
 - **Lines ended by hand**, told from full ones by the room they have left.
 
@@ -96,6 +105,24 @@ printer-grid break inside the gap. Then the line is not asked. The supplied text
 never prove the line themselves: one of a long list would do so by chance, and then
 be the one that fits. So a text gets the same answer alone (the name field) and in
 a list.
+
+When a bar covers the first words after a list number, the number can end
+less than one space before the text. The tool checks other list items on
+the page for the same tab stop. Two or more matching, fully explained
+lines must agree on where the body starts. If they do, the text is laid
+from that position and the tab replaces the leading blank. Conflicting
+stops leave the width unproven.
+
+Word may start a new piece of PDF text in the middle of a run. If a
+continuous layout fails after the independent width check, the tool tries
+the same piece boundaries it allows on open lines. The printer advances
+and the tolerance for each visible letter stay fixed.
+
+The independent width check can also use up to two positioning breaks
+between visible anchors. This requires two fully read lines in uncovered
+paragraphs that each needed at least two extra breaks after Word's
+automatic cuts. The check uses the same distribution of widths and
+roundings as the continuous layout. Each possibility counts once.
 
 On 28 generated documents (seeds 612230715 and 612230714, one Georgia file
 unrecognized) this search answered 516 of 549 two-anchor bars, the known word fit
