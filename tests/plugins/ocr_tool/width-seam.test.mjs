@@ -485,6 +485,14 @@ test('on a page no browser rule lays, the texts are laid into the bar\'s line by
   assert.equal(got.rule, 'Word, printed at 600 dpi'); assert.equal(got.justified, true);
   near(got.widths[0], bar.w); near(got.widths[1], bar.w - 0.8); assert.equal(got.widths[2], null);
   assert.ok(Math.abs(got.offsets[0]) <= got.slacks[0] && Math.abs(got.offsets[1]) > got.slacks[1]);
+  // On a Word grid the error already includes rounding. Do not subtract
+  // slack from the error or add the refiner's own uncertainty.
+  const grid = await ask({ slack: .3 }, () => ({ writer: 'Word', strict: true, filled: false, slack: .135, offs: [.135, -.145, null] }));
+  assert.equal(grid.lineLimit, .135);
+  near(grid.widths[0], bar.w + .135);
+  near(grid.widths[1], bar.w - .145);
+  assert.equal(grid.widths[2], null);
+  assert.equal(got.lineLimit, undefined);
   // a mark that touches the bar may stand spaced: both are asked, and the one that fits is said
   const dash = await ask({ left: { kind: 'punct', reason: 'abuts', token: '-', space: 0, spaces: 0 } }, texts => ({ writer: 'w', filled: null, slack: 0.14, offs: texts.map(t => (t === ' One Name ' ? 0 : 3)) }), ['One Name']);
   assert.deepEqual([...asked.at(-1).texts], ['One Name ', ' One Name ']);

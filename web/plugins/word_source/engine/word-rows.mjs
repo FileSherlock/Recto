@@ -132,28 +132,44 @@ export function lettersOf(row, from, to, writer, { ahead = false, cuts = null, a
 export function findEdits(glyphs, units, seen, u, dpi, most = 2, slack = EIGHTH) {
   const project = projectOf({ dpi, pdf: 'word' }), n = glyphs.length, at = [0];
   for (const s of units) at.push(at.at(-1) + s);
-  const reached = new Map();
-  // how far a piece from i explains the letters, and where it ends by itself
-  const reach = i => {
-    if (reached.has(i)) return reached.get(i);
-    let to = i + 1;
-    while (to < n && !startsPiece(glyphs, to, i)) to++;
-    const pens = piecePens(glyphs.slice(i, to), units.slice(i, to), project(u + at[i]), dpi);
+  const reach = (i, pens) => {
     let good = 0;
     while (good < pens.length && (seen[i + good] === undefined || Math.abs(pens[good] - seen[i + good]) <= slack)) good++;
-    return reached.set(i, [i + good, to]).get(i);
+    return i + good;
   };
-  const done = new Set([0]);
+  // A natural piece boundary costs no edit. It may be found after an
+  // edited route to the same position was queued for the next layer.
+  const cost = new Map([[0, 0]]);
   for (let layer = [[0, []]], used = 0; used <= most && layer.length; used++) {
     const next = [];
     for (let q = 0; q < layer.length; q++) {
-      const [i, edits] = layer[q], [good, to] = reach(i);
+      const [i, edits] = layer[q];
+      if (cost.get(i) < used) continue;
+      let to = i + 1;
+      while (to < n && !startsPiece(glyphs, to, i)) to++;
+      const prefix = {}, x = project(u + at[i]);
+      const good = reach(i, piecePens(glyphs.slice(i, to), units.slice(i, to), x, dpi, prefix));
       if (good === to) {
         if (to === n) return edits;
-        if (!done.has(to)) { done.add(to); layer.push([to, edits]); }
+        if ((cost.get(to) ?? Infinity) > used) { cost.set(to, used); layer.push([to, edits]); }
       }
-      for (let k = i + 1; k <= Math.min(good, n - 1); k++)
-        if (!done.has(k) && !glyphs[k].part) { done.add(k); next.push([k, [...edits, k]]); }
+      if (used === most || good === i) continue;
+      // A short prefix can be letter-spaced even when the full piece
+      // isn't. All these shorter cuts share a single set of pens.
+      let end = i, short = i;
+      if (prefix.count) {
+        for (let count = 0; count < prefix.count; count++) {
+          end++;
+          while (end < to && glyphs[end].part) end++;
+        }
+        short = reach(i, piecePens(glyphs.slice(i, end), units.slice(i, end), x, dpi));
+      }
+      for (let k = i + 1; k <= Math.min(Math.max(good, short), to - 1); k++) {
+        const last = k <= end ? short : good;
+        if (k > last || cost.has(k) || glyphs[k].part) continue;
+        cost.set(k, used + 1);
+        next.push([k, [...edits, k]]);
+      }
     }
     layer = next;
   }
@@ -400,7 +416,8 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 //   tab     the start is a measured pen (a tab stop other lines show), not a margin
 //   -> { slack, offs, filled }, points: per text the letter standing furthest
 //      off, + where the text is too wide, - where it is too narrow; null for a
-//      text with a letter the face lacks. It fits up to the slack. filled: the
+//      text the face lacks or whose blanks cannot span the visible gaps.
+//      It fits up to the slack. filled: the
 //      line's blanks are stretched, null where either would do. { why: 'tab', side }:
 //      which letters cannot anchor the text ('left', 'right' or 'both'). null: not a line this
 //      can be asked of.
@@ -600,9 +617,9 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   const blanksOf = re => texts.reduce((n, t) => Math.max(n, re.exec(t)[0].length), 0);
   const leftGap = black && last ? black[0] - begins - COVERS : 0, rightGap = black && final ? b.seen[0] - black[1] - COVERS : 0;
   const lead = leftGap > 0 ? blanksOf(/^ */) : 0, trail = rightGap > 0 ? blanksOf(/ *$/) : 0;
-  const beside = filled => leftGap <= lead * stretched(filled)(blank) && rightGap <= trail * stretched(filled)(blank);
+  const beside = (filled, before, after) => leftGap <= before * stretched(filled)(blank) && rightGap <= after * stretched(filled)(blank);
   const layouts = !final ? (filling ? [true] : []) : [...(reaches && [...a.glyphs, ...b.glyphs].some(g => g.c === ' ') ? [true] : []), false];
-  const how = layouts.filter(beside);
+  const how = layouts.filter(filled => beside(filled, lead, trail));
   if (!how.length) {
     // (the line may be filled up to an edge nobody knows yet: what its own blanks
     // are wide is no tab)
@@ -618,11 +635,16 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   if (!ways.length && !kinds.includes(null)) ways = how.map(filled => ({ filled, cut: null })).filter(holds);
   if (!ways.length) return null;
   const off = text => {
+    // The maxima above only bound the layouts worth testing. A reading
+    // must span both gaps with its own spaces, even in a batch.
+    const before = leftGap > 0 ? /^ */.exec(text)[0].length : 0;
+    const after = rightGap > 0 ? / *$/.exec(text)[0].length : 0;
     const own = [...text].map(of);
     if (own.some(g => !g)) return null;
     const blanks = own.filter(g => g.c === ' ').length;
     let best = null;
     for (const way of ways) {
+      if ((before < lead || after < trail) && !beside(way.filled, before, after)) continue;
       const { filled } = way, wide = ownWide(own, stretched(filled)) - room;
       // further off than any grid moves a letter: nothing to lay
       const far = Math.abs(wide) > 3 * unit + .3 + (filled ? .15 * blanks + .3 : 0), laid = far ? null : lay(own, way);

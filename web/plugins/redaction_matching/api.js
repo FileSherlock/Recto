@@ -1230,7 +1230,8 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 // ff / tt ligatures would put such a name half a pixel short of its bar.
 // Then, where a reader has read the row, the optional ocrMeasureWidths lays
 // the names out in the face that drew the page, and its widths win (a name
-// its glyph set cannot draw keeps the HarfBuzz width). A name gets no width
+// its glyph set cannot draw keeps the HarfBuzz width, except when an entire
+// line must be verified on a Word grid). A name gets no width
 // rather than a wrong one: the shaper's 0 for a name it could not measure
 // fitted every bar narrower than the redactor's padding (a 5.5 px bar fitted
 // all 2,885 names), and a font that failed to load said "No name fits" on
@@ -1296,7 +1297,16 @@ async function measureNames(box, strings) {
     try {
       const r = await ocrMeasureWidths(box, strings);
       if (r && Array.isArray(r.widths)) {
-        strings.forEach((c, i) => { if (r.widths[i] != null) widths[c] = spaced(c, r.widths[i]); });
+        // With a line limit the reader returned the bar width plus the
+        // signed displacement of the worst letter. A plain font advance
+        // cannot stand in for a missing displacement, or change it.
+        const strict = r.rule && Number.isFinite(r.lineLimit) && r.lineLimit >= 0;
+        strings.forEach((c, i) => {
+          if (strict) {
+            if (Number.isFinite(r.widths[i])) widths[c] = r.widths[i];
+            else delete widths[c];
+          } else if (r.widths[i] != null) widths[c] = spaced(c, r.widths[i]);
+        });
         face = r.face || null;
         rule = r.rule || null;
         // a page whose letters stand a little off the font's own widths: the reader says so (a printer's grid moved them, by the look of it)
@@ -1310,6 +1320,7 @@ async function measureNames(box, strings) {
         // far: the side with no letters, whose end the paragraph gave
         if (rule) {
           how = { justified: !!r.justified, readings: r.readings || [], reads: {}, ...(r.far ? { far: r.far } : {}) };
+          if (strict) how.lineLimit = r.lineLimit;
           strings.forEach((c, i) => { if (r.reads?.[i]) how.reads[c] = r.reads[i]; });
         }
       }
@@ -1481,6 +1492,7 @@ function penExact(box) {
  *  tell (a page a word processor printed), a name's width already says by how
  *  much it misses, and only the rounding is left. */
 function penTolerance(box) {
+  if (box.widthRule && box.widthHow?.lineLimit != null) return box.widthHow.lineLimit;
   if (box.refineInfo?.source === 'pdf' && box.refineInfo.tolerance > 0) return box.refineInfo.tolerance;   // said with the edges
   if (box.widthLoosePens && !box.widthRule) return PEN_TOL_LOOSE_PX;
   const slack = box.refineInfo?.slack ?? (box.widthRule ? 0 : null);
@@ -1535,7 +1547,7 @@ function seenPadding() {
 function fitRange(box) {
   const tol = effectiveTolerance(box);
   const i = box.refineInfo;
-  if (box.widthRule && box.widthHow?.far && penExact(box)) return { over: tol, under: tol };
+  if (box.widthRule && (box.widthHow?.far || box.widthHow?.lineLimit != null) && penExact(box)) return { over: tol, under: tol };
   if (i?.margin?.left || i?.margin?.right) return { over: tol, under: Infinity };
   const left = rmAnchor(box, 'left'), right = rmAnchor(box, 'right');
   if (left && right) return { over: tol, under: tol };
@@ -1544,7 +1556,9 @@ function fitRange(box) {
   const pad = Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box), seen == null ? Infinity : seen + PAD_SEEN_MARGIN_PX);
   return { over, under: Math.max(over, pad) };
 }
-const fitsRange = (r, d) => d <= r.over && -d <= r.under;   // d = measured − bar
+// Compare at the bar's scale. Subtracting the bar from a width exactly on
+// the limit can round the difference above it (e.g. 96.135 - 96).
+const fitsRange = (r, measured, bar) => measured <= bar + r.over && measured >= bar - r.under;
 
 // Page-pixel verdicts, ranked: a name the page could not contradict first,
 // one the bar left no evidence for next, a contradicted one last.
@@ -1703,7 +1717,7 @@ function pairReadings(box, link = linkFor(box)) {
   for (const p of pairPersons(A, B)) {
     const wa = A.widths?.[p.first], wb = B.widths?.[p.last];
     if (wa === undefined || wb === undefined) continue;
-    if (!fitsRange(rA, wa - widthA) || !fitsRange(rB, wb - widthB)) continue;
+    if (!fitsRange(rA, wa, widthA) || !fitsRange(rB, wb, widthB)) continue;
     out.push({
       key: `pair:${p.first}|${p.last}`, kind: 'pair', full: `${p.first} ${p.last}`, first: p.first, last: p.last,
       name: mine ? p.first : p.last, partnerName: mine ? p.last : p.first,
@@ -1744,8 +1758,8 @@ function getBoxMatchInfo(box) {
   const range = fitRange(box);
   const link = linkFor(box), twin = twinBar(box), there = twin && fitRange(twin);
   // (a name the twin was not measured with, or not yet, is judged here alone)
-  const fitsTwin = c => twin?.widths?.[c] == null || fitsRange(there, twin.widths[c] - rmBarWidth(twin));
-  const fitsHere = c => fitsRange(range, d(c)) && fitsTwin(c);
+  const fitsTwin = c => twin?.widths?.[c] == null || fitsRange(there, twin.widths[c], rmBarWidth(twin));
+  const fitsHere = c => fitsRange(range, widths[c], width) && fitsTwin(c);
   const fits = [...measured.filter(fitsHere).map(c => entry(c, false)), ...pairReadings(box, link)];
   // Names the pen lattice excludes but the pixel tolerance admits. With a
   // hypothesis tester they are scored too, and one the page could not
@@ -1759,7 +1773,7 @@ function getBoxMatchInfo(box) {
   // names 1.3 px off got in.
   const field = { over: box.tolerance ?? 3, under: Math.max(box.tolerance ?? 3, range.under) };
   const near = range.over < field.over
-    ? measured.filter(c => !fitsHere(c) && fitsRange(field, d(c))).map(c => entry(c, true))
+    ? measured.filter(c => !fitsHere(c) && fitsRange(field, widths[c], width)).map(c => entry(c, true))
     : [];
   const rank = e => VERDICT_RANK[entryVerdict(box, e)] ?? 1;
   const mine = e => (unreadPage(box) && isOwnName(box, e) ? 0 : 1);   // the user's names before strangers of the same width
@@ -1907,8 +1921,11 @@ const UNJUDGED_COLOR = '#dadce0';
  *  written. */
 const unreadPage = box => box.refineInfo?.source === 'pdf' || box.refineInfo?.source === 'embedded';
 const isOwnName = (box, e) => !!barNames(box).names.get(e.name)?.some(o => o.list === YOUR_NAMES);
+// Even a unique width can belong to somebody else if the true spelling
+// is absent from the list. On a Word grid require pixel support as well.
 const isWritten = (box, e, loose, entries) => box.matchPick === e.key
-  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e)) && (rmWidthKnown(box) || isLastLeft(box, e, entries)));
+  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e))
+    && ((box.widthHow?.lineLimit == null && rmWidthKnown(box)) || isLastLeft(box, e, entries)));
 // Where a bar's width is not known, letters that show at its edge may still be
 // one name's and no other's.
 const isLastLeft = (box, e, entries) => entryVerdict(box, e) === 'consistent' && standing(box, entries) === 1;
@@ -2440,6 +2457,7 @@ function rmRenderBar() {
 function rmUnwritten(box, entries) {
   const n = entries.length, left = standing(box, entries), pick = 'Click one to write it';
   if (!left) return `<p class="rm-note is-warn">The pixels at the bar's edges speak against ${n === 1 ? 'the one name' : `all ${n} names`} on the list, so none is written on the bar. ${pick} anyway.</p>`;
+  if (box.widthHow?.lineLimit != null) return `<p class="rm-note">${left === 1 ? 'One name fits the Word layout, but the pixels do not confirm it.' : `${left} names still fit the Word layout.`} Recto labels the bar automatically only when the pixels support a single remaining name. ${pick}.</p>`;
   if (!rmWidthKnown(box)) return `<p class="rm-note is-warn">Nobody can say how wide the hidden text is: it ends somewhere under the black. ${n === 1 ? 'One name of the lists has' : `${rmNumber(n)} names have`} room there. That says nothing for ${n === 1 ? 'it' : 'any of them'}, so none is written on the bar. ${pick} anyway.</p>`;
   return `<p class="rm-note">${n === 1 ? 'One name is' : `${n} names are`} as wide as the bar. That alone does not say ${n === 1 ? 'it is the hidden one' : 'which it is, if any'}, so none is written on the bar. ${pick}.</p>`;
 }
@@ -2458,7 +2476,7 @@ async function rmRenderTry() {
   const w = trial.widths[names[0]];
   if (w == null) { out.textContent = 'Enter adds it to Your names'; return; }
   const d = w - rmBarWidth(trial);
-  const fits = fitsRange(fitRange(trial), d);
+  const fits = fitsRange(fitRange(trial), w, rmBarWidth(trial));
   // as wide as the bar is half the answer where letters show at its edges
   const v = fits && typeof ocrTestHypothesis === 'function' ? await Promise.resolve(ocrTestHypothesis(trial, names[0])).catch(() => null) : null;
   if (seq !== rmUi.trySeq) return;

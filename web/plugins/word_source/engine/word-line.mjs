@@ -261,14 +261,19 @@ export const startsPiece = (glyphs, i, start) => {
 // owes, to less than a hundredth of a point, the whole piece is spaced by
 // that much, points: a typewriter face, a row of one letter, a short label.
 // Fits all 6,788 pieces read (.0089 pt apart is still alike, .0101 is not).
-function letterSpacing(glyphs, units, dpi) {
+function letterSpacing(glyphs, units, dpi, prefix) {
   const ppem = glyphs[0].ppem, size = ppem * 72 / dpi, n = Math.min(7, glyphs.length - 1), f = Math.fround;
   if (n < 1) return 0;
   const owed = i => glyphs[i].w / 1000 * size - units[i] * 72 / dpi;
-  for (let i = 1; i < n; i++) if (Math.abs(owed(i) - owed(0)) >= .01 - 1e-9) return 0;
+  for (let i = 1; i < n; i++) if (Math.abs(owed(i) - owed(0)) >= .01 - 1e-9) {
+    // The last glyph's advance is never tested. An edit after any of the
+    // first i + 1 printed glyphs would keep the spacing of the first.
+    if (prefix) prefix.count = i + 1;
+    return 0;
+  }
   return f(devicePoints(units[0], dpi) - f(f(glyphs[0].w / 1000) * devicePoints(ppem, dpi)));
 }
-export const piecePens = (glyphs, units, x, dpi) => solid(glyphs, units, (own, u) => pdfPens(own.map(g => g.w), u, own[0].ppem, x, dpi, letterSpacing(own, u, dpi)).x);
+export const piecePens = (glyphs, units, x, dpi, prefix = null) => solid(glyphs, units, (own, u) => pdfPens(own.map(g => g.w), u, own[0].ppem, x, dpi, letterSpacing(own, u, dpi, prefix)).x);
 
 // A ligature is written as one glyph: pens for those that are, and its other
 // letters stand where it does.

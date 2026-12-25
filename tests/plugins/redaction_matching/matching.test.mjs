@@ -298,6 +298,56 @@ test('a bar the PDF itself measures: its edges, its letters, its tolerance; a st
   } finally { delete globalThis.pdfMeasureWidths; }
 });
 
+test('the Word grid limit is final for both directions, missing glyphs and typed names', async () => {
+  useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')]);
+  const box = bar({ w: 40, letterSpacing: .01, sizePt: 12 });
+  box.refineInfo = { ...exactInfo(box), slack: .2, margin: { left: true } };
+  utbState.boxes = [box];
+  // Bob's fallback font width is exactly the bar width but Word could not
+  // lay it. Cy Dee is inside the former extra .05 px of panel rounding.
+  const errors = { Ada: .135, Bob: null, 'Cy Dee': -.145 };
+  globalThis.ocrMeasureWidths = async (b, strings) => ({
+    face: 'times16', rule: 'Word', lineLimit: .135,
+    widths: strings.map(s => errors[s] == null ? null : b.w + errors[s]),
+  });
+  try {
+    await calculateWidthsForRedaction(box.id);
+    assert.deepEqual(fitRange(box), { under: .135, over: .135 });
+    assert.equal(box.widths.Bob, undefined);
+    assert.deepEqual(getBoxMatches(box), ['Ada']);
+    assert.equal(box.labelText, '', 'a solitary width is insufficient');
+    assert.deepEqual(getBoxMatchInfo(box).near.map(e => e.name), ['Cy Dee']);
+    const single = await measureNames(box, ['Cy Dee']);
+    assert.equal(single.widths['Cy Dee'], box.widths['Cy Dee']);
+    assert.equal(single.how.lineLimit, .135);
+    box.verdicts = { Ada: { verdict: 'consistent' } };
+    labelBar(box);
+    assert.equal(box.labelText, 'Ada');
+    box.widths['Cy Dee'] = box.w;
+    labelBar(box);
+    assert.equal(box.labelText, '', 'a second viable name prevents an automatic label');
+    box.matchPick = 'Cy Dee';
+    labelBar(box);
+    assert.equal(box.labelText, 'Cy Dee', 'manual selection remains available');
+    box.matchPick = null;
+    box.verdicts['Cy Dee'] = { verdict: 'contradicted' };
+    labelBar(box);
+    assert.equal(box.labelText, 'Ada');
+    errors.Ada = -.135;
+    errors['Cy Dee'] = .135001;
+    await calculateWidthsForRedaction(box.id);
+    assert.deepEqual(getBoxMatches(box), ['Ada']);
+    box.tolerance = .12;
+    assert.equal(getBoxMatchInfo(box).loose, false);
+    assert.deepEqual(getBoxMatches(box), []);
+    box.tolerance = 3;
+    errors.Ada = .18;
+    await calculateWidthsForRedaction(box.id);
+    assert.equal(getBoxMatchInfo(box).loose, true);
+    assert.equal(box.labelText, '');
+  } finally { delete globalThis.ocrMeasureWidths; }
+});
+
 test('widths come from the page\'s own face when a reader offers them, else from HarfBuzz', async () => {
   useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')]);
   const mk = () => {

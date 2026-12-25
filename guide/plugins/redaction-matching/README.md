@@ -335,8 +335,15 @@ A name fits when its measured width lies within the bar's **fit range**:
   `guide/plugins/ocr-tool/README.md`, "a bar as a hole in its line"). The width
   it hands back is the bar's own and how far the name is from fitting, on the
   scale of this same tolerance — so nothing here changes, and of two names that
-  fit the one with more room to spare is the nearer. The allowance stays 0.05
-  px: at 0.03 px as many other names fit, and a few right ones are lost.
+  fit the one with more room to spare is the nearer.
+
+  **When Word saved the PDF on a printer grid**, the reader gives the final
+  limit (`widthHow.lineLimit`), 0.10125 pt or 0.135 px at 96 dpi. Each width
+  is the bar width plus the signed error of the furthest visible letter.
+  The matcher adds no rounding or margin allowance. A tighter user field
+  still wins. A name the line cannot measure gets no width. A plain font
+  advance cannot establish a fit. Other producers retain their rounding
+  allowance of 0.05 px.
   A bar whose names were laid so is judged to the pens (`penExact`) even where
   the refiner's own verdict is not exact because it had to guess what stands
   beside the name — a second space the black asked for, the rest of a word the
@@ -427,7 +434,10 @@ text and the pixel view both honour): green when the page vouched for the
 name and ruled out every other that fits, amber when it left no evidence or
 another name still stands beside this one. On scanned pages the best width fit
 appears automatically unless the pixels contradict it, where the bar's width is known
-(*A width needs two fixed points*, above). On digital pages
+(*A width needs two fixed points*, above). For lines measured on a Word grid
+Recto waits for pixel support and a single remaining candidate before labelling
+automatically. Width alone can leave one wrong name when the true text is
+missing from the list. Manual selection remains available. On digital pages
 automatic labels are limited to the user's own entries. A contradicted
 entry stays in the panel and appears in red if pinned (`isWritten`).
 It is not taken off the list, because the test also contradicts

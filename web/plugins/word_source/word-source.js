@@ -119,9 +119,10 @@
   // laying the bar's line again with each. left, right: the read boxes beside
   // it, null where the bar opens or closes its line; run: { family, bold,
   // italic, sizePt } of the hidden text.
-  //   → { writer, filled, far, slack, offs } — per text by how much the letter
+  //   → { writer, filled, far, slack, offs, strict } — per text by how much the letter
   //     furthest off is off, page px, + where the text is too wide; it fits up
-  //     to the slack; null for a text the face has no letters for. far: 'start'
+  //     to the slack. With strict, rounding is already included in it.
+  //     null for a text the face has no letters for. far: 'start'
   //     or 'end' where the paragraph stood in for the letters missing on that side.
   //   → { writer, why, side? } when a line end is unknown or a gap rules out
   //     the letters beside the bar, even in the middle of a line (desk.mjs)
@@ -135,7 +136,7 @@
     const got = await ask({ type: 'try', page: bar.page, index: at.index, row: at.row, at: at.at, texts, run: own, ...(faces ? { faces } : {}) });
     if (!got || !live(seq)) return null;
     const writer = WP.WRITER[ws.found.writer] || ws.found.writer;
-    return got.why ? { writer, ...got } : { writer, filled: got.filled, far: got.far, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };
+    return got.why ? { writer, ...got } : { writer, filled: got.filled, far: got.far, strict: !!got.strict, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };
   }
 
   // ── the page as Word text ──

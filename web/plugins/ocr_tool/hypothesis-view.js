@@ -448,6 +448,9 @@ async function ocrMeasureWidths(box, strings) {
       const r = text ? hole(text) : null;
       offsets.push(r ? r.offset * sx : null); slacks.push(r ? r.slack * sx : null); reads.push(r?.reading ? hvReadingOut(r.reading) : null);
       if (!r) return null;
+      // A Word grid already includes its rounding. Send the signed error
+      // on its original scale so the panel can enforce the same limit.
+      if (hole.lineLimit != null) return box.w + r.offset * sx;
       const miss = Math.abs(r.offset) - r.slack + slack;
       return box.w + (miss > 0 ? Math.sign(r.offset) * miss : 0) * sx;
     }
@@ -460,7 +463,9 @@ async function ocrMeasureWidths(box, strings) {
   // a page without a rule whose letters stand a little off the font's own advances: moved by a printer's grid, by the look of it
   // — or by the word of the plugin that knows whose page it is
   const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && (hvPrinterKnown() || hvPageRule(box.page).loosePens().loose);
-  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(laid?.side ? { openSide: laid.side } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}), ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
+  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(laid?.side ? { openSide: laid.side } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}),
+    ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), ...(hole.lineLimit != null ? { lineLimit: hole.lineLimit * sx } : {}),
+      offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
 // the advance every letter of a typewriter face has, page px; 0 for any other face
 const hvPitch = set => { if (!set.byPhy) return 0; const [i, w, n] = ['i', 'w', 'n'].map(c => OCRRender.advanceOf(set, c)); return i > 0 && i === w && i === n ? i : 0; };
@@ -626,6 +631,7 @@ async function hvPrinterHole(box, nb, set, texts) {
   }));
   const test = text => best.get(text) || null;
   test.rule = got.writer; test.justified = got.filled === true; test.readings = readings; test.far = bare;
+  if (got.strict) test.lineLimit = got.slack;
   return test;
 }
 

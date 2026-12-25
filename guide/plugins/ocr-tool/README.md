@@ -520,6 +520,10 @@ there for one that wants them. Not for a bar moved since it was refined, an edge
 that is not a pen (the black's, or a word the bar partly covers), or neighbours of
 two lines.
 
+For a file Word saved on a printer grid, `lineLimit` gives the full limit in view
+pixels. Each width is the bar width plus the signed displacement of the worst visible
+letter. The matcher compares this displacement directly, with no extra rounding.
+
 **How many spaces stand beside the text is asked of each text**, where the page
 leaves it open (`hvReadings`). The refiner settles it once for the bar, by rules
 of thumb and the black, and where it had to guess its verdict is not exact. Here

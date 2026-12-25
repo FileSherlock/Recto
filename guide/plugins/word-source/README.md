@@ -83,7 +83,7 @@ typing into each the saved Word file was laid by Word as the frame showed it (re
 under a redaction bar on such a page: the bar's line is laid again with each,
 and a text fits if every letter beside the bar stays where it is. `left` and
 `right` are the read boxes beside the bar, `run` the hidden text's face; a text
-comes with the blanks around it. → `{ writer, filled, far, slack, offs }`, page
+comes with the blanks around it. → `{ writer, filled, far, slack, offs, strict }`, page
 pixels: per text by how much the letter furthest off is off (+ too wide), which
 is a fit up to the slack. Or null: no writer found, a second bar or an unread
 letter in the line, or a line the writer's rule does not hold for. That is asked
@@ -95,9 +95,10 @@ behind it move a little. Such a seam may lie under the bar, where nobody sees it
 text may have some in its line, up to four, as an open line may. Documents without a seam
 elsewhere are held to the strict rule.
 
-Where fewer than three open lines in five come back, something moves the letters that is
-not known. There a text may miss by a quarter of a pixel, elsewhere by an eighth. Which
-lines are asked stays the same.
+When Word saved the file on a printer grid, `strict` means each visible letter must
+be within 0.10125 pt (0.135 page pixels at 96 dpi). The grid already accounts for
+rounding. Other lines that fail to reproduce leave this limit unchanged. Each reading
+has to account for the gaps at both edges with its own spaces.
 
 **A hidden text has a width only between two places that are known.** Letters are one
 if they stand right beside the black, with no more than the text's own blanks between,

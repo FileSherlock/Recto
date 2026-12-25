@@ -965,7 +965,8 @@ export function lineEnds(paragraphs, p, n, left) {
 // row.glyphs.length) can be asked in a filled line only. Whether this is one,
 // and where a line starts, lineEnds knows. In points, start and right as the
 // writer had them, the rest as the page is seen.
-//   -> { slack, offs, filled }; { why } where one side of the text is held by
+//   -> { slack, offs, filled, strict? }; strict means the writer's grid
+//      already accounts for rounding. { why } where one side of the text is held by
 //      nothing: 'short', the black ends before the edge the line would fill (or
 //      begins behind the line's start), 'tab', nothing but a tab behind it; or
 //      null, not a line this can be asked of
@@ -1006,8 +1007,12 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
   }
   const [head] = laid.glyphs, place0 = counted?.findLast(([i]) => i <= (at ? head.was ?? head.i : -1));
   const got = tryTexts(laid, at, texts, writer, { run, start, tab: listStart != null, seams: margins.seams ? SEAMS : 0, edited: margins.edited, margin: margins.left ?? 0, edge, black, justified, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
-  // (the line was asked whether it has room at the strict limit, as in any document)
-  return got?.offs ? { ...got, slack: got.slack * (margins.loose ? 2 : 1) * scale, offs: got.offs.map(v => v && v * scale) } : got;
+  if (!got?.offs) return got;
+  // The grid and PDF rounding have already been applied to every visible
+  // letter. Unexplained lines elsewhere do not move this line's anchors.
+  const profile = WRITERS[writer];
+  if (profile.dpi && profile.pdf === 'word') return { ...got, strict: true };
+  return { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) };
 }
 
 // How much room a filled line has left, points, once the next line's first word
@@ -1093,13 +1098,6 @@ export function recoverDocument(pages, { lines = null, faces = null } = {}) {
   // them to establish room. Require two open lines with at least two
   // breaks each, confirmed by the paragraph after Word's own cuts.
   if (sum(out, page => page ? sum(page.paragraphs, p => p.rows.filter(r => r.edited).length) : 0) >= 2) margins.edited = true;
-  // Where fewer than three open lines in five come back, something moves the
-  // letters that is not known: a hidden text is not refused for an eighth of a
-  // pixel there, only for a quarter (tryBar).
-  if (WRITERS[writer]?.dpi && WRITERS[writer].pdf === 'word') {
-    const open = out.flatMap(page => page ? page.paragraphs.flatMap(p => p.rows) : []).filter(r => !r.row.bars?.length && r.row.whole !== false && r.row.glyphs.length >= 12);
-    if (open.filter(r => r.exact).length < .6 * open.length) margins.loose = true;
-  }
   const { votes, of } = margins.wraps;
   // no writer brings the lines back, but margins and line breaks are Word's
   const alike = !writer && of >= 8 && votes >= .85 * of && nearQuarter(margins.left) && nearQuarter(margins.edge);
