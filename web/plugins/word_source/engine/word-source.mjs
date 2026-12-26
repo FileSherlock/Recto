@@ -1006,7 +1006,12 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
     edge = null;
   }
   const [head] = laid.glyphs, place0 = counted?.findLast(([i]) => i <= (at ? head.was ?? head.i : -1));
-  const got = tryTexts(laid, at, texts, writer, { run, start, tab: listStart != null, seams: margins.seams ? SEAMS : 0, edited: margins.edited, margin: margins.left ?? 0, edge, black, justified, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
+  // An inserted span can start a new PDF piece at either edge. With
+  // evidence of editing, budget those two plus one more, anywhere.
+  // A fourth restart needs repeated evidence from complete open lines
+  // (recoverDocument). This limits the fit, never the open-row search.
+  const seams = !margins.seams ? 0 : margins.edited ? SEAMS : 3;
+  const got = tryTexts(laid, at, texts, writer, { run, start, tab: listStart != null, seams, edited: margins.edited, margin: margins.left ?? 0, edge, black, justified, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
   if (!got?.offs) return got;
   // The grid and PDF rounding have already been applied to every visible
   // letter. Unexplained lines elsewhere do not move this line's anchors.
