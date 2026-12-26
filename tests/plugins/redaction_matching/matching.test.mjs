@@ -348,6 +348,39 @@ test('the Word grid limit is final for both directions, missing glyphs and typed
   } finally { delete globalThis.ocrMeasureWidths; }
 });
 
+test('a printer line without a layout cannot label a bar by width alone', async () => {
+  useNames([person(null, 'Ada'), person(null, 'Bob')]);
+  const box = bar({ w: 40 });
+  box.refineInfo = { ...exactInfo(box), source: 'ocr' };
+  utbState.boxes = [box];
+  globalThis.ocrMeasureWidths = async (b, strings) => ({
+    face: 'times16', loosePens: true, widths: strings.map(s => HB[s]),
+  });
+  try {
+    await calculateWidthsForRedaction(box.id);
+    assert.deepEqual(getBoxMatches(box), ['Bob']);
+    assert.equal(box.labelText, '', 'even a single exact width needs supporting pixels');
+    assert.match(rmUnwritten(box, getBoxMatchInfo(box).entries), /printer.*pixels/);
+    box.matchPick = 'Bob';
+    labelBar(box);
+    assert.equal(box.labelText, 'Bob', 'manual choice');
+    box.matchPick = null;
+    box.verdicts = { Bob: { verdict: 'consistent' } };
+    labelBar(box);
+    assert.equal(box.labelText, 'Bob');
+    box.widths.Ada = box.w + .25;
+    labelBar(box);
+    assert.equal(box.labelText, '', 'a second viable width blocks the label');
+    box.verdicts.Ada = { verdict: 'contradicted' };
+    labelBar(box);
+    assert.equal(box.labelText, 'Bob');
+    box.verdicts = null;
+    box.widthLoosePens = false;
+    labelBar(box);
+    assert.equal(box.labelText, 'Bob', 'ordinary widths retain their policy');
+  } finally { delete globalThis.ocrMeasureWidths; }
+});
+
 test('widths come from the page\'s own face when a reader offers them, else from HarfBuzz', async () => {
   useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')]);
   const mk = () => {

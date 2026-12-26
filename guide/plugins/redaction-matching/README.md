@@ -434,9 +434,10 @@ text and the pixel view both honour): green when the page vouched for the
 name and ruled out every other that fits, amber when it left no evidence or
 another name still stands beside this one. On scanned pages the best width fit
 appears automatically unless the pixels contradict it, where the bar's width is known
-(*A width needs two fixed points*, above). For lines measured on a Word grid
-Recto waits for pixel support and a single remaining candidate before labelling
-automatically. Width alone can leave one wrong name when the true text is
+(*A width needs two fixed points*, above). Recto waits for pixel support and a
+single remaining candidate on a Word grid. The same applies when the page shows
+printer spacing but Recto cannot reproduce the line (`widthLoosePens` without
+a `widthRule`). Width alone can leave one wrong name when the true text is
 missing from the list. Manual selection remains available. On digital pages
 automatic labels are limited to the user's own entries. A contradicted
 entry stays in the panel and appears in red if pinned (`isWritten`).
