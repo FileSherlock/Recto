@@ -38,12 +38,15 @@ export const LABEL = /^([\u2022\u25e6\u25aa\u25a0\u25a1\u2023\u00b7\u2043o\u2013
 // A line that shows no such width keeps the count it came with. Glyphs keep
 // the place they had in `was`.
 export function recount(row) {
+  return countBlanks(row);
+}
+function countBlanks(row, skip) {
   const gaps = [];
   let label = null;
   for (let k = 1; k < row.glyphs.length; k++) {
     const a = row.glyphs[k - 1], b = row.glyphs[k], n = b.i - a.i - 1;
     if (/\.{3}/.test(row.text.slice(a.i, a.i + 4))) break;           // leader dots: what follows is a tab's
-    if (n < 1) continue;
+    if (n < 1 || skip?.has(k)) continue;
     const own = designWidth(a.c, a.run), blank = designWidth(' ', a.run), gap = own && blank && { k, n, wide: (b.x - a.x - own * a.run.sizePt) / (blank * a.run.sizePt) };
     if (gap && !gaps.length && !label && LABEL.test(row.text.slice(row.glyphs[0].i, a.i + 1))) label = gap; else if (gap) gaps.push(gap);
   }
@@ -125,10 +128,69 @@ function spaceGrowth(row, barAt, run, natural) {
     const em = designWidth(a.c, a.run);
     if (em) widths.push(b.x - a.x - em * run.sizePt);
   }
-  if (widths.length < 3) return 0;
+  if (widths.length < 3) return null;
   widths.sort((a, b) => a - b);
   const delta = (widths[(widths.length - 1) >> 1] + widths[widths.length >> 1]) / 2 - natural;
   return Math.abs(delta) > 2 * EIGHTH ? delta : 0;
+}
+
+function returnsToBody(row, k) {
+  const a = row.glyphs[k - 1], b = row.glyphs[k];
+  return a.run.sizePt < b.run.sizePt && sameFace(a.run, b.run) && /^ {1,5}$/.test(row.text.slice(a.i + 1, b.i));
+}
+
+// Each end of the gap is a rounded pen. Use their difference to choose
+// a count and style only. The layout must place both pens separately.
+function openBlanks(row, k, barAt, writer) {
+  const a = row.glyphs[k - 1], b = row.glyphs[k];
+  const prev = letter(a.c, a.run, writer), blank = letter(' ', a.run, writer), next = letter(' ', b.run, writer);
+  if (!prev || !blank || !next) return null;
+  const small = blank.em * a.run.sizePt, body = next.em * b.run.sizePt;
+  const change = spaceGrowth(row, barAt, b.run, body), growth = change ?? 0;
+  // Earlier Word shares equally, modern Word by width up to half a
+  // blank (word-layout.mjs). Two spaces can also straddle the change.
+  const scaled = growth - Math.min(growth, body / 2) * (1 - small / body);
+  // null means ambiguous or possibly a tab. Only an unexplained
+  // distance (undefined) warrants checking the actual device advances.
+  const decide = (advance, full, reduced) => {
+    const gap = b.x - a.x - advance, fits = w => Math.abs(gap - w) <= 2 * EIGHTH;
+    if (gap >= 3 * Math.min(full, ...reduced) - 2 * EIGHTH) return null;
+    const one = reduced.some(fits), two = reduced.some(w => fits(w * 2) || fits(w + full));
+    if (one || fits(full)) {
+      if (two || fits(full * 2)) return null;
+      return { n: 1, body: !one, measured: change != null };
+    }
+    if (two || fits(full * 2)) return { n: 2, body: !two, measured: change != null };
+    return undefined;
+  };
+  const design = decide(prev.em * a.run.sizePt, body + growth, [small + growth, small + scaled]);
+  if (design !== undefined || change == null || prev.estimated || blank.estimated || next.estimated) return design;
+  // In a short stretch the printer can round each blank separately
+  // before any cumulative correction. Use only measured advances.
+  const { unitPt, scale } = gridOf(WRITERS[writer].dpi);
+  const wide = (g, add) => (g.b + Math.round(add * scale / unitPt)) * unitPt;
+  return decide(prev.b * unitPt, wide(next, growth), [wide(blank, growth), wide(blank, scaled)]);
+}
+
+// Neither a bar nor a change of type size is a ruler for the other
+// spaces. Count those first, then the mixed gaps, before a stretched
+// double can be mistaken for a tab and cut away the rest of the line.
+export function recountBar(row, at, writer) {
+  const profile = WRITERS[writer];
+  if (!profile.dpi || profile.pdf !== 'word' || row.tabAt != null || row.bars?.length > 1 || /\t|\.{3}/.test(row.text)) return recount(row);
+  const mixed = [];
+  for (let k = 1; k < row.glyphs.length; k++) {
+    if (k !== at && returnsToBody(row, k) && !LABEL.test(row.text.slice(row.glyphs[0].i, row.glyphs[k - 1].i + 1))) mixed.push(k);
+  }
+  if (!mixed.length) return recount(row);
+  const base = countBlanks(row, new Set([at, ...mixed])), change = new Map();
+  for (const k of mixed) {
+    const blanks = openBlanks(base, k, at, writer);
+    if (!blanks?.measured) return recount(row);
+    const n = base.glyphs[k].i - base.glyphs[k - 1].i - 1;
+    if (n !== blanks.n) change.set(k, blanks.n - n);
+  }
+  return change.size ? respaced(base, change) : base;
 }
 
 // The glyphs of text[from, to) as a writer has them, or null when a letter's
@@ -136,25 +198,14 @@ function spaceGrowth(row, barAt, run, natural) {
 // face nobody measured.
 export function lettersOf(row, from, to, writer, { ahead = false, cuts = null, apart = false, barAt = null } = {}) {
   const out = [], runs = runsOf(row, from, to, ahead);
-  // A single open blank after small capitals can already be back at
+  // Open blanks after small capitals can already be back at
   // body size. Decide once from the two visible pens, before testing any
   // text. Keep the old run if either size could account for the gap.
   if (barAt != null) for (let k = 1; k < row.glyphs.length; k++) {
     const a = row.glyphs[k - 1], b = row.glyphs[k];
-    if (a.i < from || b.i >= to || b.i !== a.i + 2 || row.text[a.i + 1] !== ' ') continue;
-    if (a.run.sizePt >= b.run.sizePt || !sameFace(a.run, b.run)) continue;
-    const prev = designWidth(a.c, a.run), blank = designWidth(' ', a.run), next = designWidth(' ', b.run);
-    if (!prev || !blank || !next) continue;
-    // Each end is a rounded pen. Only the choice of run uses their
-    // difference. The final layout must still place each one separately.
-    const gap = b.x - a.x - prev * a.run.sizePt;
-    const small = blank * a.run.sizePt, body = next * b.run.sizePt;
-    const growth = spaceGrowth(row, barAt, b.run, body);
-    const possible = width => Math.abs(gap - width) <= 2 * EIGHTH;
-    // Earlier Word shares equally, modern Word by width up to half a
-    // blank (word-layout.mjs). Retain the small run if either can fit.
-    const scaled = small + growth - Math.min(growth, body / 2) * (1 - small / body);
-    if (possible(body + growth) && !possible(small + growth) && !possible(scaled)) runs[a.i + 1 - from] = b.run;
+    if (a.i < from || b.i >= to || k === barAt || !returnsToBody(row, k)) continue;
+    const blanks = openBlanks(row, k, barAt, writer);
+    if (blanks?.body && (blanks.measured || blanks.n === 1) && b.i === a.i + 1 + blanks.n) runs.fill(b.run, a.i + 1 - from, b.i - from);
   }
   for (const [k, run] of runs.entries()) {
     const c = row.text[from + k], g = letter(c, run, writer) ?? (from + k === to - 1 ? mark(c, run, writer) : null);

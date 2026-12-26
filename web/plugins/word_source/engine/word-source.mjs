@@ -25,7 +25,7 @@
 // (openKern: the pairs once ligatures are on), or null. With it a document is
 // also tried as a kerned one, which Word's own have been since 2023.
 import { WRITERS, countRuns, designWidth, inTables, kernedIn, layParagraph, letter, placeUnits, sameRun, shareLigature, toUnits } from './word-line.mjs';
-import { COVERS, EIGHTH, LABEL as LIST, SPREAD, STEPS, onStep, blankAfter, blankBefore, cutAtDash, evened, explainRow, lettersOf, likelyTwips, pensOf, plainPens, recount, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
+import { COVERS, EIGHTH, LABEL as LIST, SPREAD, STEPS, onStep, blankAfter, blankBefore, cutAtDash, evened, explainRow, lettersOf, likelyTwips, pensOf, plainPens, recount, recountBar, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
 
 const sum = (list, f = v => v) => list.reduce((s, v) => s + f(v), 0);
 const most = (list, key = v => v) => {
@@ -978,7 +978,7 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
   // Behind a tab the line is laid from the tab's stop: what stands before it,
   // the number of a paragraph, moves nothing, and only the blanks after it fill
   // the line.
-  let laid = recount(settle([row], place)[0]), edge = to != null && Math.abs(to - margins.edge + right) < .3 ? to : margins.edge - right;
+  let laid = recountBar(settle([row], place)[0], at, writer), edge = to != null && Math.abs(to - margins.edge + right) < .3 ? to : margins.edge - right;
   if (listStart !== undefined) {
     if (listStart == null || !at || at >= laid.glyphs.length || !LIST.test(laid.glyphs.slice(0, at).map(g => g.c).join(''))) return { why: 'unproven' };
     // The separator supplied with the text stands for the tab itself.
