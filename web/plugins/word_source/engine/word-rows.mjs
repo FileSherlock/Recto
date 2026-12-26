@@ -110,25 +110,51 @@ export function runsOf(row, from, to, ahead = false) {
   return out;
 }
 
+const sameFace = (a, b) => a.family === b.family && a.bold === b.bold && a.italic === b.italic;
+
+// On a filled line even a small blank can look as wide as a body blank.
+// Measure the change on ordinary single blanks in the returning size,
+// using both visible sides and never the gap to be tested.
+function spaceGrowth(row, barAt, run, natural) {
+  const widths = [];
+  for (let i = 1; i < row.glyphs.length; i++) {
+    if (i === barAt) continue;
+    const a = row.glyphs[i - 1], b = row.glyphs[i];
+    if (b.i !== a.i + 2 || row.text[a.i + 1] !== ' ') continue;
+    if (a.run.sizePt !== run.sizePt || b.run.sizePt !== run.sizePt || !sameFace(a.run, run) || !sameFace(b.run, run)) continue;
+    const em = designWidth(a.c, a.run);
+    if (em) widths.push(b.x - a.x - em * run.sizePt);
+  }
+  if (widths.length < 3) return 0;
+  widths.sort((a, b) => a - b);
+  const delta = (widths[(widths.length - 1) >> 1] + widths[widths.length >> 1]) / 2 - natural;
+  return Math.abs(delta) > 2 * EIGHTH ? delta : 0;
+}
+
 // The glyphs of text[from, to) as a writer has them, or null when a letter's
 // width is not known. The last one's need not be: a list mark may be of a
 // face nobody measured.
-export function lettersOf(row, from, to, writer, { ahead = false, cuts = null, apart = false, measured = false } = {}) {
+export function lettersOf(row, from, to, writer, { ahead = false, cuts = null, apart = false, barAt = null } = {}) {
   const out = [], runs = runsOf(row, from, to, ahead);
   // A single open blank after small capitals can already be back at
   // body size. Decide once from the two visible pens, before testing any
   // text. Keep the old run if either size could account for the gap.
-  if (measured) for (let k = 1; k < row.glyphs.length; k++) {
+  if (barAt != null) for (let k = 1; k < row.glyphs.length; k++) {
     const a = row.glyphs[k - 1], b = row.glyphs[k];
     if (a.i < from || b.i >= to || b.i !== a.i + 2 || row.text[a.i + 1] !== ' ') continue;
-    if (a.run.sizePt >= b.run.sizePt || a.run.family !== b.run.family || a.run.bold !== b.run.bold || a.run.italic !== b.run.italic) continue;
+    if (a.run.sizePt >= b.run.sizePt || !sameFace(a.run, b.run)) continue;
     const prev = designWidth(a.c, a.run), blank = designWidth(' ', a.run), next = designWidth(' ', b.run);
     if (!prev || !blank || !next) continue;
     // Each end is a rounded pen. Only the choice of run uses their
     // difference. The final layout must still place each one separately.
     const gap = b.x - a.x - prev * a.run.sizePt;
+    const small = blank * a.run.sizePt, body = next * b.run.sizePt;
+    const growth = spaceGrowth(row, barAt, b.run, body);
     const possible = width => Math.abs(gap - width) <= 2 * EIGHTH;
-    if (possible(next * b.run.sizePt) && !possible(blank * a.run.sizePt)) runs[a.i + 1 - from] = b.run;
+    // Earlier Word shares equally, modern Word by width up to half a
+    // blank (word-layout.mjs). Retain the small run if either can fit.
+    const scaled = small + growth - Math.min(growth, body / 2) * (1 - small / body);
+    if (possible(body + growth) && !possible(small + growth) && !possible(scaled)) runs[a.i + 1 - from] = b.run;
   }
   for (const [k, run] of runs.entries()) {
     const c = row.text[from + k], g = letter(c, run, writer) ?? (from + k === to - 1 ? mark(c, run, writer) : null);
@@ -475,7 +501,7 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   if (!(left.length || right.length) || (!left.length && start == null) || (!right.length && edge == null) || row.whole === false) return null;
   const side = list => {
     if (!list.length) return { glyphs: [], seen: [] };
-    const from = list[0].i, glyphs = lettersOf(row, from, list.at(-1).i + 1, writer, { apart: true, measured: dpi && profile.pdf === 'word' }), seen = [];
+    const from = list[0].i, glyphs = lettersOf(row, from, list.at(-1).i + 1, writer, { apart: true, barAt: dpi && profile.pdf === 'word' ? at : null }), seen = [];
     for (const g of list) seen[g.i - from] = g.x;
     return glyphs && { glyphs, seen };
   };
