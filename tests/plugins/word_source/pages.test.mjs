@@ -342,6 +342,29 @@ test('visible words across a gap do not anchor a bar in the middle of a line', {
   }
 });
 
+test('a page laid by plain widths names no writer, and a bar on it is measured all the same', { skip }, async () => {
+  const { openDesk } = await load('word_source/desk.mjs'), source = await load('word_source/engine/word-source.mjs');
+  const run = { family: 'Times New Roman', sizePt: 12 }, text = 'the quick brown fox jumps over a lazy dog, and every good boy does fine while nobody minds the small print of an old contract; '.repeat(4).trim();
+  const read = origin => {
+    const rows = [0, 1, 2].flatMap(p => layParagraph({ runs: [{ ...run, text }] }, { origin, width: 468 }, 'exact').lines.map((line, k) => {
+      const own = text.slice(line.from, line.to).trimEnd();
+      return { text: own, y: 84 + p * 100 + k * 13.8, bars: [], glyphs: [...own].flatMap((c, i) => (c === ' ' ? [] : [{ c, i, x: seen(line.pens[i]) * PT, run }])) };
+    }));
+    const answer = openDesk(source), found = answer({ type: 'look', pages: [{ w: 816, h: 1056, rows }] }), page = answer({ type: 'page', page: 1, rows });
+    const from = rows[0].text.indexOf('brown'), at = rows[0].glyphs.findIndex(g => g.i === from), glyphs = rows[0].glyphs;
+    const row = { ...rows[0], glyphs: glyphs.filter(g => g.i < from || g.i >= from + 5), bars: [[glyphs[at].x, glyphs[at + 5].x - 3]] };
+    return { found, page, got: answer({ type: 'try', page: 1, index: 0, at, row, run, texts: [' brown ', ' browns '] }) };
+  };
+  for (const [origin, known] of [[72, true], [65, false]]) {
+    const { found, page, got } = read(origin);
+    assert.equal(found.source, known ? 'word' : null);
+    assert.equal(found.plain, !known);
+    assert.equal(found.writer, 'exact');
+    assert.equal(page.exact, page.lines);
+    assert.ok(Math.abs(got.offs[0]) <= got.slack && Math.abs(got.offs[1]) > got.slack);
+  }
+});
+
 test('a confirmed manual Word break contributes no trailing space to the masked line', { skip }, async () => {
   const { openDesk } = await load('word_source/desk.mjs'), source = await load('word_source/engine/word-source.mjs');
   const run = { family: 'Times New Roman', sizePt: 12 }, column = { mode: 15, origin: 72, width: 348.3 };
@@ -437,6 +460,9 @@ test('the finding in words', { skip }, () => {
   assert.match(WP.verdict({ source: null, why: 'mail' }), /e-mail/);
   assert.match(WP.verdict({ source: null, why: 'size', detail: '816 × 1073 pixels' }), /1073/);
   assert.match(WP.verdict({ source: null, why: 'lines' }), /Not Word/);
+  const plain = WP.verdict({ source: null, why: 'plain', plain: true, writer: 'exact', margins }, { lines: 40, exact: 39 });
+  assert.match(plain, /^Not known who wrote it: .*own widths · 39 of 40 lines match/);
+  assert.doesNotMatch(plain, /Word/);
   assert.match(WP.verdict(null), /No text/);
   // Word measures in twips; 2.5 cm are 1,417 of them
   assert.match(WP.verdict({ source: 'word', writer: 'word', margins: { left: 70.85, edge: 555.3, look: { kern: true, ligatures: true } } }), /^Laid by Word \(modern\), kerned, margins 2\.5 cm and 2 cm$/);

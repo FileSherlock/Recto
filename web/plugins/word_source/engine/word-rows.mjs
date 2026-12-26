@@ -547,6 +547,12 @@ function roundings(ideal, letters) {
   const all = sumOf(list.map(([, f]) => f));
   return list.map(([v, f]) => [v, f / all]).filter(([, f]) => f >= .02).sort((p, q) => q[1] - p[1]);
 }
+// The reader places a letter to a quarter of a pixel, so it is up to an eighth
+// off. About one letter in a hundred goes to the step next to its own and stands
+// up to .04 pt further off: one of those says nothing against a text. A text of
+// the wrong width moves every letter behind the bar. So a few letters may, on
+// either side of it: one, and one more for every twelve or so.
+const NEXT_STEP = .0375, astray = letters => 1 + Math.floor(.08 * letters);
 export function tryTexts(row, at, texts, writer, { run, edge = null, start = null, tab = false, seams = 0, edited = false, margin = 0, mode = null, slack = EIGHTH, broken = 1, counted = [], black = null, justified = false }) {
   const profile = WRITERS[writer], { dpi } = profile, left = row.glyphs.slice(0, at), right = row.glyphs.slice(at), unit = dpi ? 72 / dpi : 0;
   if (!(left.length || right.length) || (!left.length && start == null) || (!right.length && edge == null) || row.whole === false) return null;
@@ -579,6 +585,7 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   // (a filled line's column is measured from where it starts, not from the unit it stands on)
   const exact = new Map(units.map(u => [u, measured ? twipsOf(u, dpi, margin)[0] : start]));
   // (loose: the letters behind the bar are held to one another only, not to their place)
+  const strays = dpi && profile.pdf === 'word';
   const furthest = (pens, seen, loose = false) => {
     let off = 0, lo = Infinity, hi = -Infinity;
     for (let i = 0; i < pens.length; i++) {
@@ -586,7 +593,17 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
       const d = pens[i] - seen[i];
       if (loose && i >= a.glyphs.length) { lo = Math.min(lo, d); hi = Math.max(hi, d); } else if (Math.abs(d) > Math.abs(off)) off = d;
     }
-    return hi - lo > 2 * Math.abs(off) ? (hi - lo) / 2 : off;
+    if (hi - lo > 2 * Math.abs(off)) return (hi - lo) / 2;
+    if (!strays || loose || Math.abs(off) <= slack || Math.abs(off) > slack + NEXT_STEP) return off;
+    // (then the furthest of the others is what the text is off)
+    let within = 0; const n = [0, 0], out = [0, 0];
+    for (let i = 0; i < pens.length; i++) {
+      if (seen[i] === undefined) continue;
+      const d = pens[i] - seen[i], k = i < a.glyphs.length ? 0 : 1;
+      n[k]++;
+      if (Math.abs(d) > slack) out[k]++; else if (Math.abs(d) > Math.abs(within)) within = d;
+    }
+    return out.every((o, k) => o <= astray(n[k])) ? within : off;
   };
   const worst = (glyphs, seen, s, u, state, loose) => furthest(profile.pdf === 'word' ? stretchPens(glyphs, s, u, dpi, project) : printedPens(glyphs, s, u, profile, state), seen, loose);
   // Word cuts its text by the count of letters, the hidden ones included: does
@@ -626,8 +643,10 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
     // Word can restart a PDF piece inside a run. After a failed continuous
     // layout, retry the same printer advances with the open row's rule.
     if (retry) for (const { u, units } of retry) {
-      const edits = findEdits(glyphs, units, seen, u, dpi, breaks, slack);
-      if (edits) return furthest(pensOf({ glyphs, units, u, edits }, profile), seen);
+      for (const s of own.unknown ? [slack] : [slack, slack + NEXT_STEP]) {
+        const edits = findEdits(glyphs, units, seen, u, dpi, breaks, s), at = edits && furthest(pensOf({ glyphs, units, u, edits }, profile), seen);
+        if (edits && Math.abs(at) <= slack) return at;
+      }
     }
     return best;
   };

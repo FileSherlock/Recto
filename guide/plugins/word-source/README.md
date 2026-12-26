@@ -42,6 +42,10 @@ everything that compares with the page's pixels.
   through Adobe's Distiller, which spaces 63 letters at a time. The finding names
   which. Such a page is also found when it was moved or scaled a little since; its
   letters are then given where the page shows them.
+- Letters that stand by the font's own widths, without a printer's grid, are laid so by
+  many programs. If the lines also start on Word's rulers the finding says Word. If not, it
+  says that nobody knows who wrote the page. The lines come back all the same, so
+  a bar on them is measured and the page can be edited and saved.
 - Where no layout brings the letters back but margins and line breaks are
   Word's, the finding says so. The letters then stay as read, and the page can
   still be edited and saved, laid as today's Word would.
@@ -83,7 +87,7 @@ typing into each the saved Word file was laid by Word as the frame showed it (re
 under a redaction bar on such a page: the bar's line is laid again with each,
 and a text fits if every letter beside the bar stays where it is. `left` and
 `right` are the read boxes beside the bar, `run` the hidden text's face; a text
-comes with the blanks around it. → `{ writer, filled, far, slack, offs, strict }`, page
+comes with the blanks around it. → `{ writer, filled, far, slack, offs, strict, loose }`, page
 pixels: per text by how much the letter furthest off is off (+ too wide), which
 is a fit up to the slack. Or null: no writer found, a second bar or an unread
 letter in the line, or a line the writer's rule does not hold for. That is asked
@@ -95,9 +99,12 @@ behind it move a little. Such a seam may lie under the bar, where nobody sees it
 text may have some in its line, up to four, as an open line may. Documents without a seam
 elsewhere are held to the strict rule.
 
-When Word saved the file on a printer grid, `strict` means each visible letter must
+When Word saved the file on a printer grid, `strict` means the visible letters must
 be within 0.10125 pt (0.135 page pixels at 96 dpi). The grid already accounts for
-rounding. Other lines that fail to reproduce leave this limit unchanged. Each reading
+rounding. The reader puts about one letter in a hundred a step aside, so a few letters on
+each side of the bar may be up to 0.0375 pt further off. A wrong width moves all of them.
+Where fewer than three open lines in five of the document come back, the limit is twice as
+wide and the answer says `loose`. Each reading
 has to account for the gaps at both edges with its own spaces.
 
 **A hidden text has a width only between two places that are known.** Letters are one

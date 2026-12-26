@@ -478,7 +478,7 @@ async function ocrMeasureWidths(box, strings) {
   // — or by the word of the plugin that knows whose page it is
   const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && (hvPrinterKnown() || hvPageRule(box.page).loosePens().loose);
   return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(laid?.side ? { openSide: laid.side } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}),
-    ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), ...(hole.lineLimit != null ? { lineLimit: hole.lineLimit * sx } : {}),
+    ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), ...(hole.lineLimit != null ? { lineLimit: hole.lineLimit * sx, ...(hole.loose ? { loose: true } : {}) } : {}),
       offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
 // the advance every letter of a typewriter face has, page px; 0 for any other face
@@ -654,7 +654,7 @@ async function hvPrinterHole(box, nb, set, texts, prefix = false) {
   }));
   const test = text => best.get(text) || null;
   test.rule = got.writer; test.justified = got.filled === true; test.readings = readings; test.far = bare;
-  if (got.strict) test.lineLimit = got.slack;
+  if (got.strict) { test.lineLimit = got.slack; test.loose = !!got.loose; }
   return test;
 }
 

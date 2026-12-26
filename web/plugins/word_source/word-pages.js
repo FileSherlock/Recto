@@ -350,13 +350,14 @@
 
   // ── in words ──
 
-  const WRITER = { word: 'Word (modern)', classic: 'an older Word', 'word-1200': 'Word for a 1200 dpi printer', 'classic-1200': 'an older Word for a 1200 dpi printer', exact: 'Word, by the font’s own widths',
+  const WRITER = { word: 'Word (modern)', classic: 'an older Word', 'word-1200': 'Word for a 1200 dpi printer', 'classic-1200': 'an older Word for a 1200 dpi printer', exact: 'Word, by the font’s own widths', plain: 'the font’s own widths',
     'classic-distiller': 'Word, printed through Adobe Distiller', 'word-printed': 'Word, printed at 600 dpi', 'classic-printed': 'an older Word, printed at 600 dpi', 'word-printed-1200': 'Word, printed at 1200 dpi', 'word-printed-300': 'Word, printed at 300 dpi' };
   // (metric margins by the millimetre, unless the inches are the rounder ones)
   const inch = pt => { const mm = pt / 72 * 25.4; return Math.abs(pt / 9 - Math.round(pt / 9)) > .01 && Math.abs(mm - Math.round(mm)) < .02 ? `${Math.round(mm) / 10} cm` : `${+(pt / 72).toFixed(2)}″`; };
   // What was found, for the bar. totals: the tally of the pages done.
   function verdict(found, totals = null) {
     if (!found) return 'No text read yet';
+    if (found.plain) return `Not known who wrote it: its letters stand by the font’s own widths${totals?.lines ? ` · ${totals.exact} of ${totals.lines} lines match letter for letter` : ''}`;
     if (!found.source) return found.why === 'mail' ? 'Not looked at: the document starts like an e-mail'
       : found.why === 'size' ? `Not looked at: ${found.detail}` : 'Not Word’s: no Word we know lays these lines';
     const margins = `margins ${inch(found.margins.left)} and ${inch(612 - found.margins.edge)}`;

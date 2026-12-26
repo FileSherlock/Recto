@@ -91,8 +91,8 @@
       }
       ws.found = found;
       sync();
-      if (found.source === 'word') for (const n of numbers) { await recover(n, seq, read.get(n)); if (!live(seq)) return; }
-      window.PDFHooks?.emit('document:source', { source: found.source, writer: WP.WRITER[found.writer] || null, why: found.why || null });
+      if (found.source === 'word' || found.plain) for (const n of numbers) { await recover(n, seq, read.get(n)); if (!live(seq)) return; }
+      window.PDFHooks?.emit('document:source', { source: found.source, writer: found.plain ? null : WP.WRITER[found.writer] || null, why: found.why || null });
     } catch (e) {
       console.warn('Word source:', e);
       if (live(seq)) ws.note = `Word source: ${e.message}`;
@@ -119,9 +119,10 @@
   // laying the bar's line again with each. left, right: the read boxes beside
   // it, null where the bar opens or closes its line; run: { family, bold,
   // italic, sizePt } of the hidden text.
-  //   → { writer, filled, far, slack, offs, strict } — per text by how much the letter
+  //   → { writer, filled, far, slack, offs, strict, loose } — per text by how much the letter
   //     furthest off is off, page px, + where the text is too wide; it fits up
-  //     to the slack. With strict, rounding is already included in it.
+  //     to the slack. With strict, rounding is already included in it; with loose
+  //     it is twice as wide, most open lines of the document not coming back.
   //     null for a text the face has no letters for. far: 'start'
   //     or 'end' where the paragraph stood in for the letters missing on that side.
   //   → { writer, why, side? } when a line end is unknown or a gap rules out
@@ -138,8 +139,8 @@
     const own = { ...run, family: WP.familyOf(run.family) }, faces = ws.fonts ? await facesOf([at.row], texts.map(text => ({ text, run: own }))) : null;
     const got = await ask({ type: 'try', page: bar.page, index: at.index, row: at.row, at: at.at, texts, run: own, ...(faces ? { faces } : {}) });
     if (!got || !live(seq)) return null;
-    const writer = WP.WRITER[ws.found.writer] || ws.found.writer;
-    return got.why ? { writer, ...got } : { writer, filled: got.filled, far: got.far, strict: !!got.strict, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };
+    const writer = WP.WRITER[ws.found.plain ? 'plain' : ws.found.writer] || ws.found.writer;
+    return got.why ? { writer, ...got } : { writer, filled: got.filled, far: got.far, strict: !!got.strict, loose: !!got.loose, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };
   }
 
   // ── the page as Word text ──
@@ -270,7 +271,7 @@
     waiting = setTimeout(async () => {
       const n = state.currentPage;
       if (ws.busy || ws.pages.has(n) || typeof utbState === 'undefined') return;
-      if (ws.found?.source === 'word') { await recover(n, ws.seq).catch(e => console.warn('Word source:', e)); sync(); }
+      if (ws.found?.source === 'word' || ws.found?.plain) { await recover(n, ws.seq).catch(e => console.warn('Word source:', e)); sync(); }
       else if (!ws.found && withText().length) look();
     }, 1500);
   });

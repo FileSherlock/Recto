@@ -1320,7 +1320,7 @@ async function measureNames(box, strings) {
         // far: the side with no letters, whose end the paragraph gave
         if (rule) {
           how = { justified: !!r.justified, readings: r.readings || [], reads: {}, ...(r.far ? { far: r.far } : {}) };
-          if (strict) how.lineLimit = r.lineLimit;
+          if (strict) { how.lineLimit = r.lineLimit; if (r.loose) how.loose = true; }
           strings.forEach((c, i) => { if (r.reads?.[i]) how.reads[c] = r.reads[i]; });
         }
       }
@@ -2459,7 +2459,7 @@ function rmRenderBar() {
 function rmUnwritten(box, entries) {
   const n = entries.length, left = standing(box, entries), pick = 'Click one to write it';
   if (!left) return `<p class="rm-note is-warn">The pixels at the bar's edges speak against ${n === 1 ? 'the one name' : `all ${n} names`} on the list, so none is written on the bar. ${pick} anyway.</p>`;
-  if (box.widthHow?.lineLimit != null) return `<p class="rm-note">${left === 1 ? 'One name fits the Word layout, but the pixels do not confirm it.' : `${left} names still fit the Word layout.`} Recto labels the bar automatically only when the pixels support a single remaining name. ${pick}.</p>`;
+  if (box.widthHow?.lineLimit != null) return `<p class="rm-note">${left === 1 ? 'One name fits the Word layout, but the pixels do not confirm it.' : `${left} names still fit the Word layout.`}${box.widthHow.loose ? ' Most open lines of this document do not match Word’s layout exactly, so names up to twice as far off are kept here.' : ''} Recto labels the bar automatically only when the pixels support a single remaining name. ${pick}.</p>`;
   if (!rmWidthKnown(box)) return `<p class="rm-note is-warn">Nobody can say how wide the hidden text is: it ends somewhere under the black. ${n === 1 ? 'One name of the lists has' : `${rmNumber(n)} names have`} room there. That says nothing for ${n === 1 ? 'it' : 'any of them'}, so none is written on the bar. ${pick} anyway.</p>`;
   if (printerFallback(box)) return `<p class="rm-note">Recto could not reproduce the printer’s spacing on this line. It shows the closest widths here and labels the bar automatically only when the pixels support a single remaining name. ${pick}.</p>`;
   return `<p class="rm-note">${n === 1 ? 'One name is' : `${n} names are`} as wide as the bar. That alone does not say ${n === 1 ? 'it is the hidden one' : 'which it is, if any'}, so none is written on the bar. ${pick}.</p>`;

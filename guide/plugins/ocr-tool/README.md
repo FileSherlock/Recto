@@ -521,8 +521,10 @@ that is not a pen (the black's, or a word the bar partly covers), or neighbours 
 two lines.
 
 For a file Word saved on a printer grid, `lineLimit` gives the full limit in view
-pixels. Each width is the bar width plus the signed displacement of the worst visible
-letter. The matcher compares this displacement directly, with no extra rounding.
+pixels. Each width is the bar width plus the signed displacement of the furthest visible
+letter, leaving out the few the reader may have put a step aside. The matcher compares this
+displacement directly, with no extra rounding. `loose` says that the limit is twice as wide
+because most open lines of the document do not come back.
 
 **How many spaces stand beside the text is asked of each text**, where the page
 leaves it open (`hvReadings`). The refiner settles it once for the bar, by rules

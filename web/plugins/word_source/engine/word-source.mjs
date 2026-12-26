@@ -97,9 +97,28 @@ export function whoWrote(rows, { edge: about = null, left = null, sample = 60, w
       best = again;
     }
   }
+  // A seam mends a line a printer's grid does not lay, and the finer the grid the
+  // more it mends. Where plain widths bring back as many lines as the best grid
+  // does without any, there is no grid. Off Word's rulers nothing says that it
+  // was Word either (plain). Where the grid had not brought back enough to be the
+  // writer, plain widths have to lay three lines in five (of the archive's
+  // documents with fewer, one hidden text in eighteen did not fit, of the others
+  // one in seventy), and a printer that explains the page goes first (doubt).
+  const enough = t => t.exact >= 4 && t.exact >= (WRITERS[t.writer].dpi === 1200 || WRITERS[t.writer].pdf !== 'word' ? .6 : .4) * t.rows;
+  const doubt = !enough(best);
+  let flat = plain.find(t => t.writer === 'exact'), taken = false;
+  // (kerned, plain widths need no seam either: a pair set closer is one to those that are not)
+  if (flat && faces && flat.clean < .9 * flat.rows) for (const look of LOOKS) {
+    const [kerned] = tryWriters(as(look), ['exact'], { about, left, slack });
+    if (kerned.clean > flat.clean) flat = { ...kerned, look };
+  }
+  if (flat && (best.writer === 'exact' ? flat.look : (WRITERS[best.writer].dpi && WRITERS[best.writer].pdf === 'word' && flat.clean >= best.clean)) && flat.clean >= 4 && flat.clean >= (doubt ? .6 : .4) * flat.rows) {
+    if (flat.plain) return { writer: null, plain: true, ...(doubt ? { doubt } : {}), share: flat.clean / flat.rows, tried, look: flat.look ?? null, edge: null, mode: null };
+    [best, taken] = [flat, true];
+  }
   const { modes } = best;
-  const profile = WRITERS[best.writer], found = best.exact >= 4 && best.exact >= (profile.dpi === 1200 || profile.pdf !== 'word' ? .6 : .4) * best.rows;
-  return { writer: found ? best.writer : null, ...(found && best === again ? { second: true } : {}), share: best.rows ? best.exact / best.rows : 0, tried, look: found ? best.look ?? null : null, edge: found && best.of > 1 ? best.edge : null,
+  const found = enough(best);
+  return { writer: found ? best.writer : null, ...(found && best === again ? { second: true } : {}), ...(taken && doubt ? { doubt } : {}), share: best.rows ? best.exact / best.rows : 0, tried, look: found ? best.look ?? null : null, edge: found && best.of > 1 ? best.edge : null,
     // (one line more or less is chance)
     mode: found && Math.abs(modes[14] - modes[15]) > 1 + .1 * (modes[14] + modes[15]) ? (modes[14] > modes[15] ? 14 : 15) : null };
 }
@@ -153,7 +172,7 @@ function tryWriters(long, writers, { about, left, slack, review = false }) {
   const alone = writer => plain.get(writer).filter(f => f?.exact).length, most = Math.max(...writers.map(alone)), open = about != null && long.every(r => nearEdge(r, about));
   const worth = writer => (most ? alone(writer) >= .5 * most : open);
   for (const writer of writers) {
-    const t = { writer, rows: 0, exact: 0, letters: 0, placed: 0, modes: { 14: 0, 15: 0 } }, starts = [];
+    const t = { writer, rows: 0, exact: 0, clean: 0, letters: 0, placed: 0, modes: { 14: 0, 15: 0 } }, starts = [];
     const { edge, of } = worth(writer) ? edgeOf(long, writer, about, { slack, left, review }) : { edge: about, of: 0 };
     Object.assign(t, { edge, of });
     for (const [k, row] of long.entries()) {
@@ -170,9 +189,9 @@ function tryWriters(long, writers, { about, left, slack, review = false }) {
       t.rows++;
       t.letters += found.letters;
       t.placed += found.placed;
-      if (found.exact) { t.exact++; starts.push(found.stretches.at(-1).x); }
+      if (found.exact) { t.exact++; starts.push(found.stretches.at(-1).x); if (!found.edits) t.clean++; }
     }
-    if (!WRITERS[writer].dpi && starts.filter(nearQuarter).length * 2 < starts.length) t.exact = t.placed = 0;
+    if (!WRITERS[writer].dpi && starts.filter(nearQuarter).length * 2 < starts.length) { t.plain = true; t.exact = t.placed = 0; }
     tried.push(t);
   }
   return tried;
@@ -1014,9 +1033,11 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
   const got = tryTexts(laid, at, texts, writer, { run, start, tab: listStart != null, seams, edited: margins.edited, margin: margins.left ?? 0, edge, black, justified, mode: margins.mode, slack: EIGHTH + (place?.slack ?? 0), broken: blanks, counted: place0?.slice(1).map(([at, from]) => ({ at, from })) ?? [] });
   if (!got?.offs) return got;
   // The grid and PDF rounding have already been applied to every visible
-  // letter. Unexplained lines elsewhere do not move this line's anchors.
+  // letter: the limit is all there is, no rounding comes on top. Twice as much
+  // where the document's own open lines ask for it. (Whether the line has room
+  // for a text at all was asked at the strict one, as in any document.)
   const profile = WRITERS[writer];
-  if (profile.dpi && profile.pdf === 'word') return { ...got, strict: true };
+  if (profile.dpi && profile.pdf === 'word') return { ...got, strict: true, ...(margins.loose ? { loose: true, slack: 2 * got.slack } : {}) };
   return { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) };
 }
 
@@ -1077,8 +1098,10 @@ export function recoverDocument(pages, { lines = null, faces = null } = {}) {
   if (!may.ok) return { source: null, ...may, pages: [] };
   const seen = marginsOf(pages.map(p => p.rows.map(r => dressed(r, null, faces)))), as = whoWrote(pages.flatMap(p => p.rows), { edge: seen.edge, left: seen.left, faces });
   // (a writer only the second look found may be a printer's file: whichever explains more of it)
-  const printed = !as.writer || as.second ? whoPrinted(pages.map(p => p.rows), { edge: seen.edge }) : null;
-  const { writer, share, tried, mode: shared, place = null, look = null, edge: exact = null } = printed && (!as.writer || printed.share > as.share) ? printed : as;
+  const printed = (!as.writer && !as.plain) || as.second || as.doubt ? whoPrinted(pages.map(p => p.rows), { edge: seen.edge }) : null;
+  const who = printed && ((!as.writer && !as.plain) || as.doubt || printed.share > as.share) ? printed : as, { share, tried, mode: shared, place = null, look = null, edge: exact = null } = who;
+  // (plain: nobody knows by whom, but how its lines are laid is known, and a bar in one can be measured)
+  const plain = !!who.plain, writer = plain ? 'exact' : who.writer;
   const margins = marginsOf(pages.map(p => p.rows.map(r => dressed(r, look, faces))), { writer, place, edge: seen.edge, filled: place ? null : exact });
   if (look) margins.look = look;
   const all = mode => pages.map(p => p.w === 816 && p.h === 1056 ? recoverPage(p.rows, { writer, faces, margins: { ...margins, mode } }) : null);
@@ -1103,8 +1126,15 @@ export function recoverDocument(pages, { lines = null, faces = null } = {}) {
   // them to establish room. Require two open lines with at least two
   // breaks each, confirmed by the paragraph after Word's own cuts.
   if (sum(out, page => page ? sum(page.paragraphs, p => p.rows.filter(r => r.edited).length) : 0) >= 2) margins.edited = true;
+  // Where the writer lays fewer than three open lines in five, it is not all
+  // there is to these lines: a bar's own is not held to the strict limit (tryBar).
+  if (WRITERS[writer]?.dpi && WRITERS[writer].pdf === 'word') {
+    const open = out.flatMap(page => page?.paragraphs.flatMap(p => p.rows) ?? []).filter(r => !r.row.bars?.length && r.row.whole !== false && r.row.glyphs.length >= 12);
+    if (open.filter(r => r.exact).length < .6 * open.length) margins.loose = true;
+  }
   const { votes, of } = margins.wraps;
   // no writer brings the lines back, but margins and line breaks are Word's
   const alike = !writer && of >= 8 && votes >= .85 * of && nearQuarter(margins.left) && nearQuarter(margins.edge);
+  if (plain) return { source: null, why: 'plain', detail: 'its letters stand by the font’s own widths, which many programs do', writer: null, plain: writer, share, tried, margins, pages: out };
   return { source: writer || alike ? 'word' : null, ...(writer || alike ? {} : { why: 'lines', detail: 'no writer of Word lays its lines' }), writer, share, tried, margins, pages: out };
 }

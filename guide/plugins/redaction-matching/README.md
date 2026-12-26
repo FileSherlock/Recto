@@ -338,7 +338,9 @@ A name fits when its measured width lies within the bar's **fit range**:
   fit the one with more room to spare is the nearer.
 
   **When Word saved the PDF on a printer grid**, the reader gives the final
-  limit (`widthHow.lineLimit`), 0.10125 pt or 0.135 px at 96 dpi. Each width
+  limit (`widthHow.lineLimit`), 0.10125 pt or 0.135 px at 96 dpi, and twice that
+  where most open lines of the document do not come back (`widthHow.loose`, which
+  the panel says). Each width
   is the bar width plus the signed error of the furthest visible letter.
   The matcher adds no rounding or margin allowance. A tighter user field
   still wins. A name the line cannot measure gets no width. A plain font

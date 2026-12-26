@@ -4,7 +4,8 @@
 // paragraphs are set: that is what tells where a line starts and ends.
 //
 //   { type: 'look', pages: [{ w, h, rows }], lines? }   whose pages are these?
-//        → { source, why, detail, writer, margins, share }
+//        → { source, why, detail, writer, plain, margins, share }
+//          (plain: the letters stand by the font's own widths, by whom nobody knows)
 //        margins.look: how letters stand side by side, { kern, ligatures }
 //   { type: 'page', rows, page? }                       one page, recovered
 //        → { page, paragraphs, lines, exact } — a row keeps its place among the
@@ -35,9 +36,10 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
     if (m.faces) keep(m.faces);
     if (m.type === 'look') {
       const d = recoverDocument(m.pages, { lines: m.lines ?? null, faces: Object.keys(tables).length ? faces : null });
-      found = d.source ? { writer: d.writer, margins: d.margins, faces } : null;
+      const writer = d.writer ?? d.plain ?? null;
+      found = d.source || writer ? { writer, margins: d.margins, faces } : null;
       set.clear();
-      return { source: d.source, why: d.why, detail: d.detail, writer: d.writer ?? null, margins: d.margins ?? null, share: d.share ?? 0 };
+      return { source: d.source, why: d.why, detail: d.detail, writer, plain: !!d.plain, margins: d.margins ?? null, share: d.share ?? 0 };
     }
     if (m.type === 'page') {
       if (!found) throw new Error('nothing to recover a page by');

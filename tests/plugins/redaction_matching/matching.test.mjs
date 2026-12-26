@@ -320,6 +320,7 @@ test('the Word grid limit is final for both directions, missing glyphs and typed
     const single = await measureNames(box, ['Cy Dee']);
     assert.equal(single.widths['Cy Dee'], box.widths['Cy Dee']);
     assert.equal(single.how.lineLimit, .135);
+    assert.equal(single.how.loose, undefined);
     box.verdicts = { Ada: { verdict: 'consistent' } };
     labelBar(box);
     assert.equal(box.labelText, 'Ada');
