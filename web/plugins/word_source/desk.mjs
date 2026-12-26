@@ -45,7 +45,15 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
       const r = recoverPage(m.rows.map((row, index) => ({ ...row, index })), found), indexOf = q => q.row.index;
       // (what a line's neighbours have to say of it, for 'try')
       if (m.page != null) set.set(m.page, r.paragraphs.map(({ align, left, right, first, rows, kern }) => ({ align, left, right, first, kern,
-        rows: rows.map(({ exact, plain, starts, ends, barStart, listStart, blanks, counted, row }) => ({ exact, plain, starts, ends, barStart, listStart, blanks, counted, index: row.index })) })));
+        rows: rows.map(({ exact, plain, starts, ends, barStart, listStart, blanks, counted, row, hard }, i) => {
+          // A short word might be tied to the next by a nonbreaking space.
+          // Rely on the inferred break only when the entire next line is
+          // one visible, fully placed word with no possible split at a dash.
+          const next = rows[i + 1];
+          const manual = hard && next?.exact && next.row.whole !== false && !next.row.bars?.length &&
+            !/[\s\u2013\u2014-]/.test(next.row.text.trim());
+          return { exact, plain, starts, ends, barStart, listStart, blanks, counted, index: row.index, manual };
+        }) })));
       return { page: r.page, lines: r.lines, exact: r.exact, paragraphs: r.paragraphs.map(p => ({
         align: p.align, filled: p.filled, left: p.left, right: p.right, first: p.first, label: p.label, tabs: p.tabs, y: p.y, lead: p.lead, gap: p.gap, breaks: p.breaks, known: p.known,
         runs: p.runs.map(({ text, family, bold, italic, sizePt, underline, color, edit, gap, kern, ligature }) => ({ text, family, bold, italic, sizePt, underline, color, edit, gap, ...(kern ? { kern: true } : {}), ...(ligature ? { ligatures: true } : {}) })),
@@ -61,9 +69,13 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, faces
       if (far === 'end' && !ends?.edge) return { why: paragraph?.align !== 'justify' ? 'ragged' : n === paragraph.rows.length - 1 ? 'last' : 'unproven' };
       if (far === 'start' && ends?.start == null) return { why: 'unproven' };
       // (justified: a last or a centred line may be a filled one whose paragraph came back in pieces)
-      const { blanks = 1, counted = null, listStart } = paragraph?.rows[n] ?? {};
+      const { blanks = 1, counted = null, listStart, manual } = paragraph?.rows[n] ?? {};
+      // Word can move the last visible letters to account for a space
+      // at a wrap. A manual break has no such space. Use the paragraph's
+      // decision only with a complete next line and both visible sides.
+      const broken = found.writer === 'word' && !far && manual ? 0 : blanks;
       const source = paragraph?.kern ? { ...found, margins: { ...found.margins, look: { kern: true } } } : found;
-      const got = tryBar(m.row, m.at, m.texts, source, { run: m.run, right, listStart, start: far === 'start' ? ends.start : null, to: ends?.to ?? null, blanks, counted, justified: !!paragraph && paragraph.align !== 'left' });
+      const got = tryBar(m.row, m.at, m.texts, source, { run: m.run, right, listStart, start: far === 'start' ? ends.start : null, to: ends?.to ?? null, blanks: broken, counted, justified: !!paragraph && paragraph.align !== 'left' });
       if (got?.offs) return { ...got, far };
       if (got?.why) return got;
       return far ? { why: 'layout' } : null;

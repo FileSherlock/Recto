@@ -342,6 +342,37 @@ test('visible words across a gap do not anchor a bar in the middle of a line', {
   }
 });
 
+test('a confirmed manual Word break contributes no trailing space to the masked line', { skip }, async () => {
+  const { openDesk } = await load('word_source/desk.mjs'), source = await load('word_source/engine/word-source.mjs');
+  const run = { family: 'Times New Roman', sizePt: 12 }, column = { mode: 15, origin: 72, width: 348.3 };
+  const margins = { left: column.origin, edge: column.origin + column.width, mode: 15, pitch: 16, seams: false };
+  const read = (text, y, filled = false) => {
+    const { lines: [line] } = layParagraph({ align: filled ? 'justify' : 'left', filled, runs: [{ ...run, text }] }, column, 'word');
+    const glyphs = [...text].flatMap((c, i) => c === ' ' ? [] : [{ c, i, x: seen(line.pens[i]) * PT, run }]);
+    return { text, y, glyphs, bars: [] };
+  };
+  const open = read('Ask the quick brown fox to read the note and send it back to us again.', 84, true);
+  const first = open.text.indexOf('quick'), at = open.glyphs.findIndex(g => g.i === first);
+  const row = { ...open, text: open.text.replace('quick', '     '), glyphs: open.glyphs.filter(g => g.i < first || g.i >= first + 5),
+    bars: [[open.glyphs[at].x - .75, open.glyphs[at + 5].x - 3]] };
+  const ask = (tail, shift = 0) => {
+    const next = read(tail, 100);
+    next.glyphs[1].x += shift;
+    const answer = openDesk({ ...source, recoverDocument: () => ({ source: true, writer: 'word', margins }) });
+    answer({ type: 'look', pages: [] });
+    answer({ type: 'page', page: 1, rows: [row, next] });
+    return answer({ type: 'try', page: 1, index: 0, at, run, row, texts: [' quick ', ' quicks ', ' quic '] });
+  };
+  // The short next line would fit above. A short first word is
+  // insufficient since the gap after it may be a nonbreaking space.
+  const got = ask('it');
+  assert.equal(got?.slack, .10125);
+  assert.ok(Math.abs(got.offs[0]) <= got.slack && got.offs[1] > got.slack && got.offs[2] < -got.slack);
+  for (const other of [ask('Preparations are under way.'), ask('it', .375), ask('I will wait.')]) {
+    assert.ok(!Number.isFinite(other?.offs?.[0]) || Math.abs(other.offs[0]) > .10125);
+  }
+});
+
 test('a filled Word line is proven by the room it has for a text, never by the texts asked about', { skip }, () => {
   const run = { family: 'Times New Roman', sizePt: 12 }, mode = 14, origin = 72, width = 467;
   const text = 'the quick brown fox jumps over a lazy dog, and every good boy does fine while nobody minds the small print of an old contract.';
