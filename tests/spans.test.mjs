@@ -91,6 +91,23 @@ for (const d of documents) {
   });
 }
 
+test('a larger blank at a Word paragraph edge does not resize the visible letters', () => {
+  // Word saved the 11 pt run at 11.04 pt and its trailing space at 12 pt.
+  const part = (c, x, size) => {
+    const bbox = [x, 50 - .9 * size, x + 4, 50 + .2 * size];
+    return { font: 'TimesNewRomanPSMT', size, ascender: .9, descender: -.2, bbox, chars: [{ c, bbox }] };
+  };
+  for (const leading of [false, true]) {
+    const spans = leading ? [part(' ', 10, 12), part('a', 14, 11.04)] : [part('a', 10, 11.04), part(' ', 14, 12)];
+    const raw = { blocks: [{ type: 0, lines: [{ spans }] }] };
+    const out = extractSpans(raw, 1, [0, 0, 612, 792], { width: 612, height: 792 });
+    assert.equal(out.length, 1);
+    assert.equal(out[0].sizePt, 11.04);
+    assert.deepEqual([out[0].x, out[0].w, out[0].y, out[0].h], [10, 8, 40.06, 12.14]);
+    assert.deepEqual(out[0].chars.map(c => [c.x, c.w]), [[0, 4], [4, 4]]);
+  }
+});
+
 test('a line MuPDF split into 40,000 spans merges in linear time, and the raw text is left as it was', () => {
   // the spans alternate 10 / 10.5 pt (MuPDF starts a span at each change) and merge into one;
   // concatenating the run at every merge took 3.9 s here, 17 s at 80,000

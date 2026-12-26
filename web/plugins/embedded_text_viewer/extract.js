@@ -93,7 +93,8 @@
         // pushed onto: concatenating copied the run each time, and a line
         // MuPDF split into 80,000 spans took 17 s.)
         const merged = [];
-        const own = span => ({ ...span, chars: (span.chars || []).slice() });
+        const blankOnly = span => (span.chars || []).every(ch => isBlank(ch.c));
+        const own = span => ({ ...span, chars: (span.chars || []).slice(), blank: blankOnly(span) });
         for (const span of line.spans || []) {
           if (!merged.length) { merged.push(own(span)); continue; }
           const last = merged[merged.length - 1];
@@ -105,8 +106,19 @@
             if (gap > emSize * 1.5) {
               merged.push(own(span));   // suspiciously far apart: not one run
             } else {
-              if (b1 && b2)
-                last.bbox = [Math.min(b1[0], b2[0]), Math.min(b1[1], b2[1]), Math.max(b1[2], b2[2]), Math.max(b1[3], b2[3])];
+              // Word can append a 12 pt space to 11 pt text. Keep the space's
+              // advance, but take height and font metrics from the letters.
+              const blank = blankOnly(span);
+              if (b1 && b2) {
+                const a = last.blank && !blank ? b2 : b1, b = blank && !last.blank ? b1 : b2;
+                last.bbox = [Math.min(b1[0], b2[0]), Math.min(a[1], b[1]), Math.max(b1[2], b2[2]), Math.max(a[3], b[3])];
+              }
+              if (last.blank && !blank) {
+                last.size = span.size;
+                last.ascender = span.ascender;
+                last.descender = span.descender;
+                last.blank = false;
+              }
               for (const ch of span.chars || []) last.chars.push(ch);
             }
           } else {
