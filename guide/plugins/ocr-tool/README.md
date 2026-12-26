@@ -232,14 +232,23 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   can use the colour range only beside the stroke that produced it, and only
   that edge is judged over the whole palette: a pixel that carries colour is
   judged among the colours alone, or links lose letters at their palest pixels.
-- On those pages, auto OCR looks for whole glyphs in the palette before trying
-  the full font list. It checks two-by-two patches to find possible locations,
-  then verifies every ink sample. Evidence across several lines can put
-  small capitals and their full-size initials together in the same scan.
-  The ordinary scanner still checks the result at zero tolerance. Weak
-  evidence or low coverage sends the page through the usual passes.
-  The font selection is local to the page. A caller supplying its own
-  `passes` skips this step.
+- **Selecting fonts on each page.** Auto OCR looks for whole glyphs before
+  trying the full font list on indexed pages and some grayscale pages. A gap
+  at gray levels 127 and 128 between levels 126 and 129 suggests the linear
+  renderer. The reader checks two-by-two patches to find possible locations,
+  then verifies every ink sample. Grayscale pages need matching glyphs at
+  multiple sizes across several lines, all using the same blend law. Weak
+  evidence or low coverage sends the page through the usual passes. A caller
+  supplying its own `passes` skips font selection.
+- **Printed forms.** A heading can mix small capitals and full-size initials.
+  A filled field can sit a row or two above or below the printed label. If
+  the normal scan misses an isolated field, the reader checks the nearby
+  baselines. It accepts a separate value only when at least three glyphs in
+  a distinct font set explain the whole field at zero tolerance.
+- A nearly complete grayscale page with an occasional unread character gets
+  one more try at ±1 with the same fonts. The reader uses that result only
+  if every line is clean at ±1 and the glyph count holds or increases. The
+  status line reports the tolerance used.
 - The usual passes escalate from byte-exact matching (plain
   → palette-quantized → same-size mixed-font union pools), per-pixel
   tolerances only after that, and the status line always names the weakest

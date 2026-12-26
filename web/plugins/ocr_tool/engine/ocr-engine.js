@@ -2499,6 +2499,8 @@
   //     reads — { last: {set,phy} of the previous band, picks: Map<baseline,
   //     {set,phy,below}> of certified picks }. Missing sub-fields are
   //     lazily initialized; a fresh {} works.
+  //   formFields: check isolated fields on nearby baselines in a font pool
+  //     verified on this page (see blindocr.js observedSets).
   //   progress(done, total): optional. When given, the scan yields to the
   //     event loop every few bands so a UI stays responsive; omitted (the
   //     Node/CLI case) skips the yield entirely so nothing pays for it.
@@ -3025,6 +3027,19 @@
                 const score = probeBaseline(page, mask, set, phy, yb, pxFrom, pxTo, tol, quant, top, explained, clampBot, scanOpts);
                 if (score > 0 && (!side || score > side.score)) side = { set, phy, yb, score };
               }
+          // A filled form can put the value just one or two rows away
+          // from the printed label. Only try the page's verified pool,
+          // after the ordinary cell search failed. A rule below the value
+          // can mask its bottom row, so search relative to the label.
+          if (!side && opts?.formFields && !tol && r.n >= 2) {
+            const { set, phy } = pick;
+            for (const delta of [-2, -1, 1, 2]) {
+              const yb = pick.yb + delta;
+              if (yb <= top || yb >= page.h) continue;
+              const score = probeBaseline(page, mask, set, phy, yb, pxFrom, pxTo, tol, quant, top, explained, clampBot, scanOpts);
+              if (score > 0 && (!side || score > side.score)) side = { set, phy, yb, score, field: true };
+            }
+          }
           if (!side) continue;
           const L2 = scanLine(page, mask, side.set, side.phy, side.yb,
             pxFrom, Math.min(page.w, r.x1 + 4), Infinity, Infinity, tol, quant, halos, top, explained, clampBot, scanOpts);
@@ -3034,6 +3049,13 @@
           // when it leaves fewer □ than the run had, and the run's fails
           // leave the line so nothing is counted twice
           if (!L2.glyphs.length || L2.fails.length >= r.n) continue;
+          if (side.field) {
+            // A complete value in its own font, never a partial read of
+            // a stray fragment from the label or a phase of the same face.
+            const src = L2.glyphs[0].src;
+            if (!src || src === L.font || L2.glyphs.length < 3 || L2.fails.length || L2.residual ||
+                !L2.glyphs.every(g => g.src === src)) continue;
+          }
           L.fails = L.fails.filter(c => { const d = L.failPix.get(c); if (!d || !d.length) return true;
             let xa = Infinity, xb = -1; for (const k of d) { const x = k >> 16; if (x < xa) xa = x; if (x > xb) xb = x; }
             return !(xa >= r.x0 && xb <= r.x1); });

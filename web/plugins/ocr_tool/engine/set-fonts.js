@@ -868,6 +868,94 @@
       "file": "cambriai.ttf",
       "sizePx": 16,
       "plain": false
+    },
+    "nimbussanslin1023": {
+      "family": "Nimbus Sans",
+      "bold": false,
+      "italic": false,
+      "file": "NimbusSans-Regular.cff",
+      "sizePx": 15.984375,
+      "plain": false
+    },
+    "nimbussanslin853": {
+      "family": "Nimbus Sans",
+      "bold": false,
+      "italic": false,
+      "file": "NimbusSans-Regular.cff",
+      "sizePx": 13.328125,
+      "plain": false
+    },
+    "times938": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": false,
+      "file": "times.ttf",
+      "sizePx": 14.65625,
+      "plain": true
+    },
+    "tnrlin1361": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": false,
+      "file": "times.ttf",
+      "sizePx": 21.265625,
+      "plain": false
+    },
+    "tnrlin1704": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": false,
+      "file": "times.ttf",
+      "sizePx": 26.625,
+      "plain": false
+    },
+    "tnrlin680": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": false,
+      "file": "times.ttf",
+      "sizePx": 10.625,
+      "plain": false
+    },
+    "tnrlin768": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": false,
+      "file": "times.ttf",
+      "sizePx": 12,
+      "plain": false
+    },
+    "tnrlin936": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": false,
+      "file": "times.ttf",
+      "sizePx": 14.625,
+      "plain": false
+    },
+    "tnrbdlin1105": {
+      "family": "Times New Roman",
+      "bold": true,
+      "italic": false,
+      "file": "timesbd.ttf",
+      "sizePx": 17.265625,
+      "plain": false
+    },
+    "tnrbdlin936": {
+      "family": "Times New Roman",
+      "bold": true,
+      "italic": false,
+      "file": "timesbd.ttf",
+      "sizePx": 14.625,
+      "plain": false
+    },
+    "tnrilin768": {
+      "family": "Times New Roman",
+      "bold": false,
+      "italic": true,
+      "file": "timesi.ttf",
+      "sizePx": 12,
+      "plain": false
     }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = OCR_SET_FONTS;

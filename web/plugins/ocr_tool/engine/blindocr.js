@@ -259,7 +259,8 @@
       }
     }
     const { lines: kept, objects } = await Engine.readPage(page, sets,
-      { tol: opts?.tol, quant: opts?.quant, shadow: opts?.shadow, carry, progress: opts?.progress });
+      { tol: opts?.tol, quant: opts?.quant, shadow: opts?.shadow, formFields: opts?.formFields,
+        carry, progress: opts?.progress });
     // one space calibration per SET on the page (a Times header and a Courier
     // body differ), the page's over every line as the fallback for a set with
     // too few gaps to cluster; each line carries the one it was shaped with
@@ -298,14 +299,20 @@
       (pass.union ? ' (mixed-font)' : '');
   }
 
-  // On an indexed page a small change of palette can defeat every plain
-  // probe. Look for whole glyphs through THIS page's palette first. Index
-  // 2×2 tiles to locate candidates cheaply, then check every ink sample.
+  // Look for whole glyphs through the page's palette, or directly in the
+  // bytes of a linear grayscale page. Index 2×2 tiles to locate candidates
+  // cheaply, then check every ink sample.
   // This only selects sets to try: the ordinary scanner must still read
   // the lines, composites, masks and all, at tolerance zero.
-  function paletteSets(page, sets) {
+  function observedSets(page, sets) {
     const { w, h, gray, rgbQuant, converted, bandLo, bandHi } = page;
-    if (!rgbQuant || !sets.some(s => s.linear) || gray.length > 4_000_000) return null;
+    if (!sets.some(s => s.linear) || gray.length > 4_000_000) return null;
+    // Over white the blend skips 127, and the linear producer adds one
+    // from 128 up. Require the two shoulders of that gap, so pure black
+    // and white scans never pay for a font probe. This is only a hint.
+    if (!rgbQuant && (converted || gray.includes(127) || gray.includes(128) ||
+        !gray.includes(126) || !gray.includes(129))) return null;
+    const grayMap = rgbQuant || Uint8Array.from({ length: 256 }, (_, i) => i);
     const tiles = new Map();
     let edges = 0;
     const colour = new Uint8Array(256);
@@ -329,9 +336,9 @@
       // sufficient to index it; verification below uses the actual band.
       if (converted?.[i]) colour.fill(a, bandLo[i], bandHi[i] + 1);
     }
-    const maps = converted ? [rgbQuant, colour] : [rgbQuant];
+    const maps = converted ? [grayMap, colour] : [grayMap];
     const hits = new Map(), rows = new Set();
-    let count = 0;
+    let count = 0, plain = 0;
     for (const set of sets) {
       const baselines = new Set();
       for (const glyphs of set.byPhy.values()) for (const g of glyphs) {
@@ -356,30 +363,41 @@
             if (x < 0 || y < 0 || x + g.w > w || y + g.h > h) continue;
             for (let k = 0; k < g.inkB.length; k++) {
               const j = (y + g.inkR[k]) * w + x + g.inkC[k], v = g.inkB[k];
-              if (converted?.[j] ? v < bandLo[j] || v > bandHi[j] : gray[j] !== rgbQuant[v]) continue position;
+              if (converted?.[j] ? v < bandLo[j] || v > bandHi[j] : gray[j] !== grayMap[v]) continue position;
             }
             baselines.add(y - g.dy);
             rows.add(y - g.dy);
             count++;
+            if (!set.linear) plain++;
           }
         }
       }
       if (baselines.size) hits.set(set, baselines);
     }
     // A page-wide shortcut needs evidence of a common linear compositor
-    // across several lines. A lone label, or a mixed producer, gets the
-    // ordinary ladder. Keep small capitals with their full-size initials
-    // only when both sizes were seen on multiple common baselines.
-    if (count < 24 || rows.size < 3 || hits.size < 2 || [...hits.keys()].some(s => !s.linear)) return null;
+    // across several lines. In grayscale, require agreement on the blend
+    // law and more than one size: duplicate builds of a single face often
+    // match the same letters. An indexed form can have a few fields filled
+    // with a different compositor. Each glyph retains its own blend law.
+    if (count < 24 || rows.size < 3 || hits.size < 2 || plain * 10 > count) return null;
+    if (!rgbQuant && (plain || new Set([...hits.keys()].map(s => s.sizePx)).size < 2)) return null;
     const groups = [];
     for (const [s, baselines] of hits) {
-      const group = groups.find(g => g.some(t => t.sizePx === s.sizePx ||
-        [...baselines].filter(y => hits.get(t).has(y)).length >= 2));
+      // Pool small capitals with their initials when both sizes occur
+      // together repeatedly, or exclusively on one shared heading.
+      const group = groups.find(g => g.some(t => {
+        if (t.sizePx === s.sizePx) return true;
+        const other = hits.get(t);
+        const need = baselines.size === 1 && other.size === 1 ? 1 : 2;
+        let shared = 0;
+        for (const y of baselines) if (other.has(y) && ++shared >= need) return true;
+        return false;
+      }));
       if (group) group.push(s);
       else groups.push([s]);
     }
     return { sets: groups.map(g => g.length > 1 ? Engine.unionSets(g) : g[0]),
-      edges, pass: { tol: 0, quant: true, union: groups.some(g => g.length > 1) } };
+      edges, pass: { tol: 0, quant: !!rgbQuant, union: groups.some(g => g.length > 1) } };
   }
 
   // Run the ladder on one page: { res, pass }.
@@ -411,27 +429,40 @@
     // 82. The ±10 rung is a last resort and only competes when no rung up to
     // ±2 read anything at all. A pass with no failures still stops the ladder.
     let best = null;
-    const selected = !opts?.passes && paletteSets(page, sets);
-    // Try supported palette sets before spending a full pass on every font.
-    for (const pass of selected ? [selected.pass, ...passes] : passes) {
-      if (pass.tol > 2 && best && best.glyphs > 0) continue;   // the last resort only when nothing read
+    const selected = !opts?.passes && observedSets(page, sets);
+    async function run(pass, local) {
       // A page-specific pool must never lend its sets to the next page.
-      const local = pass === selected?.pass;
       let carry = local ? null : doc?.passes.get(key(pass));
       if (!local && doc && !carry) doc.passes.set(key(pass), carry = {});
       const t0 = Date.now();
       const r = await readPage(page, local ? selected.sets : sets, { tol: pass.tol,
-        quant: pass.quant, union: !local && pass.union, carry,
+        quant: pass.quant, union: !local && pass.union, formFields: local && pass.union, carry,
         progress: opts?.progress && ((d, t) => opts.progress(pass, d, t)) });
       if (opts?.onPass) opts.onPass(pass, r, Date.now() - t0);
       const fails = r.lines.reduce((s, L) => s + L.fails.length, 0) +
         r.lines.filter(L => !L.set && !L.fragOnly).length;
       const glyphs = r.lines.reduce((s, L) => s + L.glyphs.length, 0);
+      return { res: r, pass, fails, glyphs };
+    }
+    for (const pass of selected ? [selected.pass, ...passes] : passes) {
+      if (pass.tol > 2 && best && best.glyphs > 0) continue;   // the last resort only when nothing read
+      const local = pass === selected?.pass;
+      const { res: r, fails, glyphs } = await run(pass, local);
       if (local) {
         // A few repeating labels above an unknown body are insufficient.
         // Compare explained samples with the page's antialiased edges.
         const ink = r.lines.reduce((s, l) => s + l.glyphs.reduce((n, g) => n + g.exact, 0), 0);
-        if (glyphs >= 24 && ink * 4 >= selected.edges) return { res: r, pass };
+        if (pass.quant && glyphs >= 24 && ink * 4 >= selected.edges) return { res: r, pass };
+        if (!pass.quant && glyphs >= 24 && ink * 4 >= 3 * selected.edges && fails * 40 <= glyphs) {
+          // A few rounding stragglers can cost a letter. Only take the
+          // labelled ±1 read if it completes the page without losing ink.
+          if (fails && fails * 200 <= glyphs) {
+            const retry = await run({ ...pass, tol: 1 }, true);
+            if (!retry.fails && retry.glyphs >= glyphs && retry.res.lines.every(l => l.clean))
+              return { res: retry.res, pass: retry.pass };
+          }
+          return { res: r, pass };
+        }
       }
       const rank = ladder.findIndex(p => key(p) === key(pass));
       const score = glyphs - fails;
