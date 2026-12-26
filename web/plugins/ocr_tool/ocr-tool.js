@@ -141,8 +141,8 @@ function ocrWorkerRead(w, page, opts) {
     const id = ++ocrToolState.workerSeq;
     ocrToolState.workerJob = { id, resolve, reject, progress: opts.progress };
     w.postMessage({ type: 'read', id, w: page.w, h: page.h, gray: page.gray,
-      converted: page.converted || null, bandLo: page.bandLo || null, bandHi: page.bandHi || null,
-      whitened: page.whitened || null, lost: page.lost || null, setUrls: opts.setUrls,
+      rgbQuant: page.rgbQuant || null, converted: page.converted || null, bandLo: page.bandLo || null, bandHi: page.bandHi || null,
+      whitened: page.whitened || null, graphics: page.graphics || null, lost: page.lost || null, setUrls: opts.setUrls,
       passHint: opts.passHint, carry: opts.carry });
   });
 }

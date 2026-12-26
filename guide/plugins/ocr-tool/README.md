@@ -172,8 +172,11 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   judged (`page-kind.js`, `OCRPageKind`, DOM-free and tested): on a
   nearest-neighbour copy of at most 600 px, the pixels as the reader would see
   them, the share near the page's own paper level and the share of dark ink.
-  A page is read when its paper is at least 0.3 of it and paper and ink at
-  least 0.78. Measured on 345 pages of the project's documents (scans and
+  The usual minimum is 30% paper and 78% paper plus ink. Solid black bars
+  can cover more than 70% of a page, leaving legible headers and footers.
+  The reader also accepts a sample with at least 25% white and at least
+  95% black or white at the endpoints of the gray scale.
+  Measured on 345 pages of the project's documents (scans and
   renders, text and redaction bars): paper 0.365–1.00 — 0.365 on a page
   two-thirds black with bars — and paper + ink 0.823–1.00, every one read;
   on two photographs and six wallpapers paper + ink was at most 0.75 or the
@@ -188,8 +191,9 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   whole tolerance ladder — tens of seconds with the full bundle. The adapter
   therefore builds the page buffer (canvas → gray, colour whitening — that
   part needs the DOM) and posts it to a dedicated Worker, `ocr-worker.js` —
-  the page as `BlindOCR.whitenColored` made it, not only its grays: the
-  colour law's acceptance band (`bandLo`/`bandHi`), the `converted` and
+  the page as `BlindOCR.whitenColored` made it. This includes the palette
+  map (`rgbQuant`), the bounds of dense multicolour graphics (`graphics`),
+  the colour law's acceptance band (`bandLo`/`bandHi`), the `converted` and
   `whitened` maps and the lost ink (`lost`). Until 2026-10-11 only `gray`
   and `converted` crossed, so the app read coloured text more strictly than
   the engine does: an e-mail page's blue links were 47 □ in the browser and
@@ -220,7 +224,23 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   page's for every page whose raster is the shown page's size and asks for the
   rest (a uniform document asks nothing). Every page used to take the shown
   page's, and a Legal page read beside a Letter one had its boxes squeezed.
-- Passes escalate exactly like the char_training app: byte-exact first (plain
+- **Indexed colour.** On a colour raster with white paper and at most 256
+  colours, the reader finds the nearest RGB sample before rounding to gray.
+  The pixel view uses the same map. For a saturated primary ink with many
+  repeated shades, the darkest sample can lie inside a palette bin. The reader
+  uses the primary endpoint to compute the coverage ranges. A pale gray edge
+  can use the colour range only beside the stroke that produced it, and only
+  that edge is judged over the whole palette: a pixel that carries colour is
+  judged among the colours alone, or links lose letters at their palest pixels.
+- On those pages, auto OCR looks for whole glyphs in the palette before trying
+  the full font list. It checks two-by-two patches to find possible locations,
+  then verifies every ink sample. Evidence across several lines can put
+  small capitals and their full-size initials together in the same scan.
+  The ordinary scanner still checks the result at zero tolerance. Weak
+  evidence or low coverage sends the page through the usual passes.
+  The font selection is local to the page. A caller supplying its own
+  `passes` skips this step.
+- The usual passes escalate from byte-exact matching (plain
   → palette-quantized → same-size mixed-font union pools), per-pixel
   tolerances only after that, and the status line always names the weakest
   machinery used (`byte-clean`, `clean@±1 (palette)`, …). The winning pass is

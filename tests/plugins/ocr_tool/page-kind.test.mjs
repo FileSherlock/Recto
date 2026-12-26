@@ -43,6 +43,9 @@ test('paper and ink are a document; a dark picture, a photograph\'s mid-tones an
   // two-thirds redaction bars (the corpus's most redacted page: 0.365 paper)
   const bars = Array.from({ length: 27 }, (_, i) => ({ x0: 20, x1: 380, y0: 10 + i * 20, y1: 24 + i * 20, v: 0 }));
   assert.equal(K.judge(page(400, 560, 255, bars), 400, 560).document, true, 'a page of redaction bars');
+  const block = { x0: 0, y0: 0, x1: 400, y1: 405, v: 0 };
+  assert.equal(K.judge(page(400, 560, 255, [block]), 400, 560).document, true, 'solid black over 72% of a white page');
+  assert.equal(K.judge(page(400, 560, 255, [{ ...block, v: 45 }]), 400, 560).document, false, 'dark tones without a black peak');
   assert.equal(K.judge(page(400, 560, 218, lines), 400, 560).document, true, 'yellowed paper is paper');
   assert.equal(K.judge(page(400, 560, 0), 400, 560).document, false, 'all black: nothing to read');
   assert.equal(K.judge(page(400, 560, 0, [], 0), 400, 560).document, false, 'transparent: the reader takes it for black');

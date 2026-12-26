@@ -15,7 +15,9 @@ import { WEB } from '../../../tools/build.mjs';
 
 const DIR = path.join(WEB, 'plugins', 'ocr_tool');
 const skip = !fs.existsSync(path.join(DIR, 'ocr-worker.js')) && 'plugin not installed';
-const FIELDS = ['converted', 'bandLo', 'bandHi', 'whitened', 'lost'];
+const FIELDS = ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost'];
+const sample = (k, i) => k === 'graphics' ? [{ x0: 0, x1: 1, y0: 0, y1: 0 }] :
+  new Uint8Array(k === 'rgbQuant' ? 256 : 2).fill(i);
 
 test('the worker hands the engine every product of whitenColored', { skip }, async () => {
   const seen = [], posted = [];
@@ -30,7 +32,7 @@ test('the worker hands the engine every product of whitenColored', { skip }, asy
   });
   vm.runInContext(fs.readFileSync(path.join(DIR, 'ocr-worker.js'), 'utf8'), ctx);
   const msg = { type: 'read', id: 1, w: 2, h: 1, gray: new Float32Array(2), setUrls: [], carry: 'none' };
-  FIELDS.forEach((k, i) => { msg[k] = new Uint8Array([i, i]); });
+  FIELDS.forEach((k, i) => { msg[k] = sample(k, i); });
   await self.onmessage({ data: msg });
   assert.equal(posted.at(-1).type, 'result', JSON.stringify(posted.at(-1)));
   for (const k of FIELDS) assert.deepEqual(seen[0][k], msg[k], `page.${k}`);
@@ -52,7 +54,7 @@ test('the adapter posts every product of whitenColored to the worker', { skip },
   vm.runInContext(src.slice(start, end), ctx);
   const sent = [];
   const page = { w: 2, h: 1, gray: new Float32Array(2) };
-  FIELDS.forEach((k, i) => { page[k] = new Uint8Array([i, i]); });
+  FIELDS.forEach((k, i) => { page[k] = sample(k, i); });
   ctx.ocrWorkerRead({ postMessage: m => sent.push(m) }, page, { setUrls: [], carry: 'none' });
   for (const k of FIELDS) assert.equal(sent[0][k], page[k], `message.${k}`);
 });

@@ -54,6 +54,7 @@
   // never quantized as gray. Every consumer (the reader, Recto's pixel view)
   // then builds the SAME map for a page.
   function quantMap(page, exclude = page.converted || null) {
+    if (page.rgbQuant && exclude === (page.converted || null)) return page.rgbQuant;
     const seen = new Uint8Array(256);
     if (exclude) { for (let i = 0; i < page.gray.length; i++) if (!exclude[i]) seen[page.gray[i]] = 1; }
     else for (const v of page.gray) seen[v] = 1;
@@ -67,6 +68,37 @@
         if (d < bd || (d === bd && a < best)) best = a;
       }
       Q[v] = best;
+    }
+    return Q;
+  }
+
+  // An indexed colour image may have nearly neutral entries (e.g. 60,60,61).
+  // Choosing the nearest rounded gray can then give a different answer from
+  // choosing the nearest RGB triplet and rounding its gray. Recover the latter
+  // while we still have the source pixels. No palette assumption for continuous
+  // colour, or for a palette without white paper.
+  function rgbQuantMap(rgba) {
+    const palette = new Set();
+    let colour = false;
+    for (let i = 0; i < rgba.length; i += 4) {
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+      if (r !== g || g !== b) colour = true;
+      palette.add((r << 16) | (g << 8) | b);
+      if (palette.size > 256) return null;
+    }
+    if (!colour || !palette.has(0xffffff)) return null;
+    const Q = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      let distance = Infinity, sum = Infinity;
+      for (const c of palette) {
+        const r = c >> 16, g = (c >> 8) & 255, b = c & 255;
+        const d = (r - v) ** 2 + (g - v) ** 2 + (b - v) ** 2;
+        if (d < distance || (d === distance && r + g + b < sum)) {
+          distance = d;
+          sum = r + g + b;
+        }
+      }
+      Q[v] = Math.round(sum / 3);
     }
     return Q;
   }
@@ -899,13 +931,19 @@
         const a = Math.max(0, x0 - 2), b = Math.min(w, x1 + 3), c = Math.max(0, y0 - 2), d = Math.min(h, y1 + 3), W1 = w + 1;
         return (sat[d * W1 + b] - sat[c * W1 + b] - sat[d * W1 + a] + sat[c * W1 + a]) / ((b - a) * (d - c));
       };
+      // Inside a large multicolour emblem even the small, detached specks
+      // belong to the picture. Require the entire component to lie inside
+      // it (allow the antialiased fringe) AND colour close to the ink.
+      const inGraphic = (x0, x1, y0, y1) => sat && page.graphics?.some(g =>
+        x0 >= g.x0 - 2 && x1 <= g.x1 + 2 && y0 >= g.y0 - 2 && y1 <= g.y1 + 2 &&
+        whitenedShare(x0 - 4, x1 + 4, y0 - 4, y1 + 4) >= 0.05);
       // classify roots in first-run (raster) order; cls 1 = mask its pixels
       const cls = new Uint8Array(nRuns);
       for (let i = 0; i < nRuns; i++) {
         const r = find(i);
         if (!cN[r] || cls[r]) continue;                   // visited via earlier run
         cls[r] = 2;                                       // classified, keep
-        if (cMin[r] >= 244) cls[r] = 1;                   // ghost
+        if (cMin[r] >= 244 || (cN[r] <= 12 && inGraphic(cX0[r], cX1[r], cY0[r], cY1[r]))) cls[r] = 1;
         else if (cN[r] > 12) { if (sat && whitenedShare(cX0[r], cX1[r], cY0[r], cY1[r]) >= 0.15) cls[r] = 1; else bigs.push([cX0[r], cX1[r], cY0[r], cY1[r]]); }
         else if (cX1[r] - cX0[r] < 4 && cY1[r] - cY0[r] < 4)
           smalls.push({ x0: cX0[r], x1: cX1[r], y0: cY0[r], y1: cY1[r], minv: cMin[r], r });
@@ -3097,7 +3135,7 @@
   // channel (JPEG jitter) — measured bimodal: 0.87–1.0 on every text
   // component of three documents, 0.15 on the DOJ seal — and is converted
   // with that pen; anything else is whitened.
-  function colourInk(w, h, rgb, stride) {
+  function colourInk(w, h, rgb, stride, indexed = false) {
     const N = w * h;
     const gray = new Uint8Array(N), spread = new Uint8Array(N), converted = new Uint8Array(N);
     let anyCol = false;
@@ -3143,10 +3181,23 @@
     cand.sort((a, b) => (a.C[0] + a.C[1] + a.C[2]) - (b.C[0] + b.C[1] + b.C[2]));
     const pens = [];
     for (const q of cand) if (!pens.some(p => fitE(p.C, q.C[0], q.C[1], q.C[2])[1] <= 1)) pens.push(q);
+    // The darkest entry in a quantized primary ramp can be the centre of
+    // a bin, e.g. (255,5,5). Treating that as the original pen stretches the
+    // entire ramp. Require repeated dark shades on the same primary axis
+    // before using its endpoint. Keep arbitrary coloured inks as measured.
+    if (indexed) for (const p of pens) {
+      const k = p.C.findIndex(v => v >= 254);
+      if (k < 0) continue;
+      const i = (k + 1) % 3, j = (k + 2) % 3;
+      if (p.C[i] !== p.C[j] || p.C[i] > 8) continue;
+      const shades = new Set(cand.filter(({ C }) => C[k] >= 254 && C[i] === C[j]).map(({ C }) => C[i]));
+      if (shades.size >= 8) p.C = [0, 1, 2].map(ch => ch === k ? 255 : 0);
+    }
     const comp = new Int32Array(N).fill(-1);           // coloured components: the whitening flood's own set
     const penOf = new Map();                           // converted pixel -> the pen that explained it
     const orphans = [];                                // tiny whitened components, revisited below
     const lostCores = [];                              // whitened components with a text's dark core
+    const graphics = [];
     let removed = 0, convertedN = 0;
     const whitened = new Uint8Array(w * h);      // colour no pen explained (a graphic's) — detectObjects reads it
     const stack = [];
@@ -3189,6 +3240,22 @@
         }
       } else {
         for (const i of members) { gray[i] = 255; removed++; whitened[i] = 1; }
+        // A dense, connected area of many colours that no single pen
+        // explains can leave neutral flecks inside its perimeter. Keep
+        // its extent for detectObjects, without erasing any other pixels.
+        if (indexed && members.length >= 1024) {
+          let x0 = w, x1 = 0, y0 = h, y1 = 0;
+          const colours = new Set();
+          for (const i of members) {
+            const x = i % w, y = (i / w) | 0, o = i * stride;
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+            colours.add((rgb[o] << 16) | (rgb[o + 1] << 8) | rgb[o + 2]);
+          }
+          if (colours.size >= 16 && x1 - x0 >= 32 && y1 - y0 >= 32 &&
+              members.length * 3 >= (x1 - x0 + 1) * (y1 - y0 + 1))
+            graphics.push({ x0, x1, y0, y1 });
+        }
         if (core.length >= 4) lostCores.push(core);
         // …unless it is a DOT. The dark-core rule above needs four dark
         // pixels, and the dot of an 'i', a period or a colon has one or two:
@@ -3237,34 +3304,45 @@
     if (convertedN) {
       bandLo = new Uint8Array(N); bandHi = new Uint8Array(N);
       // the page's own colours, among the pixels that carry any colour at all
-      const cols = [], colIx = new Map();
+      const colours = [], neutrals = [], known = new Set();
       for (let i = 0, o = 0; i < N; i++, o += stride) {
-        if (!spread[i]) continue;
+        if (!indexed && !spread[i]) continue;
         const k = (rgb[o] << 16) | (rgb[o + 1] << 8) | rgb[o + 2];
-        if (!colIx.has(k)) { colIx.set(k, cols.length); cols.push([rgb[o], rgb[o + 1], rgb[o + 2]]); }
+        if (!known.has(k)) { known.add(k); (spread[i] ? colours : neutrals).push([rgb[o], rgb[o + 1], rgb[o + 2]]); }
       }
       const grayOf = e => (255 * (256 - e)) >> 8;
       // per pen: quantize its whole ramp to the page's colours, then group
-      const rangeOf = new Map();                       // penIndex + ':' + colourKey -> [loByte, hiByte]
-      pens.forEach((p, pi) => {
-        const seen = new Map();
-        for (let e = 0; e <= 256; e++) {
-          const pr = pred(p.C[0], e), pg = pred(p.C[1], e), pb = pred(p.C[2], e);
-          let best = -1, bd = Infinity, bs = 0;
-          for (let c = 0; c < cols.length; c++) {
-            const C = cols[c];
-            const d = (C[0] - pr) * (C[0] - pr) + (C[1] - pg) * (C[1] - pg) + (C[2] - pb) * (C[2] - pb);
-            const sum = C[0] + C[1] + C[2];
-            if (d < bd || (d === bd && sum < bs)) { bd = d; best = c; bs = sum; }   // ties darker
+      const rangesOver = cols => {                     // penIndex + ':' + colourKey -> [loByte, hiByte]
+        const ranges = new Map();
+        pens.forEach((p, pi) => {
+          const seen = new Map();
+          for (let e = 0; e <= 256; e++) {
+            const pr = pred(p.C[0], e), pg = pred(p.C[1], e), pb = pred(p.C[2], e);
+            let best = -1, bd = Infinity, bs = 0;
+            for (let c = 0; c < cols.length; c++) {
+              const C = cols[c];
+              const d = (C[0] - pr) * (C[0] - pr) + (C[1] - pg) * (C[1] - pg) + (C[2] - pb) * (C[2] - pb);
+              const sum = C[0] + C[1] + C[2];
+              if (d < bd || (d === bd && sum < bs)) { bd = d; best = c; bs = sum; }   // ties darker
+            }
+            if (best < 0) continue;
+            const C = cols[best], k = (C[0] << 16) | (C[1] << 8) | C[2];
+            const g0 = grayOf(e), r = seen.get(k);
+            if (!r) seen.set(k, [g0, g0]);
+            else { if (g0 < r[0]) r[0] = g0; if (g0 > r[1]) r[1] = g0; }
           }
-          if (best < 0) continue;
-          const C = cols[best], k = (C[0] << 16) | (C[1] << 8) | C[2];
-          const g0 = grayOf(e), r = seen.get(k);
-          if (!r) seen.set(k, [g0, g0]);
-          else { if (g0 < r[0]) r[0] = g0; if (g0 > r[1]) r[1] = g0; }
-        }
-        for (const [k, r] of seen) rangeOf.set(pi + ':' + k, r);
-      });
+          for (const [k, r] of seen) ranges.set(pi + ':' + k, r);
+        });
+        return ranges;
+      };
+      // An indexed ramp can end in neutral samples at a glyph's light edge:
+      // those are judged over the whole palette, paper included. A pixel that
+      // CARRIES colour keeps the range among the colours alone. With the
+      // neutrals competing, 253,254,254 beside 254,254,254 and white took one
+      // byte in place of three, and links that read exactly lost letters
+      // (EFTA00474955 p. 3, 2026-12-26).
+      const rangeOf = rangesOver(colours);
+      const edgeOf = indexed ? rangesOver(colours.concat(neutrals)) : null;
       for (const [i, pi] of penOf) {
         const o = i * stride, k = (rgb[o] << 16) | (rgb[o + 1] << 8) | rgb[o + 2];
         const r = rangeOf.get(pi + ':' + k);
@@ -3272,9 +3350,22 @@
         // band is the byte it was converted to, as before the band existed
         if (r) { bandLo[i] = r[0]; bandHi[i] = r[1]; }
         else { bandLo[i] = gray[i]; bandHi[i] = gray[i]; }
+        if (!indexed) continue;
+        // Only the immediate fringe of this pen can use its ramp. A
+        // neutral pixel elsewhere still has to match the gray palette.
+        const x = i % w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const j = i + dy * w + dx;
+          if (x + dx < 0 || x + dx >= w || j < 0 || j >= N ||
+              converted[j] || spread[j] || gray[j] < 240 || gray[j] === 255) continue;
+          const edge = edgeOf.get(pi + ':' + gray[j] * 0x010101);
+          if (!edge || edge[0] < 240) continue;
+          converted[j] = 1; convertedN++;
+          bandLo[j] = edge[0]; bandHi[j] = edge[1];
+        }
       }
     }
-    return { gray, converted, convertedN, removed, bandLo, bandHi, whitened, lost,
+    return { gray, converted, convertedN, removed, bandLo, bandHi, whitened, lost, graphics,
       pens: pens.map(p => [p.C[0], p.C[1], p.C[2], p.c]) };
   }
 
@@ -3293,7 +3384,7 @@
     return boxes.some(bx => bx[0] + 2 >= prev.pen && bx[0] + 2 < next.pen && bx[1] > prev.pen + prev.adv);
   }
 
-  const api = { unionSets, quantMap, detectObjects, barShapes, findBands, anchorGroups, boxBetween,
+  const api = { unionSets, quantMap, rgbQuantMap, detectObjects, barShapes, findBands, anchorGroups, boxBetween,
     CHAIN_PROBES, scanLine, probeBaseline, spaceCalib, readPage, colourInk, snapConverted };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OCREngine = api;

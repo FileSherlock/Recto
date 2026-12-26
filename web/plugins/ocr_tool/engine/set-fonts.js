@@ -317,6 +317,14 @@
       "sizePx": 12,
       "plain": false
     },
+    "nimbusromlin686": {
+      "family": "Nimbus Roman",
+      "bold": false,
+      "italic": false,
+      "file": "NimbusRoman-Regular.cff",
+      "sizePx": 10.71875,
+      "plain": false
+    },
     "nimbusromlin849": {
       "family": "Nimbus Roman",
       "bold": false,

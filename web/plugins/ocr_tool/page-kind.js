@@ -19,7 +19,8 @@
 //     paper     the paper's level: the most frequent level of the bright half
 //     near      share of pixels within NEAR_LEVELS of it
 //     dark      share at or below DARK_MAX (ink, redaction bars)
-//     document  near ≥ MIN_PAPER and near + dark ≥ MIN_PAGE
+//     document  near ≥ MIN_PAPER and near + dark ≥ MIN_PAGE, or a
+//               predominantly black-and-white page with large solid fills
 (function (root) {
   'use strict';
 
@@ -41,7 +42,11 @@
     }
     near /= Math.max(1, n);
     dark /= Math.max(1, n);
-    return { paper, near: +near.toFixed(3), dark: +dark.toFixed(3), document: near >= MIN_PAPER && near + dark >= MIN_PAGE };
+    // Solid bars can cover more than 70% of an otherwise ordinary page.
+    // Demand sharp black and white peaks before relaxing the paper test.
+    const bilevel = n > 0 && hist[255] >= n / 4 && hist[0] + hist[255] >= n * 0.95;
+    return { paper, near: +near.toFixed(3), dark: +dark.toFixed(3),
+      document: bilevel || (near >= MIN_PAPER && near + dark >= MIN_PAGE) };
   }
 
   root.OCRPageKind = { judge, NEAR_LEVELS, DARK_MAX, MIN_PAPER, MIN_PAGE };

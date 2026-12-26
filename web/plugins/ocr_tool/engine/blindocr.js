@@ -141,34 +141,30 @@
     return out;
   }
 
-  // ---- colored-ink removal (color pages) ----
-  // Plain black text is achromatic (R=G=B). Colored ink (hyperlink blue) can
-  // never byte-match gray glyph rasters, so every ink component connected to a
-  // non-neutral pixel is whitened; the reader then sees only the plain text,
-  // byte-exactly (the bench's readGray does the same to mode-2 rasters).
-  // Non-neutral: R≠G≠B when RGBA is supplied (app canvas — exact), else a
-  // non-integral gray value ((R+G+B)/3 with the sum not divisible by 3 — the
-  // bench's sum%3 signal; misses neutral-sum colored pixels the same way).
-  // Returns the page untouched when nothing is colored.
+  // ---- colored ink (color pages) ----
+  // Keep the palette and the coverage intervals for colored text while the
+  // RGB pixels are available. Gray-only cached pages use the older sum rule.
   function whitenColored(page, rgba) {
     const { w, h } = page, n = w * h, g = page.gray;
-    const colored = new Uint8Array(n), stack = [];
     if (rgba) {
       // ONE implementation of the colour law (Engine.colourInk, LAWS §9):
       // coloured TEXT is read as the coverage it is, through its pen; what
       // no pen explains is whitened as before
-      const c = Engine.colourInk(w, h, rgba, 4);
+      const rgbQuant = Engine.rgbQuantMap(rgba);
+      const c = Engine.colourInk(w, h, rgba, 4, !!rgbQuant);
       if (!c.removed && !c.convertedN) {
         let same = true;
         for (let i = 0; i < n && same; i++) if (c.gray[i] !== g[i]) same = false;
-        if (same) return page;
+        if (same) return rgbQuant ? { ...page, rgbQuant } : page;
       }
-      return { w, h, gray: Float32Array.from(c.gray), colorRemoved: c.removed, colorRead: c.convertedN,
+      return { w, h, gray: Float32Array.from(c.gray), rgbQuant, colorRemoved: c.removed, colorRead: c.convertedN,
         converted: c.convertedN ? c.converted : null, bandLo: c.bandLo, bandHi: c.bandHi,
         whitened: c.removed ? c.whitened : null,            // detectObjects: neutral residue inside whitened colour is a graphic's
+        graphics: c.graphics?.length ? c.graphics : null,
         lost: c.lost };                                     // scanLine: text-like colour no pen explains is not certified
     }
     // no RGBA (cached page): fractional gray = non-neutral (sum-only law)
+    const colored = new Uint8Array(n), stack = [];
     for (let i = 0; i < n; i++) {
       if (g[i] >= 255) continue;
       if (g[i] !== Math.floor(g[i])) { colored[i] = 1; stack.push(i); }
@@ -286,9 +282,8 @@
   // producers palettize the final page), same-size mixed-font union pools
   // (bold label + regular value on ONE line) — and only then per-pixel
   // tolerances for producers with sub-model rounding stragglers, ±10 last
-  // for near-identical renderers we haven't modelled. Keeps the fewest-
-  // failures read at the earliest (weakest-machinery) pass; certificates
-  // are labelled accordingly, never silently weakened.
+  // for near-identical renderers we haven't modelled. Certificates are
+  // labelled with the actual pass used.
   // {tol:2, union} is the NEW/calibri family's pass: per-page ±1-quanta
   // render state needs tol 2 AND the body line mixes sets (calibri +
   // gray-23 twin + bullets) — same-size pooling mirrors the bench's '+'.
@@ -303,8 +298,92 @@
       (pass.union ? ' (mixed-font)' : '');
   }
 
-  // Run the ladder on one page: { res, pass } — the fewest-failures read at
-  // the earliest pass. opts: { passHint, carry, progress(pass, done, total),
+  // On an indexed page a small change of palette can defeat every plain
+  // probe. Look for whole glyphs through THIS page's palette first. Index
+  // 2×2 tiles to locate candidates cheaply, then check every ink sample.
+  // This only selects sets to try: the ordinary scanner must still read
+  // the lines, composites, masks and all, at tolerance zero.
+  function paletteSets(page, sets) {
+    const { w, h, gray, rgbQuant, converted, bandLo, bandHi } = page;
+    if (!rgbQuant || !sets.some(s => s.linear) || gray.length > 4_000_000) return null;
+    const tiles = new Map();
+    let edges = 0;
+    const colour = new Uint8Array(256);
+    // Skip constant tiles. Avoid building an unbounded index for pictures
+    // and skip patterns too common to give useful candidate locations.
+    const maxLocations = 256;
+    const tile = (a, b, c, d) => a === b && b === c && c === d ? null :
+      (a << 24) | (b << 16) | (c << 8) | d;
+    for (let y = 0; y < h - 1; y++) for (let i = y * w; i < (y + 1) * w - 1; i++) {
+      const a = gray[i], b = gray[i + 1], c = gray[i + w], d = gray[i + w + 1];
+      const key = tile(a, b, c, d);
+      if (key === null) continue;
+      if (a > 0 && a < 255 && a !== b) edges++;
+      let loc = tiles.get(key);
+      if (!loc) {
+        if (tiles.size >= 65536) return null;
+        tiles.set(key, loc = []);
+      }
+      if (loc.length <= maxLocations) loc.push(i);
+      // A converted colour is an interval. A representative value is
+      // sufficient to index it; verification below uses the actual band.
+      if (converted?.[i]) colour.fill(a, bandLo[i], bandHi[i] + 1);
+    }
+    const maps = converted ? [rgbQuant, colour] : [rgbQuant];
+    const hits = new Map(), rows = new Set();
+    let count = 0;
+    for (const set of sets) {
+      const baselines = new Set();
+      for (const glyphs of set.byPhy.values()) for (const g of glyphs) {
+        if (g.inkB.length < 12) continue; // punctuation alone is poor evidence
+        for (const q of maps) {
+          let loc = null, dx, dy;
+          const a = g.bytes;
+          for (let y = 0; y < g.h - 1 && (!loc || loc.length > 3); y++)
+            for (let x = 0; x < g.w - 1; x++) {
+              const i = y * g.w + x;
+              if (a[i] === 255 || a[i + 1] === 255 || a[i + g.w] === 255 || a[i + g.w + 1] === 255) continue;
+              const key = tile(q[a[i]], q[a[i + 1]], q[a[i + g.w]], q[a[i + g.w + 1]]);
+              if (key === null) continue;
+              const at = tiles.get(key);
+              if (!at) { loc = []; break; }
+              if (!loc || at.length < loc.length) { loc = at; dx = x; dy = y; }
+            }
+          if (!loc || loc.length > maxLocations) continue;
+          position: for (const pos of loc) {
+            if (!!converted?.[pos] !== (q === colour)) continue;
+            const x = pos % w - dx, y = Math.floor(pos / w) - dy;
+            if (x < 0 || y < 0 || x + g.w > w || y + g.h > h) continue;
+            for (let k = 0; k < g.inkB.length; k++) {
+              const j = (y + g.inkR[k]) * w + x + g.inkC[k], v = g.inkB[k];
+              if (converted?.[j] ? v < bandLo[j] || v > bandHi[j] : gray[j] !== rgbQuant[v]) continue position;
+            }
+            baselines.add(y - g.dy);
+            rows.add(y - g.dy);
+            count++;
+          }
+        }
+      }
+      if (baselines.size) hits.set(set, baselines);
+    }
+    // A page-wide shortcut needs evidence of a common linear compositor
+    // across several lines. A lone label, or a mixed producer, gets the
+    // ordinary ladder. Keep small capitals with their full-size initials
+    // only when both sizes were seen on multiple common baselines.
+    if (count < 24 || rows.size < 3 || hits.size < 2 || [...hits.keys()].some(s => !s.linear)) return null;
+    const groups = [];
+    for (const [s, baselines] of hits) {
+      const group = groups.find(g => g.some(t => t.sizePx === s.sizePx ||
+        [...baselines].filter(y => hits.get(t).has(y)).length >= 2));
+      if (group) group.push(s);
+      else groups.push([s]);
+    }
+    return { sets: groups.map(g => g.length > 1 ? Engine.unionSets(g) : g[0]),
+      edges, pass: { tol: 0, quant: true, union: groups.some(g => g.length > 1) } };
+  }
+
+  // Run the ladder on one page: { res, pass }.
+  // opts: { passHint, carry, progress(pass, done, total),
   // onPass(pass, res, ms) — called after every rung that ran (tools/ladder-bench.mjs times the ladder with it),
   // passes — the caller's own rungs in place of blindPasses, in order: a corpus
   // read that wants tolerance 0 and nothing else stops at the byte-exact rungs,
@@ -332,18 +411,28 @@
     // 82. The ±10 rung is a last resort and only competes when no rung up to
     // ±2 read anything at all. A pass with no failures still stops the ladder.
     let best = null;
-    for (const pass of passes) {
+    const selected = !opts?.passes && paletteSets(page, sets);
+    // Try supported palette sets before spending a full pass on every font.
+    for (const pass of selected ? [selected.pass, ...passes] : passes) {
       if (pass.tol > 2 && best && best.glyphs > 0) continue;   // the last resort only when nothing read
-      let carry = doc?.passes.get(key(pass));
-      if (doc && !carry) doc.passes.set(key(pass), carry = {});
+      // A page-specific pool must never lend its sets to the next page.
+      const local = pass === selected?.pass;
+      let carry = local ? null : doc?.passes.get(key(pass));
+      if (!local && doc && !carry) doc.passes.set(key(pass), carry = {});
       const t0 = Date.now();
-      const r = await readPage(page, sets, { tol: pass.tol,
-        quant: pass.quant, union: pass.union, carry,
+      const r = await readPage(page, local ? selected.sets : sets, { tol: pass.tol,
+        quant: pass.quant, union: !local && pass.union, carry,
         progress: opts?.progress && ((d, t) => opts.progress(pass, d, t)) });
       if (opts?.onPass) opts.onPass(pass, r, Date.now() - t0);
       const fails = r.lines.reduce((s, L) => s + L.fails.length, 0) +
         r.lines.filter(L => !L.set && !L.fragOnly).length;
       const glyphs = r.lines.reduce((s, L) => s + L.glyphs.length, 0);
+      if (local) {
+        // A few repeating labels above an unknown body are insufficient.
+        // Compare explained samples with the page's antialiased edges.
+        const ink = r.lines.reduce((s, l) => s + l.glyphs.reduce((n, g) => n + g.exact, 0), 0);
+        if (glyphs >= 24 && ink * 4 >= selected.edges) return { res: r, pass };
+      }
       const rank = ladder.findIndex(p => key(p) === key(pass));
       const score = glyphs - fails;
       const lastResort = pass.tol > 2;
