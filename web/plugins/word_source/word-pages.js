@@ -188,11 +188,60 @@
   // second one would move the letters of the first as well). left or right may
   // be null: a bar that opens or closes its line, with nothing read beyond it.
   //   → { row, at, index } (at: the first glyph behind the bar) or null
-  function rowAround({ rows, refs }, bar, left, right) {
+  function rowAround({ rows, refs }, bar, left, right, allowIncomplete = false) {
     const has = box => parts => !box || parts.some(p => p.box === box), index = left || right ? refs.findIndex(parts => has(left)(parts) && has(right)(parts)) : -1, row = rows[index];
-    if (!row || row.whole === false || row.bars.length !== 1) return null;
+    if (!row || (!allowIncomplete && row.whole === false) || row.bars.length !== 1) return null;
     const middle = (bar.x + bar.w / 2) * PT, behind = row.glyphs.findIndex(g => g.x > middle), at = behind < 0 ? row.glyphs.length : behind;
     return (at > 0) === !!left && (at < row.glyphs.length) === !!right && row.bars[0][0] < middle && row.bars[0][1] > middle ? { row, at, index } : null;
+  }
+
+  // A full-size initial followed by reduced capitals can leave unread ink
+  // in an otherwise complete line. Re-read only that open word, stopping at
+  // the next known pen, strictly before the bar. Keep the OCR boxes intact.
+  // The candidate strings are never inputs to this test.
+  async function completeCaps(where, raster) {
+    if (!where || where.row.whole !== false) return null;
+    const { row, at } = where, [first, next] = row.glyphs, run = first?.run;
+    if (!raster || !next || at < 2 || at >= row.glyphs.length || row.bars.length !== 1 || !(next.x < row.bars[0][0])) return null;
+    if (first.i || !/^[A-Z]$/.test(first.c) || run.family !== 'Times New Roman' || run.sizePt !== 12 || run.bold || run.italic) return null;
+    if (next.run.family !== run.family || next.run.sizePt !== run.sizePt || next.run.bold || next.run.italic) return null;
+    const lost = row.text.slice(1, next.i);
+    if (!/^[ \u25a1]+$/.test(lost) || !lost.includes('\u25a1') || row.text.slice(next.i).includes('\u25a1')) return null;
+    const baseline = row.y / PT, x0 = Math.floor(first.x / PT) - 2, x1 = Math.floor(next.x / PT);
+    if (!Number.isInteger(baseline) || x0 < 0 || x1 <= x0) return null;
+    const data = await raster(run.family);
+    if (!data) return null;
+    const { page, mask, E, FT, face } = data;
+    if (!face || !mask || page.w !== 816 || page.h !== 1056 || x1 > page.w || baseline < 16 || baseline + 5 > page.h) return null;
+    // Give the reader only this rectangle. An object mask, colour
+    // conversion or missing ink cannot stand in for a matched pixel.
+    const w = x1 - x0, h = 21, gray = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (baseline - 16 + y) * page.w + x0 + x;
+      if (mask[i] || page.converted?.[i] || page.lost?.[i]) return null;
+      gray[y * w + x] = page.gray[i];
+      if (gray[y * w + x] !== page.gray[i]) return null;
+    }
+    // Word's 9½ pt on a 600 dpi printer is 79 device units. The rasterizer
+    // truncates to 1/64 px. Test this one size, with a fixed alphabet.
+    const sizePt = 9.5, small = { ...run, sizePt };
+    const body = FT.makeSet(face, { name: 'body', sizePx: run.sizePt / PT });
+    const caps = FT.makeSet(face, { name: 'caps', sizePx: Math.round(sizePt * 600 / 72) * 96 / 600 });
+    body.ensure('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+    caps.ensure('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+    const scan = E.scanLine({ w, h, gray }, new Uint8Array(w * h), E.unionSets([body, caps]), 0, 16, 0, w);
+    const head = scan.glyphs.map(g => ({ ...g, pen: g.pen + x0 })), last = head.at(-1);
+    if (scan.fails.length || scan.residual || head.length < 3 || head[0].ch !== first.c || head[0].pen * PT !== first.x) return null;
+    if (head.some((g, i) => g.clip || g.src !== (i ? 'caps' : 'body'))) return null;
+    // Every byte has to agree, including the white between letters.
+    if (!scan.canvas || !gray.every((v, i) => v === (scan.canvas[i - scan.y0 * w] ?? 255))) return null;
+    if (head.some((g, i) => i && Math.abs(g.pen - head[i - 1].pen - head[i - 1].adv) > .5)) return null;
+    const gap = next.x / PT - last.pen - last.adv;
+    if (Math.abs(gap - body.sizePx / 4) > .5) return null;
+    const text = head.map(g => g.ch).join('') + ' ' + row.text.slice(next.i), shift = head.length + 1 - next.i;
+    const glyphs = head.map((g, i) => ({ c: g.ch, i, x: g.pen * PT, run: i ? small : run }));
+    glyphs.push(...row.glyphs.slice(1).map(g => ({ ...g, i: g.i + shift })));
+    return { ...where, at: at + head.length - 1, row: { ...row, text, glyphs, whole: true } };
   }
 
   // ── the page as Frame text ──
@@ -317,5 +366,5 @@
 
   const needsFaces = ({ why, writer, share }) => why !== 'mail' && why !== 'size' &&
     (!writer || (share < .9 && (writer === 'exact' || writer === 'classic' || /^word/.test(writer))));
-  globalThis.WordPages = { rowsOf, sourceOf, placesOf, tally, pairsOf, textsOf, rowAround, familyOf, storiesOf, fitDown, coveredBy, paragraphsOf, docxOf, verdict, needsFaces, WRITER };
+  globalThis.WordPages = { rowsOf, sourceOf, placesOf, tally, pairsOf, textsOf, rowAround, completeCaps, familyOf, storiesOf, fitDown, coveredBy, paragraphsOf, docxOf, verdict, needsFaces, WRITER };
 })();

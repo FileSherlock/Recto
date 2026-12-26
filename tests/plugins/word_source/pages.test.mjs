@@ -255,6 +255,44 @@ test('which texts fit a bar is asked of its line: the hidden words do, longer on
   assert.equal(WP.rowAround(read, { x: 0, w: 1 }, box, box), null);
 });
 
+test('a small-cap prefix needs an exact open raster before its line can be measured', { skip }, async t => {
+  const font = path.join(ROOT, 'web/assets/fonts/times.ttf');
+  if (!fs.existsSync(font) || !fs.existsSync(path.join(HOME, '../ocr_tool/plugin.json'))) return t.skip('reader or face unavailable');
+  const [{ default: E }, { default: FT }, { default: R }] = await Promise.all(['blindocr', 'ftraster', 'render'].map(f => load('ocr_tool/engine/' + f + '.js')));
+  const face = FT.loadFace(fs.readFileSync(font)), body = FT.makeSet(face, { sizePx: 16 }), small = FT.makeSet(face, { sizePx: 12.64 });
+  const run = { family: 'Times New Roman', sizePt: 12, bold: false, italic: false };
+  const head = 'CHART', rest = ' one begins before the quick brown fox jumps over a lazy dog.';
+  const runs = [{ ...run, text: head[0] }, { ...run, sizePt: 9.5, text: head.slice(1) }, { ...run, text: rest }];
+  const { lines: [{ pens }] } = layParagraph({ runs }, { origin: 72, width: 468 }, 'word');
+  const page = { w: 816, h: 1056, gray: new Uint8Array(816 * 1056).fill(255) }, mask = new Uint8Array(page.gray.length);
+  body.ensure(head); small.ensure(head);
+  const drawn = [...head].map((ch, i) => ({ ch, pen: seen(pens[i]), set: i ? small : body }));
+  R.paste(page, R.renderLine(body, drawn, 100), body);
+  const text = 'C\u25a1' + rest.replace('quick', '     '), start = (head + rest).indexOf('quick');
+  const at = [...text].flatMap((c, i) => c === ' ' ? [] : [i]), x = at.map(i => pens[i < 2 ? i : i + head.length - 2]);
+  const boxes = readPage([{ y: 75, text, at, x, runs: [[0, 'Times New Roman|12|']], bars: [[pens[start] - 1, pens[start + 5]]] }]);
+  const [left, right, bar] = boxes, read = WP.rowsOf(boxes), raster = () => ({ E, FT, face, page, mask });
+  assert.equal(WP.rowAround(read, bar, left, right), null);
+  const where = WP.rowAround(read, bar, left, right, true), fixed = await WP.completeCaps(where, raster);
+  assert.ok(fixed?.row.whole && !where.row.whole);
+  assert.equal(fixed.row.glyphs[fixed.at].x, where.row.glyphs[where.at].x);
+  assert.equal(fixed.row.glyphs[1].run.sizePt, 9.5);
+  assert.equal(fixed.row.text, head + rest.replace('quick', '     '));
+  const got = tryBar(fixed.row, fixed.at, [' quick ', ' quicks '], { writer: 'word', margins: { left: 72, edge: 540 } }, { run });
+  assert.equal(got?.slack, .10125);
+  assert.ok(Number.isFinite(got.offs[0]) && Math.abs(got.offs[0]) <= got.slack && got.offs[1] > got.slack);
+  // No reading through a bar, a second unknown or an object mask.
+  for (const row of [{ ...where.row, bars: [[80, 95]] }, { ...where.row, text: text + '\u25a1' }]) {
+    assert.equal(await WP.completeCaps({ ...where, row }, () => assert.fail('should not request pixels')), null);
+  }
+  const ink = page.gray.findIndex(v => v < 255);
+  mask[ink] = 1;
+  assert.equal(await WP.completeCaps(where, raster), null);
+  mask[ink] = 0;
+  page.gray[ink]++;
+  assert.equal(await WP.completeCaps(where, raster), null);
+});
+
 test('a partial plain-width match still gets checked with kerning and ligatures', { skip }, () => {
   assert.ok(WP.needsFaces({ writer: 'exact', share: 44 / 60 }));
   assert.ok(WP.needsFaces({ writer: 'word-1200', share: .8 }));

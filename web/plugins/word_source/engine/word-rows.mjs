@@ -113,9 +113,24 @@ export function runsOf(row, from, to, ahead = false) {
 // The glyphs of text[from, to) as a writer has them, or null when a letter's
 // width is not known. The last one's need not be: a list mark may be of a
 // face nobody measured.
-export function lettersOf(row, from, to, writer, { ahead = false, cuts = null, apart = false } = {}) {
-  const out = [];
-  for (const [k, run] of runsOf(row, from, to, ahead).entries()) {
+export function lettersOf(row, from, to, writer, { ahead = false, cuts = null, apart = false, measured = false } = {}) {
+  const out = [], runs = runsOf(row, from, to, ahead);
+  // A single open blank after small capitals can already be back at
+  // body size. Decide once from the two visible pens, before testing any
+  // text. Keep the old run if either size could account for the gap.
+  if (measured) for (let k = 1; k < row.glyphs.length; k++) {
+    const a = row.glyphs[k - 1], b = row.glyphs[k];
+    if (a.i < from || b.i >= to || b.i !== a.i + 2 || row.text[a.i + 1] !== ' ') continue;
+    if (a.run.sizePt >= b.run.sizePt || a.run.family !== b.run.family || a.run.bold !== b.run.bold || a.run.italic !== b.run.italic) continue;
+    const prev = designWidth(a.c, a.run), blank = designWidth(' ', a.run), next = designWidth(' ', b.run);
+    if (!prev || !blank || !next) continue;
+    // Each end is a rounded pen. Only the choice of run uses their
+    // difference. The final layout must still place each one separately.
+    const gap = b.x - a.x - prev * a.run.sizePt;
+    const possible = width => Math.abs(gap - width) <= 2 * EIGHTH;
+    if (possible(next * b.run.sizePt) && !possible(blank * a.run.sizePt)) runs[a.i + 1 - from] = b.run;
+  }
+  for (const [k, run] of runs.entries()) {
     const c = row.text[from + k], g = letter(c, run, writer) ?? (from + k === to - 1 ? mark(c, run, writer) : null);
     if (!g || g.b <= 0) return null;
     out.push({ ...g, at: from + k });
@@ -460,7 +475,7 @@ export function tryTexts(row, at, texts, writer, { run, edge = null, start = nul
   if (!(left.length || right.length) || (!left.length && start == null) || (!right.length && edge == null) || row.whole === false) return null;
   const side = list => {
     if (!list.length) return { glyphs: [], seen: [] };
-    const from = list[0].i, glyphs = lettersOf(row, from, list.at(-1).i + 1, writer, { apart: true }), seen = [];
+    const from = list[0].i, glyphs = lettersOf(row, from, list.at(-1).i + 1, writer, { apart: true, measured: dpi && profile.pdf === 'word' }), seen = [];
     for (const g of list) seen[g.i - from] = g.x;
     return glyphs && { glyphs, seen };
   };

@@ -374,6 +374,17 @@ async function ocrTestHypothesis(box, name) {
 window.ocrTestHypothesis = ocrTestHypothesis;
 window.OCRHypothesisView = hypothesisView;
 
+// A zero-tolerance read can still be marked untrusted solely for unread
+// ink in the first word. Only a complete pixel re-read of that prefix and
+// a strict Word layout may answer. No plain-width fallback.
+function hvCheckPrefix(nb) {
+  if (nb.source !== 'ocr-tolerant' || !nb.left || !nb.right || !nb.spans?.length) return false;
+  const id = nb.left.span?.lineId, fails = nb.left.span?.ocr?.fails;
+  return !!id && fails > 0 && nb.spans.every(b => b.lineId === id && b.ocr?.tol === 0 && b.ocr.quant === false &&
+    b.ocr.phy === 0 && b.ocr.residual === 0 && b.ocr.fails === fails) &&
+    nb.spans.reduce((n, b) => n + (b.text.match(/\u25a1/g)?.length ?? 0), 0) === fails;
+}
+
 // ── The width seam: window.ocrMeasureWidths(box, strings) ──────────────
 // → Promise<{ widths: (number|null)[], face } | null>, consumed by
 // redaction_matching after its HarfBuzz measurement. The strings are laid
@@ -419,7 +430,8 @@ async function ocrMeasureWidths(box, strings) {
   // of that column lends its face: the strings are measured from the lines'
   // start, and the other edge is the black's — an upper bound, no more.
   const ri0 = box.refineInfo, lone = !nb.left && !nb.right && ri0?.left?.kind === 'column' && ri0.x === box.x && ri0.w === box.w;
-  if (!lone && (nb.source !== 'ocr' || (!nb.left && !nb.right))) return null;
+  const prefix = hvCheckPrefix(nb);
+  if (!lone && !prefix && (nb.source !== 'ocr' || (!nb.left && !nb.right))) return null;
   const span = lone ? hvNearLine(box) : (nb.left || nb.right).span;
   if (!span?.ocr) return null;
   const setInfo = pvSetsForBox(span);
@@ -434,7 +446,9 @@ async function ocrMeasureWidths(box, strings) {
   const law = await hvLaw(box, span, set);
   const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
   const cased = strings.map(s => (typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s)));
-  const laid = lone ? null : await hvHole(box, nb, set, law, sx) || await hvPrinterHole(box, nb, set, cased), hole = typeof laid === 'function' ? laid : null;
+  const laid = lone ? null : (!prefix && await hvHole(box, nb, set, law, sx)) || await hvPrinterHole(box, nb, set, cased, prefix);
+  const hole = typeof laid === 'function' ? laid : null;
+  if (prefix && !Number.isFinite(hole?.lineLimit)) return null;
   const open = laid?.why ?? (!hole && !lone && !(nb.left && nb.right) ? 'page' : null), pitch = hvPitch(set) * sx;
   const slack = hole ? (box.refineInfo.slack || 0) / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null, reads = hole ? [] : null;
   const widths = cased.map(text => {
@@ -608,17 +622,26 @@ const hvPrinterKnown = () => { const w = window.WordSource?.state?.found?.writer
 // several justified lines (asked of 436 such lines with their last words hidden,
 // 376 can be laid: the hidden words fit 99.7 % of them, 1.06 % of names do).
 // Where the paragraph does not say, { why }.
-async function hvPrinterHole(box, nb, set, texts) {
+async function hvPrinterHole(box, nb, set, texts, prefix = false) {
   const ri = box.refineInfo, st = pvStyleOf(set), bare = !nb.left ? 'left' : !nb.right ? 'right' : null;
-  if (typeof window.WordSource?.fitBar !== 'function' || !st || !(nb.left || nb.right) || !ri || ri.source !== 'ocr' || ri.x !== box.x || ri.w !== box.w) return null;
+  if (typeof window.WordSource?.fitBar !== 'function' || !st || !(nb.left || nb.right) || !ri || ri.source !== (prefix ? 'ocr-tolerant' : 'ocr') || ri.x !== box.x || ri.w !== box.w) return null;
   if ((nb.left && !hvPenSide(ri.left)) || (nb.right && !hvPenSide(ri.right))) return null;
   // (a sibling bar beyond, or letters of the hidden text past the ink: the line does not end with this bar)
   if (bare && (ri.blocked?.[bare] || (ri.remnants || []).some(r => r.side === bare))) return { why: 'black' };
   const at = side => (side === bare ? [{ gap: 0 }] : hvReadings(ri[side], side));
   const readings = at('left').flatMap(l => at('right').map(r => ({ l, r }))), all = [...new Set(texts.filter(Boolean))];
   const stands = (t, { l, r }) => ' '.repeat(l.gap) + (l.pre || '') + t + (r.post || '') + ' '.repeat(r.gap);
+  // Only requested for an incomplete open prefix. Use the pixel view's
+  // original page and font cache, never an edited text box as a raster.
+  const raster = async family => {
+    const info = pvPageInfo(box.page), url = pvFaceUrl(family, false, false);
+    if (!info?.mask || !url || typeof FTRaster === 'undefined') return null;
+    pvFace(url);
+    const face = await pvFaces.get(url);
+    return face && { page: info.page, mask: info.mask, face, FT: FTRaster, E: BlindOCR };
+  };
   const got = await window.WordSource.fitBar(box, all.flatMap(t => readings.map(c => stands(t, c))),
-    { left: nb.left?.span ?? null, right: nb.right?.span ?? null, run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
+    { left: nb.left?.span ?? null, right: nb.right?.span ?? null, ...(prefix ? { raster } : {}), run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
   if (!got) return null;
   if (!got.offs) return { why: got.why, side: got.side ?? (got.why === 'short' ? bare : null) };
   const best = new Map(all.map((t, i) => {

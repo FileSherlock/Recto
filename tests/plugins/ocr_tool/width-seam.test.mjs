@@ -464,6 +464,36 @@ test('a page no rule lays, whose words stand within a quarter pixel of exact adv
   assert.equal(page({ laws: { reg16: law(false) }, boxes: wild }).hvPageRule(1).loosePens().loose, false);
 });
 
+test('an incomplete first word needs a strict re-read and cannot fall back to ordinary widths', { skip }, async () => {
+  const left = line('A\u25a1 by'), right = line('again', { start: 260 });
+  for (const b of [left, right]) {
+    b.lineId = 'one';
+    Object.assign(b.ocr, { trusted: false, tol: 0, quant: false, phy: 0, residual: 0, fails: 1 });
+  }
+  const side = { kind: 'word', reason: 'word', space: 4, spaces: 1 };
+  const bar = { type: 'redaction', page: 1, x: 150, w: 106, refineInfo: { source: 'ocr-tolerant', x: 150, w: 106, left: side, right: side } };
+  const ctx = page({ laws: {}, boxes: [left, right, bar] });
+  Object.assign(ctx, { ocrToolState: { sets: Object.values(SETS) }, pvPageInfo: () => null,
+    pvSetsForBox: () => ({ primary: SETS.reg16, byName: new Map(Object.entries(SETS)) }), pvLacking: () => [], pvFaceOfSet: () => true, pvSpaceAdv: () => 4 });
+  ctx.RedactionRefiner.neighboursFor = () => ({ source: 'ocr-tolerant', spans: [left, right],
+    left: { span: left, x0: 120, x1: 140 }, right: { span: right, x0: 260, x1: 300 } });
+  const ask = () => ctx.ocrMeasureWidths(bar, ['Test']);
+  let visits = 0, result = null;
+  ctx.WordSource = { fitBar: async (b, texts, options) => { visits++; assert.equal(typeof options.raster, 'function'); return result; } };
+  assert.equal(await ask(), null);
+  result = { writer: 'Word', offs: [0], slack: .135 };
+  assert.equal(await ask(), null);
+  result.strict = true;
+  assert.equal((await ask()).lineLimit, .135);
+  for (const [key, value] of Object.entries({ tol: 1, residual: 1, quant: true, phy: .5, fails: 2 })) {
+    const original = right.ocr[key];
+    right.ocr[key] = value;
+    assert.equal(await ask(), null);
+    right.ocr[key] = original;
+  }
+  assert.equal(visits, 3);
+});
+
 test('on a page no browser rule lays, the texts are laid into the bar\'s line by the page\'s own writer', { skip }, async () => {
   const L = line('seen by ', { start: 100 }), Rr = line('again today', { start: 260 }), asked = [];
   Object.assign(L, { id: 'l', y: 90, h: 16, w: 60, bold: false, italic: false }); Object.assign(Rr, { id: 'r', y: 90, h: 16, w: 90, bold: false, italic: false });

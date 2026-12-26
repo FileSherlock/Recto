@@ -128,9 +128,12 @@
   //     the letters beside the bar, even in the middle of a line (desk.mjs)
   //   → null where that is no line to ask (no writer known, another bar in it, a
   //     letter not read, a line the writer's rule does not hold for)
-  async function fitBar(bar, texts, { left, right, run }) {
+  async function fitBar(bar, texts, { left, right, run, raster }) {
     await ws.looking;
-    const seq = ws.seq, read = ws.found?.writer ? await rowsFor(bar.page) : null, at = read && WP.rowAround(read, bar, left, right);
+    const seq = ws.seq, read = ws.found?.writer ? await rowsFor(bar.page) : null;
+    const where = read && WP.rowAround(read, bar, left, right, !!raster);
+    if (raster && (where?.row.whole !== false || ws.found?.writer !== 'word' || ws.found.margins?.place || read.w !== 816 || read.h !== 1056)) return null;
+    const at = raster ? await WP.completeCaps(where, raster) : where;
     if (!at || !live(seq)) return null;
     const own = { ...run, family: WP.familyOf(run.family) }, faces = ws.fonts ? await facesOf([at.row], texts.map(text => ({ text, run: own }))) : null;
     const got = await ask({ type: 'try', page: bar.page, index: at.index, row: at.row, at: at.at, texts, run: own, ...(faces ? { faces } : {}) });
