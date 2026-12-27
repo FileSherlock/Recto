@@ -266,6 +266,13 @@ test('a document that writes last names alone: a bar in running text hides one',
   const [line, b] = lineWithBars('Dear ■, Quinn and Quinn and Quinn');
   utbState.boxes = [line, b]; settleField(b);
   assert.equal(b.nameSettings.field, 'greeted');
+  const [text, narrow] = lineWithBars('ask Quinn, Quinn and Quinn about ■');
+  narrow.w = 45;
+  narrow.refineInfo = exactInfo(narrow);
+  utbState.boxes = [text, narrow];
+  settleField(narrow);
+  assert.equal(narrow.nameSettings.field, 'surname');
+  assert.deepEqual(getBoxCandidates(narrow), ['Quinn', 'Ada Quinn']);
 });
 
 test('a document that writes last names in capitals has its bars written so', () => {
@@ -281,6 +288,9 @@ test('a document that writes last names in capitals has its bars written so', ()
   };
   const said = ['report on Ada QUINN and Bo PARK', 'when Ada QUINN left'];
   assert.deepEqual(formats(said), ['{First} {LAST}']);
+  assert.deepEqual(formats(['Ada E. QUINN and Bo J PARK', 'when Ada E. QUINN left']), ['{First} {LAST}']);
+  assert.deepEqual(formats(['E. QUINN, J. PARK, E. QUINN']), ['{First} {Last}'], 'initials alone do not show mixed case');
+  assert.deepEqual(formats(['ADA E. QUINN, BO J. PARK, ADA E. QUINN']), ['{First} {Last}']);
   assert.deepEqual(formats(said.slice(0, 1)), ['{First} {Last}'], 'twice is not yet a habit');
   assert.deepEqual(formats([...said, 'Ada Quinn, Bo Park']), ['{First} {Last}'], 'both ways');
   assert.deepEqual(formats(['ADA QUINN', 'BO PARK', 'ADA QUINN']), ['{First} {Last}'], 'a title in capitals says nothing');
@@ -296,6 +306,12 @@ test('a bar in a heading of capitals is tried in capitals too', () => {
   };
   assert.equal(field('TARGET 5 – ■'), 'heading');
   assert.equal(field('■ SECTION'), 'heading');
+  assert.equal(field('PART I – ■'), 'heading');
+  assert.equal(field('ITEM 3 – ■'), 'heading');
+  assert.equal(field('CASE 4 – ■ ROLE'), 'heading');
+  assert.equal(field('NEW ■ YORK'), 'heading', 'count letters on both sides of the bar');
+  assert.equal(field('CASE NO: ■'), null);
+  assert.equal(field('USPS ■'), null);
   assert.equal(field('SUBJECT: ■'), null, 'what a label asks for is written as ever');
   assert.equal(field('FBI ■'), null, 'initials are no heading');
   assert.equal(field('SECTION on ■'), null);
@@ -324,8 +340,56 @@ test('a bar too narrow for a first and a last name takes a single one', () => {
     return b.nameSettings.field ?? null;
   };
   assert.equal(among(3, 2), 'narrowBars');
+  const short = utbState.boxes.find(b => b.w === 45);
+  settleField(short);
+  assert.equal(short.nameSettings.field, 'narrowBars');
+  assert.ok(!getBoxCandidates(short).includes('Ada'), 'the habit applies to the narrow bars themselves');
   assert.equal(among(2, 0), null, 'twice is not yet a habit');
   assert.equal(among(3, 3), null, 'fewer than half');
+});
+
+test('only unlinked bars in running text count toward the narrow-bar habit', () => {
+  useNames([person('Ada', 'Quinn')]);
+  const measured = (y, w = 45) => {
+    const b = bar({ x: 100, y, w, sizePt: 12 });
+    b.refineInfo = exactInfo(b);
+    return b;
+  };
+  const contextual = (text, y, w = 45) => {
+    const [line, b] = lineWithBars(text, { y });
+    b.w = w;
+    b.refineInfo = exactInfo(b);
+    return [line, b];
+  };
+  const running = [measured(100), measured(200), measured(300, 90)];
+  utbState.boxes = [...running, ...contextual('Dear ■,', 400), ...contextual('Mr. ■', 500)];
+  assert.equal(narrowHabit(), false, 'a title or greeting cannot supply the third narrow bar');
+  const end = bar({ x: 300, y: 600 });
+  end.refineInfo = info({ left: word('before') });
+  const start = measured(621);
+  start.refineInfo.left = { kind: 'column' };
+  utbState.boxes = [...running, end, start];
+  assert.equal(linkFor(start)?.other, end);
+  assert.equal(narrowHabit(), false, 'an exact column edge can still belong to a pair');
+  utbState.boxes = [...running, measured(400), measured(500, 90), measured(600, 90), ...contextual('Dear ■,', 700, 90)];
+  assert.equal(narrowHabit(), true, 'three of six eligible bars, excluding the wide greeting');
+});
+
+test('a new measurement pass revisits the document pattern when a greeting is read', async () => {
+  useNames([person('Ada', 'Quinn')]);
+  const [greeting, first] = lineWithBars('Dear ■,');
+  const bars = [first, bar({ y: 200 }), bar({ y: 300 }), bar({ y: 400 })];
+  for (const b of bars) {
+    b.w = b.y === 400 ? 90 : 45;
+    b.refineInfo = exactInfo(b);
+  }
+  utbState.boxes = bars;
+  const fields = () => bars.map(b => b.nameSettings.field);
+  await calculateAllWidths();
+  assert.deepEqual(fields(), Array(4).fill('narrowBars'));
+  utbState.boxes = [greeting, ...bars];
+  await calculateAllWidths();
+  assert.deepEqual(fields(), ['greeted', 'narrow', 'narrow', null]);
 });
 
 test('a bar the PDF itself measures: its edges, its letters, its tolerance; a stranger is not written into it', async () => {
@@ -646,6 +710,38 @@ test('settings shape the halves: spellings, letter filters, a title, typed names
   utbState.boxes = keep;
   A.widths.Lex = 40.2; B.widths.Wexner = 76.3;
   assert.ok(pairKeys(B).includes('pair:Lex|Wexner'), 'a typed name splits at its last space');
+});
+
+test('a typed pair ranks first and labels both digital bars, even when People also lists it', () => {
+  for (const source of ['pdf', 'embedded']) {
+    const { A, B } = pairFixture();
+    const people = [person('Ann', 'Lee')];
+    if (source === 'embedded') people.push(person('Jane', 'Doe'));
+    useNames(people, ['Jane Doe']);
+    utbState.boxes = [A, B];
+    A.widths = { Ann: A.w, Jane: A.w + .1 };
+    B.widths = { Lee: B.w, Doe: B.w + .1 };
+    for (const b of [A, B]) Object.assign(b.refineInfo, { source, exact: true });
+    for (const b of [A, B]) {
+      assert.deepEqual(pairKeys(b), ['pair:Jane|Doe', 'pair:Ann|Lee']);
+      labelBar(b);
+    }
+    assert.deepEqual([A.labelText, B.labelText], ['Jane', 'Doe']);
+  }
+});
+
+test('typing one half does not make a shipped pair the user’s own', () => {
+  const { A, B } = pairFixture();
+  useNames([person('Jane', 'Doe')], ['Jane']);
+  utbState.boxes = [A, B];
+  A.widths = { Jane: A.w };
+  B.widths = { Doe: B.w };
+  for (const b of [A, B]) Object.assign(b.refineInfo, { source: 'pdf', exact: true });
+  const { entries } = getBoxMatchInfo(A);
+  assert.deepEqual(entries.map(e => e.key), ['Jane', 'pair:Jane|Doe']);
+  assert.equal(isOwnName(A, entries[1]), false);
+  labelBar(B);
+  assert.equal(B.labelText, '');
 });
 
 test('the halves follow the format: order and case; a comma between the names makes none', () => {

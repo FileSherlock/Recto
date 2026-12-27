@@ -592,7 +592,7 @@ const NAME_FIELDS = {
   surname: { label: 'a last name', why: 'this document writes people by their last name alone', on: ['{Last}', '{First} {Last}'], off: [] },
   heading: { label: 'a name, perhaps in capitals', why: 'the rest of its line is written in capitals', on: ['{FIRST} {LAST}', '{First} {Last}'], off: ['{FIRST} {M}. {LAST}', '{LAST}'] },
   narrow: { label: 'a single name', why: 'it is too narrow for a first and a last name', on: ['{Last}', '{First}', '{First} {Last}'], off: [] },
-  narrowBars: { label: 'a name, perhaps a last name alone', why: 'most bars of this document are too narrow for a first and a last name', on: ['{Last}', '{First} {Last}'], off: ['{First}'] },
+  narrowBars: { label: 'a name, perhaps a last name alone', why: 'at least half the measured bars in running text are too narrow for a first and a last name', on: ['{Last}', '{First} {Last}'], off: ['{First}'] },
   greeted: { label: 'a first name', why: 'it stands in a greeting', on: ['{First}', '{First} {Last}'], off: ['{Title} {Last}'] },
 };
 const FIELD_LABEL = /^\W{0,3}(from|to|cc|bcc|sent by|reply-to)\s*:/i;
@@ -626,9 +626,13 @@ function barField({ before, after }) {
   }
   if (/\b(Mr|Mrs|Ms|Miss|Dr|Prof)\.?$/.test(before)) return 'titled';
   if (/^\W{0,3}(Dear|Hi|Hello|Hey)$/i.test(before)) return 'greeted';
-  // a heading ("TARGET 5 – ■"), not what a label asks for ("SUBJECT: ■") nor an initialism alone ("FBI ■")
+  // Count capitals across the whole heading ("PART I – ■"). A section
+  // number also distinguishes "ITEM 3 – ■" from a short initialism alone.
   const line = `${before} ${after}`;
-  if (!/\p{Ll}/u.test(line) && /\p{Lu}{5}/u.test(line) && !/:$/.test(before)) return 'heading';
+  if (!/:$/.test(before) && !/\p{Ll}/u.test(line)) {
+    const capitals = line.match(/\p{Lu}/gu)?.length || 0;
+    if (capitals >= 5 || (capitals === 4 && /\p{Nd}/u.test(line))) return 'heading';
+  }
   return null;
 }
 
@@ -654,14 +658,17 @@ function surnameHabit() {
   }
   let full = 0, shouted = 0;
   for (const t of texts) {
-    let before = '', end = 0;
+    let before = '', end = 0, middleInitial = false;
     for (const m of t.matchAll(/\p{L}[\p{L}'’-]*/gu)) {
       const w = m[0].replace(/['’]s$/, ''), gap = t.slice(end, m.index);
+      const afterFirst = gap === ' ' && first.has(before) && /\p{Ll}/u.test(before);
       if (/^\p{Ll}/u.test(w)) small.add(w);
+      else if (upper.has(w) && (afterFirst || (middleInitial && /^\.? $/.test(gap)))) shouted++;
       else if (last.has(w)) {
         if (/^\.? $/.test(gap) && (first.has(before) || /^\p{Lu}$/u.test(before))) full++;
         else if (before && !/[.!?:]/.test(gap)) alone.set(w, (alone.get(w) || 0) + 1);
-      } else if (upper.has(w) && gap === ' ' && first.has(before) && /\p{Ll}/u.test(before)) shouted++;
+      }
+      middleInitial = afterFirst && /^\p{Lu}$/u.test(w);
       before = m[0]; end = m.index + m[0].length;
     }
   }
@@ -702,21 +709,29 @@ function twinBar(box) {
 const NARROW_EM = 3.5, NARROW_CAPS_EM = 4.5;
 const isNarrow = box => box.w < (box.uppercase ? NARROW_CAPS_EM : NARROW_EM) * emPx(box);
 const narrowBar = box => exactAnchors(box) && isNarrow(box) && !linkFor(box);
-/** The same said by the bars: as many of them as it takes for a habit are that
- *  narrow, and half at least of all that are measured. Then a wider one may hide
- *  a long last name (EFTA00037366: five of seven). */
+/** Count only independent bars in running text on both sides of the ratio.
+ *  A greeting or half a name can be narrow for reasons of its own. */
 function narrowHabit() {
-  const exact = getRedactionBoxes().filter(exactAnchors), n = exact.filter(isNarrow).length;
-  return n >= SURNAME_SEEN && n * 2 >= exact.length;
+  const exact = getRedactionBoxes().filter(exactAnchors);
+  if (exact.filter(isNarrow).length < SURNAME_SEEN) return false;
+  const running = exact.filter(b => !linkFor(b) && !barField(barLine(b)));
+  const n = running.filter(isNarrow).length;
+  return n >= SURNAME_SEEN && n * 2 >= running.length;
 }
 
 /** Give a bar the formats of its place, unless somebody set some. Asked before
  *  every measurement: a line may be read long after its bar was found. */
-function settleField(box) {
+function settleField(box, pass = {}) {
   const s = ensureBoxNameSettings(box);
   if (s.own || typeof utbState === 'undefined') return false;
   const { alone, capitals } = surnameHabit();
-  let field = barField(barLine(box)) ?? (narrowBar(box) ? 'narrow' : alone ? 'surname' : narrowHabit() ? 'narrowBars' : null);
+  let field = barField(barLine(box));
+  if (!field && alone) field = 'surname';
+  if (!field) {
+    pass.narrow ??= narrowHabit();
+    if (pass.narrow) field = 'narrowBars';
+    else if (narrowBar(box)) field = 'narrow';
+  }
   if (field === 'quoted') field = sameAsAddress(box) ? 'twin' : headerNamesByAddress(box) ? 'either' : field;
   if (field === s.field && capitals === !!s.capitals) return false;
   const from = NAME_FIELDS[field], template = nameFormatCopy(completeNameSettings(state.nameSettings));
@@ -959,13 +974,18 @@ function hideNameEntries(origins) {
   namesChanged();
 }
 
+// A pair's name on this bar is only half of the reading. Its origins refer
+// to the whole name, including when several lists supplied the same pair.
+const readingOrigins = (box, e) => e.kind === 'pair'
+  ? e.origins || [e.origin] : barNames(box).names.get(e.name) || [];
+
 /** Hide the entries behind one of a bar's readings (a name, or a pair). */
 function hideMatch(boxId, key) {
   const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
   if (!box) return;
   const info = getBoxMatchInfo(box);
   const e = [...info.entries, ...info.near].find(x => x.key === key);
-  hideNameEntries(e?.kind === 'pair' ? (e.origins || [e.origin]) : barNames(box).names.get(key));
+  hideNameEntries(readingOrigins(box, e || asEntry(key)));
 }
 
 async function fetchNameList(file) {
@@ -1166,9 +1186,10 @@ async function calculateAllWidths() {
   // page's bars go first
   const run = calculateAllWidths.run = (calculateAllWidths.run || 0) + 1;
   const page = state.currentPage;
+  const pass = {};   // inspect the other bars' lines for narrowHabit only once per pass
   const boxes = getRedactionBoxes().sort((a, b) => (a.page === page ? 0 : 1) - (b.page === page ? 0 : 1));
   for (const box of boxes) {
-    await calculateWidthsForRedaction(box.id, { label: false });
+    await calculateWidthsForRedaction(box.id, { label: false, pass });
     await rmYield();
     if (run !== calculateAllWidths.run) return;
   }
@@ -1410,7 +1431,7 @@ function rmForgetGeometry(box) {
 
 /** Measure a bar's names (and its half of every pair it may form), judge
  *  them against the page, and label the bar. */
-async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
+async function calculateWidthsForRedaction(boxId, { label = true, pass } = {}) {
   await document.fonts.ready;
   const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction') return;
@@ -1426,7 +1447,7 @@ async function calculateWidthsForRedaction(boxId, { label = true } = {}) {
     try { await settleSpaceWidth(box, stale); }
     catch (e) { console.warn('[redaction_matching] space width failed', e); }
     if (stale()) return;
-    if (settleField(box) && utbState.selectedId === box.id) rmRenderFormat();
+    if (settleField(box, pass) && utbState.selectedId === box.id) rmRenderFormat();
     const { key, list } = barNames(box);
     // A bar that forms a name with another (linkFor) also needs its half of
     // every person measured, so the pair readings can be judged bar by bar.
@@ -1978,7 +1999,7 @@ const UNJUDGED_COLOR = '#dadce0';
  *  no reason to write it into somebody's letter. A name of the user's own is
  *  written. */
 const unreadPage = box => box.refineInfo?.source === 'pdf' || box.refineInfo?.source === 'embedded';
-const isOwnName = (box, e) => !!barNames(box).names.get(e.name)?.some(o => o.list === YOUR_NAMES);
+const isOwnName = (box, e) => readingOrigins(box, e).some(o => o?.list === YOUR_NAMES);
 // Even a unique width can belong to somebody else if the true spelling
 // is absent from the list. Require pixel support on a Word grid and when
 // a printer moved the letters but the line could not be laid again.
@@ -2412,7 +2433,7 @@ function rmVerdictText(box, name) {
 
 // Where a reading's name came from, for its list tag.
 function rmOrigin(box, e) {
-  const o = e.kind === 'pair' ? e.origin : barNames(box).names.get(e.name)?.[0];
+  const o = readingOrigins(box, e)[0];
   if (!o) return null;
   const list = nameList(o.list);
   return { list, entry: list?.entries[o.index] || null };
