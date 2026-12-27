@@ -232,6 +232,11 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   can use the colour range only beside the stroke that produced it, and only
   that edge is judged over the whole palette: a pixel that carries colour is
   judged among the colours alone, or links lose letters at their palest pixels.
+  A palette may hold no neutral entry for a grey and store black ink as a tinted
+  one, (39, 45, 42): an entry that is the nearest there is to a neutral grey, up
+  to 8 levels from it (7 is the most seen), is black ink and starts no coloured
+  shape. Before (2026-12-27), a letter lost such pixels to the colour clean-up and
+  was left unread: 2,180 marks on the 69 pages of EFTA00173953, 1,603 since.
 - **Selecting fonts on each page.** Auto OCR looks for whole glyphs before
   trying the full font list on indexed pages and some grayscale pages. A gap
   at gray levels 127 and 128 between levels 126 and 129 suggests the linear
@@ -239,7 +244,10 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   then verifies every ink sample. Grayscale pages need matching glyphs at
   multiple sizes across several lines, all using the same blend law. Weak
   evidence or low coverage sends the page through the usual passes. A caller
-  supplying its own `passes` skips font selection.
+  supplying its own `passes` skips font selection. A set of dashes and quotes
+  alone (`tnrsymlin942`: the real Times a Word export embeds beside substituted
+  letters) comes with the letters of its size and law; a dash has too few samples
+  to be found by itself.
 - **Printed forms.** A heading can mix small capitals and full-size initials.
   A filled field can sit a row or two above or below the printed label. If
   the normal scan misses an isolated field, the reader checks the nearby
@@ -328,7 +336,12 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   three on a looser rung (a row of dots certifies in any face at ±10). A line of
   marks alone — the `>` or `:` a redaction bar leaves of its line — is trusted
   where the page backs it: certified at ±2 or better in a set that a line with
-  letters proved on the same page, and never for dots and quotes. A detected
+  letters proved on the same page, and never for dots and quotes. On a line that
+  is not certified each stretch between two bars is judged for itself: three
+  letters at ±2 or better in such a set, none unread among them and no ink of the
+  line left over, is trusted. An unread mark that opens its line with two spaces'
+  room behind it is a list's bullet (`box.ocr.bullet`) and says nothing against
+  the text after it. A detected
   redaction box carries `box.ink = { x0, x1 }`, the black ink's own extent in
   viewBox px, kept apart from `x`/`w` which a refiner moves: the hidden text
   can start no earlier and end no later.
@@ -357,10 +370,17 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   (a band overlaps ≥ 0.4 of its height) or stands on the text grid (a line
   within 0.6 × pitch above or below, and the box ≥ 0.6 × pitch tall — one
   line's bar or a block of lines); a box narrower than 40 px and taller than
-  1.6 lines is a border or two bars' junction, never a name's bar. A page
+  1.6 lines is a border or two bars' junction, never a name's bar. Where bars of
+  neighbouring rows touch, the engine's box round one can take in white paper and a
+  word beside it: a box that is not black is cut to the stretches that are solid from
+  top to bottom, each a bar wide, three at most and together a third of the box
+  (`solidParts`), and a tall box that is only two bars under each other is dropped
+  (`unstacked`); the upper and the lower slice of one bar, cut apart at the taller bars
+  beside it, are one box again (`rejoin`). A page
   with fewer rows keeps every black box but one shorter than 0.6 of its
   lines' median band (a thick rule under a heading and a few lines). Between
-  the two, the box's **shape** (2026-11-10): with the engine loaded,
+  the two, the box's **shape** (2026-11-10; asked of the whole box, before it is
+  divided at the text, so the parts of a bar are not judged as strangers): with the engine loaded,
   `filter` asks `OCREngine.barShapes` (guarded) what each box is, and a
   black box whose shape is no bar's goes with the engine's reason —
   `sliver` (under 5 px wide), `page edge` (a band along the page's border,
@@ -600,7 +620,9 @@ look: from ¾ px before it to `reach` inside it, the redactor's padding. Three l
 must hold the place, no other place in reach may be held by half as many, and the
 line above the bar's or the one below must be one of them — a line with a start of
 its own, a label set flush right beside quotes indented 5 px apart, is next to no
-line of the place it would be given. Asked of 23,727 lines with their black
+line of the place it would be given. A line that opens with a bar shows no start: the
+next one is asked in its stead. On a page without a rule whose words stand loose
+(`loosePens`, below) a line's start is its first pen, half a step either way. Asked of 23,727 lines with their black
 0.25–2.5 px before them and a reach of 4 px, a start is named for 74.5 %, and it is
 the line's own to 0.03 px for 99.98 % of those. The refiner makes it the bar's left
 edge (`kind: 'column'`), and `hvHole` lays the string from there.

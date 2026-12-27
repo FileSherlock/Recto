@@ -137,12 +137,30 @@ test('trusted: one letter at ±2 or better, three on a looser rung', { skip }, (
   assert.deepEqual(at(10), [false, true]);
   // a figure is a letterform; a line of marks alone — what a bar leaves of its line — is trusted where a line
   // with letters proved its set on the page, at ±2 or better, and never for dots and quotes
-  const marks = (more = [], set) => ({ lines: [{ ...line('>', [{ ch: '>' }]), ...(set ? { set } : {}) }, line('.. `', [{ ch: '.' }, { ch: '.', pen: 110 }, { ch: '`', pen: 130 }]), line('12:30', [{ ch: '1' }, { ch: '2' }, { ch: ':' }, { ch: '3' }, { ch: '0' }]), ...more], objects: [] });
+  const marks = (more = [], set) => ({ lines: [{ ...line('>', [{ ch: '>' }]), ...(set ? { set, font: set } : {}) }, line('.. `', [{ ch: '.' }, { ch: '.', pen: 110 }, { ch: '`', pen: 130 }]), line('12:30', [{ ch: '1' }, { ch: '2' }, { ch: ':' }, { ch: '3' }, { ch: '0' }]), ...more], objects: [] });
   const of = (res, tol) => X.pageBoxes(1, res, { tol }, opts()).boxes.map(s => s.ocr.trusted);
   assert.deepEqual(of(marks(), 0), [true, false, true]);                      // the figures prove the set, the `>` stands on it
   assert.deepEqual(of(marks(), 10), [false, false, true]);
   assert.deepEqual(of({ lines: marks().lines.slice(0, 2), objects: [] }, 0), [false, false], 'no line with letters: nothing backs the mark');
   assert.deepEqual(of(marks([], 'other16'), 0)[0], false, 'a mark in a set no line with letters proved');
+});
+
+test('a line that is not certified: the stretches between its bars stand for themselves, a bullet aside', { skip }, () => {
+  // `□   abc [bar] def [bar] g□i`, on a page whose clean line proves the set (a set object of its own, as in a cached read)
+  const glyphs = text => [...text].map((ch, i) => ({ ch, pen: { 0: 100, 1: 140, 2: 148, 3: 156, 4: 240, 5: 248, 6: 256, 7: 340, 8: 348, 9: 356 }[i] }));
+  const bars = [{ type: 'box', x0: 170, y0: 188, x1: 230, y1: 201 }, { type: 'box', x0: 270, y0: 188, x1: 330, y1: 201 }];
+  const read = (text, more = {}, first = line('xyz', [{ ch: 'x' }, { ch: 'y' }, { ch: 'z' }], { set: { ...set }, baseline: 100, top: 86, bot: 104 })) =>
+    X.pageBoxes(1, { spaceAdv: 4, lines: [first, line(text, glyphs(text), { clean: false, fails: [100], boxes: bars.map(b => [b.x0, b.x1]), ...more })], objects: bars }, { tol: 0 }, opts())
+      .boxes.filter(s => s.data.type === 'ocr' && s.data.lineId !== 'ocr_p1_l1');
+  const says = boxes => boxes.map(b => [b.data.text.replace(/\s+/g, ''), b.ocr.trusted, !!b.ocr.bullet]);
+  assert.deepEqual(says(read('□abcdefg□i')), [['□abc', true, false], ['def', true, false], ['g□i', false, false]]);
+  // the read stretches are written in the type's own colour, the doubtful one in the reader's orange
+  assert.deepEqual(read('□abcdefg□i').map(b => b.data.color === X.UNCLEAN_COLOR), [false, false, true]);
+  // a mark that stands close to the letters behind it is one of theirs
+  const close = '□abcdefghi', tight = line(close, glyphs(close).map((g, i) => (i ? g : { ...g, pen: 131 })), { clean: false, fails: [131], boxes: bars.map(b => [b.x0, b.x1]) });
+  assert.equal(says(X.pageBoxes(1, { spaceAdv: 4, lines: [line('xyz', [{ ch: 'x' }, { ch: 'y' }, { ch: 'z' }]), tight], objects: bars }, { tol: 0 }, opts()).boxes.filter(s => s.data.type === 'ocr').slice(1))[0][1], false);
+  // ink of the line left over, a looser rung, or a set no clean line proves: nothing stands
+  for (const boxes of [read('□abcdefg□i', { residual: 3 }), read('□abcdefg□i', { font: 'other16' })]) assert.ok(boxes.every(b => !b.ocr.trusted));
 });
 
 test('a weak read names no face', { skip }, () => {

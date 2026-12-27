@@ -299,6 +299,11 @@
       (pass.union ? ' (mixed-font)' : '');
   }
 
+  const symbolsOnly = set => {
+    for (const glyphs of set.byPhy.values()) for (const g of glyphs) if (/[\p{L}\p{N}]/u.test(g.ch)) return false;
+    return true;
+  };
+
   // Look for whole glyphs through the page's palette, or directly in the
   // bytes of a linear grayscale page. Index 2×2 tiles to locate candidates
   // cheaply, then check every ink sample.
@@ -382,6 +387,15 @@
     if (count < 24 || rows.size < 3 || hits.size < 2 || plain * 10 > count) return null;
     if (!rgbQuant && (plain || new Set([...hits.keys()].map(s => s.sizePx)).size < 2)) return null;
     const groups = [];
+    // A set of symbols alone (the real Times New Roman a Word export embeds
+    // for its dashes and quotes beside unembedded, substituted letters) seldom
+    // has a glyph of 12 samples to be found by: a thin dash has 8. It belongs
+    // to the letters of its size and law, and comes with them.
+    const withSymbols = group => {
+      const more = sets.filter(s => !group.includes(s) && symbolsOnly(s) &&
+        group.some(t => !symbolsOnly(t) && t.linear === s.linear && t.sizePx === s.sizePx));
+      return group.concat(more);
+    };
     for (const [s, baselines] of hits) {
       // Pool small capitals with their initials when both sizes occur
       // together repeatedly, or exclusively on one shared heading.
@@ -396,8 +410,9 @@
       if (group) group.push(s);
       else groups.push([s]);
     }
-    return { sets: groups.map(g => g.length > 1 ? Engine.unionSets(g) : g[0]),
-      edges, pass: { tol: 0, quant: !!rgbQuant, union: groups.some(g => g.length > 1) } };
+    const pools = groups.map(withSymbols);
+    return { sets: pools.map(g => g.length > 1 ? Engine.unionSets(g) : g[0]),
+      edges, pass: { tol: 0, quant: !!rgbQuant, union: pools.some(g => g.length > 1) } };
   }
 
   // Run the ladder on one page: { res, pass }.

@@ -94,3 +94,27 @@ test('a grayscale retry labels its tolerance and duplicate builds alone do not t
   const ordinary = await B.readPageAuto({ w, h, gray }, duplicates);
   assert.equal(ordinary.pass, B.blindPasses[0]);
 });
+
+test('the dash of a set that holds no letters comes with the letters of its size', { skip }, async () => {
+  // a Word export: letters in a substituted face, the dash in the real one (8 samples: too few to be found by itself)
+  const of = Object.fromEntries(['nimbusromlin942', 'nimbusromlin768', 'tnrsymlin942'].map(n => [n, B.materializeSet(bundle, n)]));
+  const w = 460, h = 140, gray = new Uint8Array(w * h).fill(255);
+  const put = (name, x, y, ch) => { const g = of[name].byPhy.get(0).find(g => g.ch === ch && g.phx === 0);
+    for (let i = 0; i < g.inkB.length; i++) gray[(y + g.dy + g.inkR[i]) * w + x + g.dx + g.inkC[i]] = g.inkB[i]; };
+  for (const y of [26, 53, 80]) {
+    [...'TARGETSEVEN'].forEach((ch, i) => put('nimbusromlin942', 10 + 15 * i, y, ch));
+    put('tnrsymlin942', 190, y, '–');
+    [...'SECTION'].forEach((ch, i) => put('nimbusromlin942', 228 + 15 * i, y, ch));
+  }
+  for (const y of [107, 125]) [...'SMALLERLETTERS'].forEach((ch, i) => put('nimbusromlin768', 10 + 13 * i, y, ch));
+  // (a page of palette colours: there the sets found on the page are the only ones tried)
+  const rgba = new Uint8Array(4 * w * h).fill(255);
+  gray.forEach((v, i) => rgba.set([v, v, v], 4 * i));
+  rgba.set([255, 20, 20], 0);
+  const read = async sets => (await B.readPageAuto(B.whitenColored({ w, h, gray: gray.slice() }, rgba), sets, {})).res;
+  const all = await read(Object.values(of));
+  assert.ok(all.lines.every(l => l.clean), 'nothing is left unread');
+  assert.equal(letters(all.lines[0]), 'TARGETSEVEN–SECTION');
+  const without = await read([of.nimbusromlin942, of.nimbusromlin768]);
+  assert.ok(without.lines.some(l => !l.clean), 'the letters\' own face has other dashes');
+});

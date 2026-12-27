@@ -77,6 +77,24 @@
   // choosing the nearest RGB triplet and rounding its gray. Recover the latter
   // while we still have the source pixels. No palette assumption for continuous
   // colour, or for a palette without white paper.
+  // the palette's entry for every neutral gray 0..255, as 0xrrggbb: the nearest
+  // colour, the darker of two as near
+  function nearestToGray(palette) {
+    const near = new Int32Array(256);
+    for (let v = 0; v < 256; v++) {
+      let distance = Infinity, sum = Infinity;
+      for (const c of palette) {
+        const r = c >> 16, g = (c >> 8) & 255, b = c & 255;
+        const d = (r - v) ** 2 + (g - v) ** 2 + (b - v) ** 2;
+        if (d < distance || (d === distance && r + g + b < sum)) {
+          distance = d;
+          sum = r + g + b;
+          near[v] = c;
+        }
+      }
+    }
+    return near;
+  }
   function rgbQuantMap(rgba) {
     const palette = new Set();
     let colour = false;
@@ -87,20 +105,7 @@
       if (palette.size > 256) return null;
     }
     if (!colour || !palette.has(0xffffff)) return null;
-    const Q = new Uint8Array(256);
-    for (let v = 0; v < 256; v++) {
-      let distance = Infinity, sum = Infinity;
-      for (const c of palette) {
-        const r = c >> 16, g = (c >> 8) & 255, b = c & 255;
-        const d = (r - v) ** 2 + (g - v) ** 2 + (b - v) ** 2;
-        if (d < distance || (d === distance && r + g + b < sum)) {
-          distance = d;
-          sum = r + g + b;
-        }
-      }
-      Q[v] = Math.round(sum / 3);
-    }
-    return Q;
+    return Uint8Array.from(nearestToGray(palette), c => Math.round(((c >> 16) + ((c >> 8) & 255) + (c & 255)) / 3));
   }
 
   // ---- what a page pixel accepts (LAWS §2, §4, §9) ----
@@ -3215,6 +3220,23 @@
       const shades = new Set(cand.filter(({ C }) => C[k] >= 254 && C[i] === C[j]).map(({ C }) => C[i]));
       if (shades.size >= 8) p.C = [0, 1, 2].map(ch => ch === k ? 255 : 0);
     }
+    // On an indexed page black text can wear a tint. A palette spent on a seal
+    // has few grays, and a letter's gray 42 is stored as the nearest entry,
+    // (39,45,42): the flood took it for coloured ink and wiped it out of the
+    // letter (EFTA00173953: 2,180 unread marks on 69 pages, most of them
+    // letters with such holes). A colour that IS the palette's entry for a
+    // neutral gray, and near it, starts no coloured component, unless a pen of
+    // the page has it on its ramp — the soft edge of coloured text stays that
+    // text's. Near: that document's letters wear tints of spread 2 to 7, a
+    // palette with hardly a gray in it (an emblem's) has entries of 75.
+    const TINT_MAX = 8;
+    let tinted = null;
+    if (indexed) {
+      const palette = new Set();
+      for (let o = 0; o < N * stride; o += stride) palette.add((rgb[o] << 16) | (rgb[o + 1] << 8) | rgb[o + 2]);
+      const spreadOf = c => Math.max(c >> 16, (c >> 8) & 255, c & 255) - Math.min(c >> 16, (c >> 8) & 255, c & 255);
+      tinted = new Set([...nearestToGray(palette)].filter(c => spreadOf(c) <= TINT_MAX && !pens.some(p => fitE(p.C, c >> 16, (c >> 8) & 255, c & 255)[1] <= 1)));
+    }
     const comp = new Int32Array(N).fill(-1);           // coloured components: the whitening flood's own set
     const penOf = new Map();                           // converted pixel -> the pen that explained it
     const orphans = [];                                // tiny whitened components, revisited below
@@ -3225,6 +3247,7 @@
     const stack = [];
     for (let s0 = 0; s0 < N; s0++) {
       if (spread[s0] < 4 || comp[s0] >= 0) continue;
+      if (tinted && tinted.has((rgb[s0 * stride] << 16) | (rgb[s0 * stride + 1] << 8) | rgb[s0 * stride + 2])) continue;
       const members = [];
       comp[s0] = s0; stack.push(s0);
       while (stack.length) {

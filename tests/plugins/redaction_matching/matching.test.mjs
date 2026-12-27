@@ -268,6 +268,66 @@ test('a document that writes last names alone: a bar in running text hides one',
   assert.equal(b.nameSettings.field, 'greeted');
 });
 
+test('a document that writes last names in capitals has its bars written so', () => {
+  const formats = (texts, own = false) => {
+    useNames([person('Ada', 'Quinn'), person('Bo', 'Park')]);
+    const [line, b] = lineWithBars('other than ■ and others');
+    utbState.boxes = [line, b, ...texts.map((text, k) => ({ id: `t${k}`, type: 'ocr', page: 1, x: 0, w: 1, y: 900 + 30 * k, h: 1, text }))];
+    if (own) ownFormats(ensureBoxNameSettings(b));
+    settleField(b);
+    const on = b.nameSettings.formats.filter(f => f.on).map(f => f.pattern);
+    assert.equal(settleField(b), false, 'settled once');
+    return on;
+  };
+  const said = ['report on Ada QUINN and Bo PARK', 'when Ada QUINN left'];
+  assert.deepEqual(formats(said), ['{First} {LAST}']);
+  assert.deepEqual(formats(said.slice(0, 1)), ['{First} {Last}'], 'twice is not yet a habit');
+  assert.deepEqual(formats([...said, 'Ada Quinn, Bo Park']), ['{First} {Last}'], 'both ways');
+  assert.deepEqual(formats(['ADA QUINN', 'BO PARK', 'ADA QUINN']), ['{First} {Last}'], 'a title in capitals says nothing');
+  assert.deepEqual(formats(said, true), ['{First} {Last}'], 'what somebody set stays');
+});
+
+test('a bar in a heading of capitals is tried in capitals too', () => {
+  const field = text => {
+    useNames([person('Ada', 'Quinn')]);
+    const [line, b] = lineWithBars(text);
+    utbState.boxes = [line, b]; settleField(b);
+    return b.nameSettings.field ?? null;
+  };
+  assert.equal(field('TARGET 5 – ■'), 'heading');
+  assert.equal(field('■ SECTION'), 'heading');
+  assert.equal(field('SUBJECT: ■'), null, 'what a label asks for is written as ever');
+  assert.equal(field('FBI ■'), null, 'initials are no heading');
+  assert.equal(field('SECTION on ■'), null);
+});
+
+test('a bar too narrow for a first and a last name takes a single one', () => {
+  useNames([person('Ada', 'Quinn'), person('Bo', 'Park')]);
+  const field = (over = {}, info = {}) => {
+    const [line, b] = lineWithBars('met with ■ and others');
+    Object.assign(b, { sizePt: 12, w: 45, ...over });
+    b.refineInfo = { ...exactInfo(b), ...info };
+    utbState.boxes = [line, b];
+    settleField(b);
+    return b.nameSettings.field ?? null;
+  };
+  assert.equal(field(), 'narrow');                                            // 2.8 em
+  assert.equal(field({ w: 60 }), null, '3.75 em: a short full name fits');
+  assert.equal(field({ w: 60, uppercase: true }), 'narrow', 'capitals are wider');
+  assert.equal(field({}, { exact: false }), null, 'the black alone is no width');
+  // three such bars, half of the measured ones: a wider bar may hide a long last name
+  const among = (narrow, wide) => {
+    const [line, b] = lineWithBars('met with ■ and others');
+    Object.assign(b, { sizePt: 12, w: 77 }); b.refineInfo = exactInfo(b);
+    const more = [...Array(narrow).fill(45), ...Array(wide).fill(90)].map((w, k) => { const o = bar({ id: `o${k}`, x: 300, y: 900 + 40 * k, w, sizePt: 12 }); o.refineInfo = exactInfo(o); return o; });
+    utbState.boxes = [line, b, ...more]; settleField(b);
+    return b.nameSettings.field ?? null;
+  };
+  assert.equal(among(3, 2), 'narrowBars');
+  assert.equal(among(2, 0), null, 'twice is not yet a habit');
+  assert.equal(among(3, 3), null, 'fewer than half');
+});
+
 test('a bar the PDF itself measures: its edges, its letters, its tolerance; a stranger is not written into it', async () => {
   useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')], ['Eve']);
   const box = bar({ w: 31, widths: {} });
@@ -275,7 +335,7 @@ test('a bar the PDF itself measures: its edges, its letters, its tolerance; a st
   const says = { kind: 'given', says: 'The bar is cut to the letters <it> removed.' };
   box.refineInfo = { ...exactInfo(box), source: 'pdf', left: says, right: says, tolerance: 0.4 };
   // HarfBuzz would say Ada 30.0: the file's own letters win, and a name with a letter the font lacks is not compared
-  const own = { Ada: 31.2, Bob: 31.1, Eve: 31.3 };
+  const own = { Ada: 31.2, Bob: 31.1, Eve: 31.3, Cy: 14, Dee: 19 };   // (a bar this narrow takes single names)
   globalThis.pdfMeasureWidths = (b, strings) => ({ widths: strings.map(s => own[s] ?? null), face: 'Frutiger-Light', lacking: strings.filter(s => !own[s]).length });
   try {
     await calculateWidthsForRedaction(box.id);

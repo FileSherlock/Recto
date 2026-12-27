@@ -486,6 +486,23 @@
   // embedded spans on the box's line are used, and the fragment rule recovers
   // the dropped letters; when OCR lands, 'redactions:connected' fires again and
   // the bar is re-derived from the OCR words.
+  // A line can be certified in one stretch and not in the next (the reader's
+  // `trusted`, given between bars). The row counts as read for a bar when the
+  // stretches that touch it are: is the nearest one, on either side and before
+  // another bar, a stretch of the same line the reader is in doubt about? A
+  // list's bullet it could not name is no stretch (`bullet`).
+  function doubtBeside(box, certified) {
+    const lines = new Set(certified.map((b) => b.lineId).filter((id) => id != null));
+    const parts = utbState.boxes.filter((b) => b.type === 'ocr' && b.page === box.page && lines.has(b.lineId) && b.ocr && !b.ocr.bullet);
+    if (parts.every((b) => b.ocr.trusted ?? b.ocr.clean)) return false;
+    const centre = box.x + box.w / 2, mid = (b) => b.x + b.w / 2, bars = siblingBars(box);
+    return ['left', 'right'].some((side) => {
+      const near = parts.filter((b) => (side === 'left') === (mid(b) <= centre)).sort((a, b) => Math.abs(mid(a) - centre) - Math.abs(mid(b) - centre))[0];
+      if (!near || (near.ocr.trusted ?? near.ocr.clean)) return false;
+      return !bars.some((r) => (mid(r) - mid(near)) * (mid(r) - centre) < 0);
+    });
+  }
+
   // The row's spans, from its best source: the reader's line when it
   // certified the row with letters (measured pens in a face it proved),
   // else the text layer's spans (the bar's own line, else the row's), else a
@@ -497,7 +514,7 @@
     // (`trusted` is the reader's flag — certified with letters; a box built
     // elsewhere carries only `clean`, which then stands for it)
     const certified = ocrRow.filter((b) => b.ocr && (b.ocr.trusted ?? b.ocr.clean));
-    if (certified.length) return { spans: certified, source: 'ocr' };
+    if (certified.length && !doubtBeside(box, certified)) return { spans: certified, source: 'ocr' };
 
     if (box.lineId != null) {
       const line = utbState.boxes.filter(
@@ -946,11 +963,13 @@
     let { left } = bounds;
     const { right } = bounds;
     if (gone()) return false;
-    // A bar that opens its line has no word before it. But lines set from
+    // A bar that opens its line has no word before it — or only a mark or a
+    // label a tab stop away (kind 'ink'): the text behind a bullet starts
+    // where the list's other lines do. But lines set from
     // one margin start at one place, and a reader that has laid the page's
     // lines knows that place far better than it knows any pen: the hidden
     // text starts there (kind 'column'). The black says where to look.
-    if (!left && right && !nb.blocked.left && nb.source === 'ocr' && box.ink && typeof window.ocrStartColumn === 'function') {
+    if ((!left || left.kind === 'ink') && right && !nb.blocked.left && nb.source === 'ocr' && box.ink && typeof window.ocrStartColumn === 'function') {
       const col = window.ocrStartColumn(box, startReach());
       if (col) {
         left = { kind: 'column', reason: 'aligned', edge: col.x, wordEdge: col.x, inkEdge: col.x, space: 0, slack: col.slack, lines: col.lines, partial: false };

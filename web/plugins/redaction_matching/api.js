@@ -553,7 +553,7 @@ function completeNameSettings(s) {
 }
 
 // A copy of the formats and spellings — not the filter, which is the bar's own.
-const nameFormatCopy = s => ({ formats: s.formats.map(f => ({ ...f })), aliases: { ...s.aliases }, field: s.field || null, own: !!s.own });
+const nameFormatCopy = s => ({ formats: s.formats.map(f => ({ ...f })), aliases: { ...s.aliases }, field: s.field || null, ...(s.capitals ? { capitals: true } : {}), own: !!s.own });
 
 /** A bar's settings, a copy of the template's on first use. */
 function ensureBoxNameSettings(box) {
@@ -579,6 +579,8 @@ function ensureBoxNameSettings(box) {
 //   To: … to the end, ;   First Last 46 %, Last, First 12 %
 //   after Mr., Ms., Dr.   93 % one word, 6 % First Last
 //   after Dear, Hi        69 % one word, 4 % First Last
+//   in a line whose other words are all capitals:  FIRST LAST 12 of 24,
+//                         First Last 10, First LAST 2
 const NAME_FIELDS = {
   address: { label: 'an e-mail address', why: 'it stands where an address does', on: ['{Email}'], off: ['{User}'] },
   quoted: { label: 'a display name', why: 'it stands in quotes in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}', '{First} {M}. {Last}'] },
@@ -588,6 +590,9 @@ const NAME_FIELDS = {
   correspondents: { label: 'correspondents', why: 'it stands in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}'] },
   titled: { label: 'a last name', why: 'it stands after a title', on: ['{Last}', '{First} {Last}'], off: [] },
   surname: { label: 'a last name', why: 'this document writes people by their last name alone', on: ['{Last}', '{First} {Last}'], off: [] },
+  heading: { label: 'a name, perhaps in capitals', why: 'the rest of its line is written in capitals', on: ['{FIRST} {LAST}', '{First} {Last}'], off: ['{FIRST} {M}. {LAST}', '{LAST}'] },
+  narrow: { label: 'a single name', why: 'it is too narrow for a first and a last name', on: ['{Last}', '{First}', '{First} {Last}'], off: [] },
+  narrowBars: { label: 'a name, perhaps a last name alone', why: 'most bars of this document are too narrow for a first and a last name', on: ['{Last}', '{First} {Last}'], off: ['{First}'] },
   greeted: { label: 'a first name', why: 'it stands in a greeting', on: ['{First}', '{First} {Last}'], off: ['{Title} {Last}'] },
 };
 const FIELD_LABEL = /^\W{0,3}(from|to|cc|bcc|sent by|reply-to)\s*:/i;
@@ -621,6 +626,9 @@ function barField({ before, after }) {
   }
   if (/\b(Mr|Mrs|Ms|Miss|Dr|Prof)\.?$/.test(before)) return 'titled';
   if (/^\W{0,3}(Dear|Hi|Hello|Hey)$/i.test(before)) return 'greeted';
+  // a heading ("TARGET 5 – ■"), not what a label asks for ("SUBJECT: ■") nor an initialism alone ("FBI ■")
+  const line = `${before} ${after}`;
+  if (!/\p{Ll}/u.test(line) && /\p{Lu}{5}/u.test(line) && !/:$/.test(before)) return 'heading';
   return null;
 }
 
@@ -628,20 +636,23 @@ function barField({ before, after }) {
  *  report does? Counted in the open text at hand: last names of the lists,
  *  capitals inside a sentence, with no first name or initial before them —
  *  one of them at least SURNAME_SEEN times, and at most half as many full
- *  names. A word the document also writes small is a word, not a name. */
+ *  names. A word the document also writes small is a word, not a name.
+ *  And does it write last names in capitals after a first name that is not
+ *  ("Jeffrey EPSTEIN"), as many reports do? As often, and against as many full
+ *  names written the usual way. → { alone, capitals } */
 const SURNAME_SEEN = 3;
-let _surnameHabit = { key: null, yes: false };
+let _surnameHabit = { key: null, says: { alone: false, capitals: false } };
 function surnameHabit() {
   const shown = utbState.boxes.filter(b => (b.type === 'ocr' || b.type === 'embedded') && b.text);
   const read = new Set(shown.filter(b => b.type === 'ocr').map(b => b.page)), texts = shown.filter(b => b.type === 'ocr' || !read.has(b.page)).map(b => b.text);
   const key = `${rmDocGen}|${state.namesVersion}|${texts.length}|${texts.reduce((n, t) => n + t.length, 0)}`;
-  if (_surnameHabit.key === key) return _surnameHabit.yes;
-  const first = new Set(), last = new Set(), small = new Set(), alone = new Map();
+  if (_surnameHabit.key === key) return _surnameHabit.says;
+  const first = new Set(), last = new Set(), upper = new Set(), small = new Set(), alone = new Map();
   for (const l of state.nameLists) if (l.on) for (const e of l.entries) {
     for (const n of e?.first || []) first.add(n);
-    for (const n of e?.last || []) if (n.length > 2) last.add(n);
+    for (const n of e?.last || []) if (n.length > 2) { last.add(n); if (n !== n.toUpperCase()) upper.add(n.toUpperCase()); }
   }
-  let full = 0;
+  let full = 0, shouted = 0;
   for (const t of texts) {
     let before = '', end = 0;
     for (const m of t.matchAll(/\p{L}[\p{L}'’-]*/gu)) {
@@ -650,14 +661,15 @@ function surnameHabit() {
       else if (last.has(w)) {
         if (/^\.? $/.test(gap) && (first.has(before) || /^\p{Lu}$/u.test(before))) full++;
         else if (before && !/[.!?:]/.test(gap)) alone.set(w, (alone.get(w) || 0) + 1);
-      }
+      } else if (upper.has(w) && gap === ' ' && first.has(before) && /\p{Ll}/u.test(before)) shouted++;
       before = m[0]; end = m.index + m[0].length;
     }
   }
   const counts = [...alone].filter(([w]) => !small.has(w.toLowerCase())).map(([, n]) => n);
-  const yes = Math.max(0, ...counts) >= SURNAME_SEEN && full * 2 <= counts.reduce((a, b) => a + b, 0);
-  _surnameHabit = { key, yes };
-  return yes;
+  const says = { alone: Math.max(0, ...counts) >= SURNAME_SEEN && full * 2 <= counts.reduce((a, b) => a + b, 0),
+    capitals: shouted >= SURNAME_SEEN && full * 2 <= shouted };
+  _surnameHabit = { key, says };
+  return says;
 }
 
 /** Is a bar in quotes the same text as the address in the bar behind it, to a
@@ -682,17 +694,36 @@ function twinBar(box) {
   return field(box) !== 'address' ? null : getRedactionBoxes().find(b => b.page === box.page && field(b) === 'twin' && sameRow(b, box) && barBehind(b) === box) || null;
 }
 
+/** Is a bar too narrow for a first and a last name? Said of a bar measured
+ *  between two pens, in running text, that is no half of a name two bars hide.
+ *  Of the 2,539 full names of the address book, set in Times, Arial or Calibri,
+ *  at most 1 % are narrower than 3.5 em (in capitals at most 0.8 % than 4.5 em);
+ *  its last names are 3 em in the median. */
+const NARROW_EM = 3.5, NARROW_CAPS_EM = 4.5;
+const isNarrow = box => box.w < (box.uppercase ? NARROW_CAPS_EM : NARROW_EM) * emPx(box);
+const narrowBar = box => exactAnchors(box) && isNarrow(box) && !linkFor(box);
+/** The same said by the bars: as many of them as it takes for a habit are that
+ *  narrow, and half at least of all that are measured. Then a wider one may hide
+ *  a long last name (EFTA00037366: five of seven). */
+function narrowHabit() {
+  const exact = getRedactionBoxes().filter(exactAnchors), n = exact.filter(isNarrow).length;
+  return n >= SURNAME_SEEN && n * 2 >= exact.length;
+}
+
 /** Give a bar the formats of its place, unless somebody set some. Asked before
  *  every measurement: a line may be read long after its bar was found. */
 function settleField(box) {
   const s = ensureBoxNameSettings(box);
   if (s.own || typeof utbState === 'undefined') return false;
-  let field = barField(barLine(box)) ?? (surnameHabit() ? 'surname' : null);
+  const { alone, capitals } = surnameHabit();
+  let field = barField(barLine(box)) ?? (narrowBar(box) ? 'narrow' : alone ? 'surname' : narrowHabit() ? 'narrowBars' : null);
   if (field === 'quoted') field = sameAsAddress(box) ? 'twin' : headerNamesByAddress(box) ? 'either' : field;
-  if (field === s.field) return false;
+  if (field === s.field && capitals === !!s.capitals) return false;
   const from = NAME_FIELDS[field], template = nameFormatCopy(completeNameSettings(state.nameSettings));
   s.formats = from ? [...from.on.map(pattern => ({ pattern, on: true })), ...from.off.map(pattern => ({ pattern, on: false }))].map((f, k) => ({ id: `f${k + 1}`, ...f })) : template.formats;
+  if (capitals) for (const f of s.formats) f.pattern = f.pattern.replaceAll('{Last}', '{LAST}');
   s.field = field;
+  s.capitals = capitals;
   return true;
 }
 
@@ -2836,6 +2867,7 @@ function rmRenderFormat() {
       <button type="button" class="rm-link-btn" data-act="apply-all" title="Give every bar — and every new one — these formats and spellings">Apply to all bars</button>
     </div>
     ${s.field && NAME_FIELDS[s.field] ? `<p class="rm-hint rm-field">This bar hides ${NAME_FIELDS[s.field].label}: ${NAME_FIELDS[s.field].why}. Its formats follow from that until you change one.</p>` : ''}
+    ${s.capitals && !s.own ? '<p class="rm-hint rm-field">This document writes last names in capitals, so the formats do too, until you change one.</p>' : ''}
     <ul class="rm-formats">${s.formats.map(f => rmFormatRow(f, s)).join('')}</ul>
     <div class="rm-format-foot">
       <select class="rm-select" data-act="fmt-add" aria-label="Add a format">

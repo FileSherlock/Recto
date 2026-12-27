@@ -177,12 +177,21 @@ with the formats of that place instead of the defaults (`barField`, `NAME_FIELDS
 | elsewhere in a header line | `{First} {Last}`, `{Last}, {First}[ {M}.]` | `{Email}` |
 | after Mr., Mrs., Ms., Miss, Dr., Prof. | `{Last}`, `{First} {Last}` | |
 | after Dear, Hi, Hello, Hey | `{First}`, `{First} {Last}` | `{Title} {Last}` |
+| in a line whose other words are all capitals (`TARGET 5 – ■`), not after a label's colon | `{FIRST} {LAST}`, `{First} {Last}` | `{FIRST} {M}. {LAST}`, `{LAST}` |
 | in running text, where the document writes people by their last name alone (`surnameHabit`) | `{Last}`, `{First} {Last}` | |
+| in running text, measured on both sides and narrower than a first and a last name (3.5 em, in capitals 4.5: at most 1 % of the address book's full names are) | `{Last}`, `{First}`, `{First} {Last}` | |
+| in running text, where three such narrow bars or more are half at least of the measured ones | `{Last}`, `{First} {Last}` | `{First}` |
 | elsewhere in running text | the defaults | |
+
+Whatever the place, a document that writes last names in capitals after a first
+name that is not (`Jeffrey EPSTEIN`, three times at least and twice as often as the
+usual way) has its formats written so too: `{First} {LAST}`. Capitals are a third
+wider, so without it no name of such a document fits its own bar.
 
 Which formats a place gets was counted on the open text of 15,000 documents: 89 %
 of what stands between `<` and `>` is an address, 93 % of what follows a title is
-one word. The third row is how a mailer writes an address that has no name
+one word; in a line of capitals 12 names of 24 were in capitals too, 10 were not. The
+third row is how a mailer writes an address that has no name
 (`"a@b.org" <a@b.org>`): two exact bars whose widths agree to 0.3 px. The two hide
 one text, so only an address that fits both is a fit on either (`twinBar`). A header
 that writes one correspondent so may write the other so too: where To is an address

@@ -462,6 +462,17 @@ test('a page no rule lays, whose words stand within a quarter pixel of exact adv
   assert.equal(plain.loose, false); assert.equal(plain.tight, plain.words);
   const wild = texts.map(t => { const l = laid(t, 100.2); l.ocr.entries.forEach((e, k) => { e.pen += (k % 3) * 0.5; }); return l; });
   assert.equal(page({ laws: { reg16: law(false) }, boxes: wild }).hvPageRule(1).loosePens().loose, false);
+  // its lines still start at one place, known to what a snapped pen leaves open
+  const at = (lines, bars = []) => { lines.forEach((l, k) => Object.assign(l, { lineId: `o${k}`, y: 100 + 20 * k, h: 16, w: 300 })); return page({ laws: { reg16: law(false) }, boxes: [...lines, ...bars] }); };
+  const again = () => texts.map(t => { const l = laid(t, 100.2); l.ocr.entries.forEach((e, k) => { if (k % 2) e.pen = R.snapX(e.pen + 0.17); }); return l; });
+  const bar = { page: 1, y: 160, h: 16, ink: { x0: 98.9, x1: 180 } }, col = at(again()).ocrStartColumn(bar, 4);
+  assert.ok(Math.abs(col.x - 100.2) <= col.slack + 1e-9 && col.slack > 0.05 && col.slack <= 0.125 + 1e-9, JSON.stringify(col));
+  assert.equal(at(wild.map(l => ({ ...l }))).ocrStartColumn(bar, 4), null, 'letters that stand anywhere give no start');
+  // the lines beside it open with bars and show no start: the next ones are asked, not these
+  const moved = again(); for (const k of [2, 4]) { for (const e of moved[k].ocr.entries) e.pen += 60; for (const c of moved[k].baseCharPositions) c.x += 60; }
+  const opened = [2, 4].map(k => ({ id: `r${k}`, type: 'redaction', page: 1, x: 99, w: 55, y: 100 + 20 * k, h: 16 }));
+  assert.equal(at(moved).ocrStartColumn(bar, 4), null, 'set in: the lines above and below start elsewhere');
+  assert.ok(Math.abs(at(moved, opened).ocrStartColumn(bar, 4).x - 100.2) <= 0.126);
 });
 
 test('an incomplete first word needs a strict re-read and cannot fall back to ordinary widths', { skip }, async () => {

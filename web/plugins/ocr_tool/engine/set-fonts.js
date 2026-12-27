@@ -309,6 +309,9 @@
       "sizePx": 14.71875,
       "plain": false
     },
+    "tnrsymlin942": null,
+    "tnrsymbdlin942": null,
+    "tnrsymilin942": null,
     "nimbusromlin768": {
       "family": "Nimbus Roman",
       "bold": false,

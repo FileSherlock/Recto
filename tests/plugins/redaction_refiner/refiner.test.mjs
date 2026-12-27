@@ -1149,6 +1149,31 @@ test('a bar that opens its line starts where the page\'s lines start, when a rea
   } finally { delete globalThis.ocrStartColumn; delete globalThis.ocrWordPens; }
 });
 
+test('a line read in part: a bar goes by the stretches that touch it, and behind a bullet by the lines\' start', async () => {
+  // `▪  [bar] today [bar] g□i`: the reader could not name the bullet, nor a letter behind the second bar
+  const seg = (text, x, ocr) => span({ type: 'ocr', ocr: { clean: false, font: 'times16', ...ocr }, text, x, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId: 'L' });
+  const parts = (bullet = true) => [seg('□', 100, { trusted: false, ...(bullet ? { bullet: true } : {}) }), seg('today', 220, { trusted: true }), seg('g□i', 340, { trusted: false })];
+  const bar = (x0, x1) => { const b = redaction(x0, x1); b.lineId = 'L'; b.ink = { x0, x1 }; b.sizePt = 12; return b; };
+  globalThis.ocrStartColumn = () => ({ x: 133.4, slack: 0.004, lines: 7 });
+  globalThis.ocrWordPens = (s, x0, x1) => ({ x0, x1, slack: 0.05 });
+  try {
+    reset(); let first = bar(131, 218), second = bar(256, 337);
+    utbState.boxes.push(...parts(), first, second);
+    await R.refineRedaction(first);
+    assert.equal(first.refineInfo.source, 'ocr', 'the bullet and what is behind the other bar say nothing against it');
+    assert.equal(first.refineInfo.left.kind, 'column'); assert.equal(first.refineInfo.exact, true);
+    near(first.x, 133.4, 1e-9, 'the text starts at the lines\' start');
+    await R.refineRedaction(second);
+    assert.notEqual(second.refineInfo.source, 'ocr', 'the stretch beside this one is in doubt');
+    assert.notEqual(second.refineInfo.exact, true);
+    // an unread mark that is no bullet is a neighbour in doubt
+    reset(); first = bar(131, 218);
+    utbState.boxes.push(...parts(false), first);
+    await R.refineRedaction(first);
+    assert.notEqual(first.refineInfo.source, 'ocr');
+  } finally { delete globalThis.ocrStartColumn; delete globalThis.ocrWordPens; }
+});
+
 test('a bar alone on its line that opens the page\'s column: its left edge is the lines\' start, the right one stays the black\'s', async () => {
   reset();
   const mk = () => { const b = redaction(131, 218); b.ink = { x0: 131, x1: 218 }; b.sizePt = 12; return b; };

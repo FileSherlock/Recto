@@ -449,7 +449,10 @@ async function ocrMeasureWidths(box, strings) {
   const laid = lone ? null : (!prefix && await hvHole(box, nb, set, law, sx)) || await hvPrinterHole(box, nb, set, cased, prefix);
   const hole = typeof laid === 'function' ? laid : null;
   if (prefix && !Number.isFinite(hole?.lineLimit)) return null;
-  const open = laid?.why ?? (!hole && !lone && !(nb.left && nb.right) ? 'page' : null), pitch = hvPitch(set) * sx;
+  // (the start the page's lines share is a pen of its own: with a word on the
+  // right the bar is measured, whether or not its line can be laid)
+  const started = !lone && !!nb.right && ri0?.left?.kind === 'column' && ri0.x === box.x && ri0.w === box.w;
+  const open = started ? null : laid?.why ?? (!hole && !lone && !(nb.left && nb.right) ? 'page' : null), pitch = hvPitch(set) * sx;
   const slack = hole ? (box.refineInfo.slack || 0) / sx : 0, offsets = hole ? [] : null, slacks = hole ? [] : null, reads = hole ? [] : null;
   const widths = cased.map(text => {
     if (hole) {
@@ -477,7 +480,7 @@ async function ocrMeasureWidths(box, strings) {
   // a page without a rule whose letters stand a little off the font's own advances: moved by a printer's grid, by the look of it
   // — or by the word of the plugin that knows whose page it is
   const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && (hvPrinterKnown() || hvPageRule(box.page).loosePens().loose);
-  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(laid?.side ? { openSide: laid.side } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}),
+  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(laid?.side && !(started && laid.side === 'left') ? { openSide: laid.side } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}),
     ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), ...(hole.lineLimit != null ? { lineLimit: hole.lineLimit * sx, ...(hole.loose ? { loose: true } : {}) } : {}),
       offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }
@@ -845,9 +848,13 @@ function hvStarts(pageNum) {
     out.push(at);
     // something stands before its first letter: hidden text, or a bar on its row
     if (st[0].i !== 0 || st.length < 2 || st.some(g => !page.faceOf(g))) continue;
-    if (bars.some(r => r.x < st[0].pen * sx && Math.min(r.y + r.h, first.y + first.h) - Math.max(r.y, first.y) > 0.5 * Math.min(r.h, first.h))) continue;
+    if (bars.some(r => r.x < st[0].pen * sx && Math.min(r.y + r.h, first.y + first.h) - Math.max(r.y, first.y) > 0.5 * Math.min(r.h, first.h))) { at.hidden = true; continue; }
     const rule = page.rule(hvMono(st));
-    const t = rule && PR.tracks(st, line.text, page.faceOf, rule), iv = t && PR.interval(st.map(g => g.pen), t.P);
+    // A page no rule lays (Word's grid moved its letters by up to a quarter of
+    // a pixel) still starts its lines at one place, and the first letter stands
+    // there: to what a snapped pen leaves open, half a step either way.
+    if (!rule) { if (page.loosePens().loose) Object.assign(at, { ok: true, lo: st[0].pen - PR.HALF, hi: st[0].pen + PR.HALF }); continue; }
+    const t = PR.tracks(st, line.text, page.faceOf, rule), iv = t && PR.interval(st.map(g => g.pen), t.P);
     if (iv?.ok) Object.assign(at, { ok: true, lo: iv.lo, hi: iv.hi });
   }
   page.starts = out.sort((p, q) => p.y - q.y);
@@ -882,8 +889,9 @@ function ocrStartColumn(box, reach) {
   if (col.n < HV_START_LINES) return null;
   const holds = s => !!s && s.ok && s.lo <= col.hi + 1e-9 && s.hi >= col.lo - 1e-9;
   if (most(near.filter(s => !holds(s))).n * 2 > col.n) return null;
-  // the lines next to the bar's own (which is on the bar's row)
-  const mid = box.y + box.h / 2, above = all.filter(s => s.y < mid - box.h / 2).pop(), below = all.find(s => s.y > mid + box.h / 2);
+  // the lines next to the bar's own (which is on the bar's row); one that opens
+  // with a bar shows no start and says nothing, the next one is asked
+  const mid = box.y + box.h / 2, seen = all.filter(s => !s.hidden), above = seen.filter(s => s.y < mid - box.h / 2).pop(), below = seen.find(s => s.y > mid + box.h / 2);
   if (!holds(above) && !holds(below)) return null;
   return { x: (col.lo + col.hi) / 2 * sx, slack: (col.hi - col.lo) / 2 * sx, lines: col.n };
 }

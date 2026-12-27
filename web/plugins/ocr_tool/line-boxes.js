@@ -194,9 +194,10 @@
     const boxes = [];
 
     let n = 0;
-    // the sets this page's lines with letters were certified in
+    // the sets this page's lines with letters were certified in, by name (a
+    // read that came from the worker or the cache has a set object per line)
     const lettersOf = L => ((L.text || '').match(/[\p{L}\p{N}]/gu) || []).length;
-    const proven = new Set(res.lines.filter(L => L.clean && L.set && lettersOf(L) >= ((pass.tol || 0) <= 2 ? 1 : 3)).map(L => L.set));
+    const proven = new Set(res.lines.filter(L => L.clean && L.set && lettersOf(L) >= ((pass.tol || 0) <= 2 ? 1 : 3)).map(L => L.font));
     for (const L of res.lines) {
       n++;
       if (!L.set || !L.entries?.length) {
@@ -212,7 +213,7 @@
         continue;
       }
 
-      const set = L.set;
+      const set = L.set, spaceAdv = L.spaceAdv ?? res.spaceAdv ?? null;
       // A certified line is evidence of the page's face only through its
       // letterforms, and only as far as the rung it was certified on: a row of
       // dots or quotes matches in any face at ±10 (EFTA00173953's two "clean"
@@ -230,7 +231,7 @@
       // not measured: recto-eval bars.mjs, 2026-12-20.)
       const letters = lettersOf(L);
       const trusted = !!L.clean && (letters >= ((pass.tol || 0) <= 2 ? 1 : 3) ||
-        ((pass.tol || 0) <= 2 && /[^\s.,'`"‘’“”·•_-]/u.test(L.text) && proven.has(L.set)));
+        ((pass.tol || 0) <= 2 && /[^\s.,'`"‘’“”·•_-]/u.test(L.text) && proven.has(L.font)));
 
       // Which set drew each glyph: a union pool ('a+b') accepts glyphs from
       // several sets, and the engine records that on L.glyphs[].src. Carry it
@@ -296,9 +297,20 @@
         segs[segs.length - 1].push(b);
       }
 
+      // A line with an unread mark is not certified, but its other letters are:
+      // each was matched byte for byte. So a stretch between bars stands for
+      // itself — every letter of it read, three at least, no ink of the line
+      // left over, in a set the page's clean lines prove. One kind of unread
+      // mark counts for nothing: the first of its line with two spaces' room
+      // after it, a list's bullet. (EFTA00173953: the bars behind an unread `▪`,
+      // and those with a fault two bars further on, were not measured.)
+      const near = (pass.tol || 0) <= 2 && !L.clean && !(L.residual > 0) && proven.has(L.font);
+      const head = L.entries[0], after = head.ch === '□' ? Math.min(...L.entries.slice(1, 2).map(e => e.pen), ...rects.map(r => r[0]).filter(x => x > head.pen)) : null;
+      const bullet = near && spaceAdv > 0 && Number.isFinite(after) && after - (head.pen + head.adv) >= 2 * spaceAdv ? head : null;
       for (const seg of segs) {
         const first = seg[0], last = seg[seg.length - 1];
         const startOff = first.i, endOff = last.i + txLen(last.ch);
+        const stands = trusted || (near && !seg.some(e => e.ch === '□' && e !== bullet) && lettersOf({ text: seg.map(e => e.ch).join('') }) >= 3);
         const segLine = { text: L.text.slice(startOff, endOff),
           entries: seg.map(e => ({ ...e, i: e.i - startOff })) };
         const x0 = first.pen;
@@ -316,12 +328,12 @@
           baseCharPositions: chars,
           // the page's ink (black: none) — an uncertified line keeps the
           // reader's orange instead: its letters are not proven
-          color: L.clean ? (inkOf[L.entries.indexOf(first)] ?? null) : UNCLEAN_COLOR,
+          color: L.clean || stands ? (inkOf[L.entries.indexOf(first)] ?? null) : UNCLEAN_COLOR,
           ...(under.has(first) ? { underline: true } : {}),
         }, ocr: {
           // the page's own underline under the segment: its rule (x viewBox px,
           // rows raster px), where the pixel view draws a read line's underline
-          ...(under.has(first) ? { underline: (r => ({ x0: r.x0 * sx, x1: (r.x1 + 1) * sx, y0: r.y0, y1: r.y1 }))(under.get(first)) } : {}), clean: !!L.clean, trusted, tol: pass.tol || 0, quant: !!pass.quant,
+          ...(under.has(first) ? { underline: (r => ({ x0: r.x0 * sx, x1: (r.x1 + 1) * sx, y0: r.y0, y1: r.y1 }))(under.get(first)) } : {}), clean: !!L.clean, trusted: stands, ...(first === bullet && seg.length === 1 ? { bullet: true } : {}), tol: pass.tol || 0, quant: !!pass.quant,
           // the reader's entries for this segment (offset, glyph, pen, advance,
           // drawing set) — what the pixel view re-lays an EDITED line from: the
           // unchanged part keeps its pens, the rest follows the producer's law
@@ -344,7 +356,7 @@
           // page (a Times header and a Courier body differ), the page's when a
           // cached read predates per-set calibration — what a re-layout of
           // edited text uses for a new break
-          spaceAdv: L.spaceAdv ?? res.spaceAdv ?? null } });
+          spaceAdv } });
       }
       tally.lines++;
       if (L.clean) tally.clean++;

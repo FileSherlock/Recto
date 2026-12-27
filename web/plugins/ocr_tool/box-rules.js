@@ -223,12 +223,73 @@
       let x = o.x0;
       for (const p of pieces) {
         const end = p.x0 - PIECE_SLACK_PX;
-        if (end - x >= PIECE_MIN_PX) out.push({ ...o, x0: x, x1: end, remainder: true });
+        if (end - x >= PIECE_MIN_PX) out.push({ ...o, x0: x, x1: end, remainder: true, of: o });
         x = Math.max(x, p.x1 + PIECE_SLACK_PX);
       }
-      if (o.x1 - x >= PIECE_MIN_PX) out.push({ ...o, x0: x, x1: o.x1, remainder: true });
+      if (o.x1 - x >= PIECE_MIN_PX) out.push({ ...o, x0: x, x1: o.x1, remainder: true, of: o });
     }
     return out;
+  }
+
+  // A box can be a bar and a stretch of paper beside it: where bars of three
+  // rows touch, the engine's box round one of them reaches as far as a
+  // neighbour row's run does (EFTA00173953 p8: 240–390 for a bar of 240–358
+  // with the word "and" after it), is 0.8 black, and the bar was gone. So a
+  // box that is not black is asked by columns: the stretches that are solid
+  // from top to bottom, a bar wide each, three at most and a third of the box
+  // (white lettering on a plate leaves no such stretch, or many). A remainder
+  // is asked too: it runs up to the next piece, over the `;` between them.
+  const SOLID_SHARE = 0.33;
+  function solidParts(page, o) {
+    const y0 = Math.max(0, o.y0 + 1), y1 = Math.min(page.h - 1, o.y1 - 2), rows = y1 - y0 + 1, parts = [];
+    if (rows < 3) return null;
+    let from = -1;
+    for (let x = o.x0; x <= o.x1; x++) {
+      let black = 0;
+      if (x < o.x1 && x < page.w) for (let y = y0; y <= y1; y++) if (page.gray[y * page.w + x] <= BLACK_MAX) black++;
+      const solid = black >= BLACK_FRACTION * rows;
+      if (solid && from < 0) from = x;
+      if (!solid && from >= 0) { if (x - from >= PIECE_MIN_PX) parts.push([from, x]); from = -1; }
+    }
+    if (!parts.length || parts.length > 3 || parts.some(([a, b]) => b - a < NARROW_PX) ||
+        parts.reduce((s, [a, b]) => s + b - a, 0) < SOLID_SHARE * (o.x1 - o.x0)) return null;
+    // (a bar's soft first and last column belong to it)
+    return parts.map(([a, b]) => ({ ...o, x0: Math.max(o.x0, a - 1), x1: Math.min(o.x1, b + 1), solid: true, of: o.of ?? o }));
+  }
+
+  // Two bars under each other come as each of them and, over the columns they
+  // share, as both in one: that one is no third bar.
+  function unstacked(objects) {
+    const boxes = objects.filter(o => o.type === 'box');
+    return objects.filter(o => {
+      if (o.type !== 'box') return true;
+      const within = boxes.filter(b => b !== o && b.y1 - b.y0 < o.y1 - o.y0 && b.x0 <= o.x0 + STACK_COL_PX && b.x1 >= o.x1 - STACK_COL_PX &&
+        b.y0 >= o.y0 - 1 && b.y1 <= o.y1 + 1).sort((a, b) => a.y0 - b.y0);
+      return !(within.length > 1 && within.every((b, i) => !i || b.y0 >= within[i - 1].y1 - 1) &&
+        within.reduce((s, b) => s + b.y1 - b.y0, 0) >= 0.75 * (o.y1 - o.y0));
+    });
+  }
+
+  // A bar between two rows of a table comes as an upper and a lower slice, each
+  // across another run of the bars beside it, and cutting those at the pieces
+  // leaves two boxes for one bar. Parts of a cut that stand on each other — the
+  // same columns, a few rows apart at most and black between, one of them short
+  // of a line, no taller than one bar together — are one box again. (Two lines'
+  // bars that touch are each a line tall.)
+  function rejoin(page, objects, g, lines) {
+    if (!g) return objects;
+    const out = [...objects], short = GRID_MIN_H * lineHeight(lines, g);
+    const cut = o => o.type === 'box' && (o.remainder || o.solid);
+    for (let i = 0; i < out.length; i++) for (let j = 0; j < out.length; j++) {
+      const a = out[i], b = out[j];
+      if (i === j || a?.type !== 'box' || b?.type !== 'box' || !(cut(a) || cut(b)) || a.y0 > b.y0) continue;
+      if (Math.abs(a.x0 - b.x0) > STACK_COL_PX || Math.abs(a.x1 - b.x1) > STACK_COL_PX || b.y0 - a.y1 > PIECE_ROWS_PX) continue;
+      if (Math.min(a.y1 - a.y0, b.y1 - b.y0) >= short) continue;
+      const m = { ...(cut(a) ? a : b), x0: Math.max(a.x0, b.x0), y0: a.y0, x1: Math.min(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+      if (m.y1 - m.y0 > NARROW_TALL * g.pitch || blackness(page, m) < BLACK_FRACTION) continue;
+      out[i] = m; out[j] = null; j = -1;                       // (and what stands on the two together)
+    }
+    return out.filter(Boolean);
   }
 
   // every 'box' object of a page read: { kept: objects (the others untouched,
@@ -236,18 +297,25 @@
   function filter(page, lines, objects) {
     const g = grid(lines);
     const kept = [], dropped = [];
-    const objs = deoverlap(restack(objects, g));
+    // The shapes are asked of the boxes as the engine found them, which together
+    // cover all of the ink; a remainder has its container's answer. Asked of the
+    // pieces, the strips deoverlap leaves out beside a separator were ink outside
+    // every box, and one such piece made the whole block a 'dark shape'
+    // (EFTA00173953's Subject block: 16 boxes, every one dropped).
+    const whole = restack(objects, g);
     const E = typeof OCREngine !== 'undefined' ? OCREngine : null;   // the engine, when it is loaded beside this file
-    const shapes = E && typeof E.barShapes === 'function' ? E.barShapes(page, objs) : null;
-    for (const [i, o] of objs.entries()) {
+    const shapes = E && typeof E.barShapes === 'function' ? new Map(E.barShapes(page, whole).map((v, i) => [whole[i], v])) : null;
+    const parts = deoverlap(whole).flatMap(o => (o.type === 'box' && (o.remainder || blackness(page, o) < BLACK_FRACTION) && solidParts(page, o)) || [o]);
+    const objs = rejoin(page, unstacked(parts), g, lines);
+    for (const o of objs) {
       if (o.type !== 'box') { kept.push(o); continue; }
-      const v = verdict(page, lines, o, g, shapes?.[i] ?? null);
+      const v = verdict(page, lines, o, g, shapes?.get(o.of ?? o) ?? null);
       if (v.keep) kept.push(o);
       else dropped.push({ x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1, black: v.black, onLine: v.onLine, gap: v.gap, hPitch: v.hPitch, why: v.why });
     }
     return { kept, dropped };
   }
 
-  root.OCRBoxRules = { blackness, grid, anchoring, verdict, restack, deoverlap, filter,
+  root.OCRBoxRules = { blackness, grid, anchoring, verdict, restack, deoverlap, solidParts, unstacked, rejoin, filter,
     BLACK_MAX, BLACK_FRACTION, MIN_ROWS, ON_LINE, GRID_GAP, GRID_MIN_H, NARROW_PX, NARROW_TALL };
 })(globalThis);

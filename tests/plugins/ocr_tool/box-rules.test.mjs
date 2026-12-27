@@ -120,6 +120,39 @@ test('filter: the boxes of a read, the rest untouched, the dropped ones explaine
   assert.deepEqual([dropped[0].x0, dropped[0].y0, dropped[0].x1, dropped[0].y1, dropped[0].black], [40, 64, 500, 70, 1]);
 });
 
+test('a bar with paper beside it in its box is cut to its black; two stacked bars are not a third', { skip }, () => {
+  // EFTA00173953 p8: the box 240–390 round a bar of 240–358, the word after it in the rest
+  const p = page(600, 500, [{ x0: 100, y0: 47, x1: 218, y1: 66 }, { x0: 224, y0: 52, x1: 226, y1: 62 }]);
+  const got = R.filter(p, rows(12), [box(100, 47, 250, 66)]);
+  assert.deepEqual(got.kept.map(o => [o.x0, o.x1, o.y0, o.y1]), [[100, 219, 47, 66]]);
+  assert.deepEqual(got.dropped, []);
+  // a remainder ends at its black, not at the `;` before the next bar
+  const q = page(600, 500, [{ x0: 100, y0: 47, x1: 200, y1: 66 }, { x0: 204, y0: 55, x1: 206, y1: 62 }, { x0: 214, y0: 47, x1: 300, y1: 66 }]);
+  assert.deepEqual(R.filter(q, rows(12), [box(100, 47, 300, 66), box(214, 47, 300, 66)]).kept.map(o => [o.x0, o.x1]), [[100, 201], [214, 300]]);
+  // lettering on a plate leaves no solid stretch a bar wide
+  const plate = page(600, 500, Array.from({ length: 12 }, (_, i) => ({ x0: 100 + 12 * i, y0: 47, x1: 107 + 12 * i, y1: 66 })));
+  assert.equal(R.solidParts(plate, box(100, 47, 240, 66)), null);
+  const two = [box(144, 338, 229, 372), box(144, 338, 229, 355), box(144, 358, 230, 372), box(300, 338, 400, 355)];
+  assert.deepEqual(R.unstacked(two), two.slice(1));
+  assert.deepEqual(R.unstacked(two.slice(0, 2)), two.slice(0, 2), 'one bar inside a taller one is not two');
+});
+
+test('the upper and the lower slice of one bar are one box; two lines\' bars that touch stay two', { skip }, () => {
+  // EFTA00173953 p26: a bar in a table cell, its rows shared with the taller bars of the next cell
+  const p = page(600, 500, [{ x0: 100, y0: 46, x1: 188, y1: 66 }, { x0: 215, y0: 37, x1: 356, y1: 66 }]);
+  const kept = R.filter(p, rows(12), [box(100, 46, 188, 58), box(215, 37, 356, 58), box(100, 58, 356, 66)]).kept.map(o => [o.x0, o.y0, o.x1, o.y1]);
+  assert.deepEqual(kept[0], [100, 46, 188, 66]);
+  assert.equal(kept.filter(([x0]) => x0 < 200).length, 1);
+  // paper between them, or as tall as two lines together: not one bar
+  const g = R.grid(rows(12)), part = (...r) => ({ ...box(...r), remainder: true });
+  const apart = page(600, 500, [{ x0: 100, y0: 46, x1: 188, y1: 54 }, { x0: 100, y0: 58, x1: 188, y1: 66 }]);
+  assert.equal(R.rejoin(apart, [part(100, 46, 188, 54), part(100, 58, 188, 66)], g, rows(12)).length, 2);
+  const tall = page(600, 500, [{ x0: 100, y0: 40, x1: 188, y1: 80 }]);
+  assert.equal(R.rejoin(tall, [part(100, 40, 188, 60), part(100, 60, 188, 80)], g, rows(12)).length, 2);
+  // boxes the engine gave whole are not touched
+  assert.equal(R.rejoin(p, [box(100, 46, 188, 58), box(100, 58, 188, 66)], g, rows(12)).length, 2);
+});
+
 test('a box containing other boxes on its rows is replaced by what it covers beyond them', { skip }, () => {
   // EFTA00173953's first Subject line: [bar]:[bar]:[bar] — the colons' ink
   // bridges the bars on the rows it spans, so the engine also yields the

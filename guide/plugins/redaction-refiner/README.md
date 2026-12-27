@@ -96,7 +96,8 @@ open together. The law is learned page by page, a moment after the boxes; the re
 then emits `producer:learned` `{ page }`, and that page's bars are refined and their
 names measured again.
 
-**A bar that opens its line** has no word before it, and its left edge was the
+**A bar that opens its line** has no word before it (or only a list's bullet, a tab
+stop away), and its left edge was the
 black's: a name could be up to the redactor's padding narrower, or any width at all
 where the black reached the column's edge. But lines set from one margin start at
 one place, and a reader that has laid the page's lines knows that place far better
@@ -141,7 +142,7 @@ the box's line (the same lookup `embedded_text_viewer` snaps to), and the
 fragment rule below recovers what that layer dropped. When the OCR pass finishes,
 `redactions:connected` fires again and every bar is re-derived from the OCR
 words. Because both derivations describe the same page they land on the same
-edge; the verdict is recorded on `box.refineInfo` (`source: 'embedded' | 'ocr' | 'ocr-tolerant'`). The row's spans come from its best source (`lineSpansFor`): the reader's line when it certified the row with letters (`box.ocr.trusted`, `source: 'ocr'`), else the text layer's spans (`'embedded'`), else a tolerant read (`'ocr-tolerant'`: its pens sit on the ink, its face may not be the page's, so no lattice-exact edge, no reader's-set widths and no page-pixel verdict come of it) — never an unread band. A page the reader could not read is thus refined against the text layer, and the width seam (`ocrMeasureWidths`, which needs `source: 'ocr'`) leaves such bars to HarfBuzz in the bar's face.
+edge; the verdict is recorded on `box.refineInfo` (`source: 'embedded' | 'ocr' | 'ocr-tolerant'`). The row's spans come from its best source (`lineSpansFor`): the reader's line when it certified the row with letters (`box.ocr.trusted`, `source: 'ocr'`), else the text layer's spans (`'embedded'`), else a tolerant read (`'ocr-tolerant'`: its pens sit on the ink, its face may not be the page's, so no lattice-exact edge, no reader's-set widths and no page-pixel verdict come of it) — never an unread band. A line can be certified in one stretch and not in the next: the row counts as read for a bar when the stretches that touch it are, the nearest on either side and before another bar (`doubtBeside`); a bullet the reader could not name (`box.ocr.bullet`) is no stretch. A page the reader could not read is thus refined against the text layer, and the width seam (`ocrMeasureWidths`, which needs `source: 'ocr'`) leaves such bars to HarfBuzz in the bar's face.
 
 ### The three rules
 
