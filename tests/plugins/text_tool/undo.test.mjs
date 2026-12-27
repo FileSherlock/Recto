@@ -1,6 +1,7 @@
 // The undo stack and what a step holds, against the page's own scripts under
 // Node: what a plugin derived from a box is no part of one, and a step that
-// names its fields leaves the rest of the box alone.
+// names its fields leaves the rest of the box alone — as every change of the
+// Text panel's to a box that is no story does.
 //
 //   node tests/plugins/text_tool/undo.test.mjs
 
@@ -13,13 +14,18 @@ const tool = new URL('../../../web/plugins/text_tool/', import.meta.url);
 const skip = !fs.existsSync(new URL('plugin.json', tool)) && 'text_tool is not installed';
 
 function open(box = {}) {
-  const page = vm.createContext({ document: { addEventListener() {}, getElementById: () => null }, structuredClone, renderBox() {} });
+  const page = vm.createContext({
+    document: { addEventListener() {}, getElementById: () => null }, structuredClone, renderBox() {},
+    GEO: { docScale: () => 400 / 3 }, Shaping: { widths: async () => ({ results: [{ width: 4 }] }) },
+  });
   page.window = page;
-  for (const file of ['unified-text-box.js', 'undo.js'])
+  for (const file of ['unified-text-box.js', 'undo.js', 'toolbar.js'])
     vm.runInContext(fs.readFileSync(new URL(file, tool), 'utf8'), page, { filename: file });
   const undo = page.utbUndo, bar = page.utbState.addBox({ type: 'redaction', x: 10, w: 100, ...box });
   const step = (change, { only, key } = {}) => { const token = undo.capture([bar], only); Object.assign(bar, change); undo.commit(token, 'step', key); };
-  return { undo, bar, step };
+  // every field of the box, but the face's own space, a cache kept under what it was measured for
+  const whole = () => structuredClone(Object.fromEntries(Object.entries(bar).filter(([k]) => !/^nativeSpace/.test(k))));
+  return { page, undo, bar, step, whole };
 }
 
 test('what a plugin derived from a box stays as it is now, whichever way the stack goes', { skip }, () => {
@@ -66,4 +72,35 @@ test('such steps collapse like the others, and one that ends where it began is d
   assert.equal(bar.nameSettings, 'abc');
   typed('a');
   assert.equal(undo.canUndo(), false);
+});
+
+test('every change of the Text panel\'s is undone and redone whole, and takes nothing else of the box along', { skip }, async () => {
+  // one of each kind: a field a change writes and its step does not name would stay behind
+  const changes = { fontFamily: 'Georgia', sizePt: 14, bold: true, italic: true, color: '#ff0000', opacity: 40, underline: 'single', strike: 'single', tracking: 25, autoKern: false };
+  assert.deepEqual(Object.keys(changes).sort(), [...open().page.utbPlainChar.keys].sort());
+  const apply = patch => ({ page, bar }) => page.utbPlainChar.apply(bar, patch);
+  const space = px => ({ page, bar }) => page.utbPlainChar.setSpaceWidth(bar, px);
+  const cases = [
+    ...Object.entries(changes).map(([k, v]) => [k, {}, apply({ [k]: v })]),
+    ['a style', {}, apply({ bold: true, italic: true })],
+    ['the page\'s kerning again', { kerning: false }, app => { app.page.utbAutoKerning = () => true; apply({ autoKern: null })(app); }],
+    ['a space width', {}, space(5)],
+    ['the font\'s space', { spaceWidth: 5, defaultSpaceWidth: false }, space(null)],
+  ];
+  for (const [what, box, change] of cases) {
+    const app = open(box), { undo, bar, whole } = app, before = whole();
+    await change(app);
+    const after = whole();
+    assert.notDeepEqual(after, before, what);
+    assert.equal(undo.peek().depth, 1, what);
+    undo.undo();
+    assert.deepEqual(whole(), before, `${what}, undone`);
+    undo.redo();
+    assert.deepEqual(whole(), after, `${what}, redone`);
+    // its line was read since: another place and size, and what a plugin knows of it
+    const found = { x: 12, w: 96.5, y: 3, h: 15, lineId: 'read', note: 'since' };
+    Object.assign(bar, found);
+    undo.undo();
+    assert.deepEqual(whole(), { ...before, ...found }, `${what}, undone after a read`);
+  }
 });

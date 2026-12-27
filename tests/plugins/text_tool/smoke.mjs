@@ -1,5 +1,42 @@
+// A redaction's match terms and formatting, set in the Text panel before its
+// edges were found: undone one by one, they leave the edges where they are.
+async function panelSteps(page) {
+  await page.evaluate(() => {
+    const was = utbState.selectedId;
+    const box = utbState.addBox({ type: 'redaction', page: state.currentPage, x: 40, y: 40, w: 60, h: 16 });
+    const set = (id, value) => {
+      const c = document.getElementById(id);
+      if (c.type === 'checkbox') c.checked = value; else c.value = value;
+      c.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const terms = () => JSON.stringify([box.tolerance, box.uppercase, box.fontFamily]);
+    try {
+      renderBox(box);
+      utbState.selectedId = box.id;
+      const seen = [terms()];
+      for (const act of [() => set('tolerance', '1.5'), () => set('tt-name-case', 'all'), () => utbPlainChar.apply(box, { fontFamily: 'Georgia' })]) { act(); seen.push(terms()); }
+      if (new Set(seen).size !== 4) throw Error(`the panel set ${seen}`);
+      Object.assign(box, { x: 41.25, w: 57.5 });
+      while (seen.pop() && seen.length) {
+        utbUndo.undo();
+        if (terms() !== seen.at(-1)) throw Error(`undo gave ${terms()} for ${seen.at(-1)}`);
+      }
+      if (box.x !== 41.25 || box.w !== 57.5) throw Error(`undoing a change of the panel's moved the box to ${box.x}, ${box.w}`);
+    } finally {
+      utbState.selectedId = was;
+      utbState.removeBox(box.id);
+      removeBoxFromSVG(box.id);
+      TextPanel.sync();
+    }
+  });
+}
+
 // The browser, editor and PDF export must all use the same page-space pens.
 export async function exercise(page, doc, note) {
+  if (doc.name === 'startup') {
+    await panelSteps(page);
+    note.push('panel changes undone, edges kept');
+  }
   if (doc.name !== 'vector') return;
   const result = await page.evaluate(async () => {
     await FontCatalog.ready;

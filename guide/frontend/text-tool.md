@@ -341,8 +341,9 @@ the same number.
 
 The data-k controls go through one handler (`onChange` → `apply`): a story's through
 `storyApplyChar` / `storyApplyPara` / `storyApplyFrame`, a plain box's through
-`utbPlainChar.apply(box, patch, key)` — one undo step, a `key` collapsing a field's live
-changes (`char:sizePt:<id>`, …) — and with nothing selected the font and size of new text.
+`utbPlainChar.apply(box, patch, key)` — one undo step about the fields it writes and no
+others, a `key` collapsing a field's live changes (`char:sizePt:<id>`, …) — and with nothing
+selected the font and size of new text.
 
 | Event | Element | Action |
 |-------|---------|--------|
@@ -400,7 +401,7 @@ does not keep them.
 
 One stack (`window.utbUndo`) for what the user does to boxes: add, delete, move, resize, edit the text, change the formatting, nudge a character. What a plugin puts on the page by itself — an OCR read, the embedded text, a matcher's label — is regenerated, never undone, and a new document empties the stack (`document:opening`).
 
-- `utbUndo.capture(boxes, only)` → token, then `utbUndo.commit(token, label, key)`: records the boxes' fields before and after (nothing is pushed when nothing changed). `only` names the fields a step is about when it is about no others — a plugin's settings on a box: its Undo leaves the rest of the box as it is by then, where a step without it puts back every field the box had. A box's derived data — candidate widths and how they were measured, verdicts, the refiner's findings, the pixel raster — is not part of a step; it is derived again after a restore (a redaction whose typography changed has its widths measured again).
+- `utbUndo.capture(boxes, only)` → token, then `utbUndo.commit(token, label, key)`: records the boxes' fields before and after (nothing is pushed when nothing changed). `only` names the fields a step is about when it is about no others — the Text panel's change to a line or a redaction, a plugin's settings on a box: its Undo leaves the rest of the box as it is by then, where a step without it puts back every field the box had. A box's derived data — candidate widths and how they were measured, verdicts, the refiner's findings, the pixel raster — is not part of a step; it is derived again after a restore (a redaction whose typography changed has its widths measured again).
 - `utbUndo.recordAdd(boxes, label)` / `utbUndo.recordDelete(box, index, label)`: an add or a delete, put back at the same index.
 - **Collapsing.** Steps with the same `key` collapse while they follow each other: every drag of one box (`move:<id>`, its ruler marker's too — `ruler.js`), every tick of one slider (`size:<id>`, `space:<id>`, `color:<id>`), every nudge of one character (`nudge:<id>:<i>`) is one step, as Word collapses repeated typing. Any other action in between starts a new step; a collapsed step that ends where it began is dropped. A collapsed step holds every box any of its actions touched, each as it was before the first and as it is after the last — a drag of one piece of a line sideways, then of the whole line down, is undone and redone whole.
 - `undo()` / `redo()` / `canUndo()` / `canRedo()` / `peek()` / `clear()` / `onChange(fn)`. An edit still open — Artistic or Frame text (`commitStoryEdit`), an inline edit (`commitInlineEdit`) — is committed before `undo()` or `redo()` moves the stack: the Undo button pressed while typing takes the typing back as one step, and no edit goes on in a box the stack removed or changed under it. (Never from inside an entry's own undo: a step committed there would cut the stack.)

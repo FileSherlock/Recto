@@ -669,7 +669,7 @@
   function applyMatch(changed) {
     const box = target()?.box;
     if (!box || box.type !== 'redaction') return;
-    const step = window.utbUndo?.capture([box]);
+    const step = window.utbUndo?.capture([box], ['tolerance', 'uppercase']);
     box.tolerance = parseFloat($('tolerance')?.value) || 0;
     const caseSel = $('tt-name-case');
     if (caseSel) box.uppercase = utbCaseMode(caseSel.value);

@@ -55,6 +55,11 @@
       b.kerningAuto = false;
     },
   };
+  // The fields of the box each of them writes, where it is not the one of its own
+  // name: what its undo step is about. Undone, it leaves the rest of the box as it
+  // is by then: a redaction coloured before its edges were worked out from the
+  // text beside it went back to the edges it was drawn with.
+  const PLAIN_FIELDS = { strike: ['strikethrough'], tracking: ['letterSpacing'], autoKern: ['kerning', 'kerningAuto'] };
   const LABELS = { fontFamily: 'font', sizePt: 'font size', bold: 'bold', italic: 'italic', color: 'colour', opacity: 'opacity',
     underline: 'underline', strike: 'strikethrough', tracking: 'tracking', autoKern: 'kerning' };
 
@@ -68,7 +73,7 @@
     if (!box) return;
     const keys = Object.keys(patch).filter(k => PLAIN_WRITE[k]);
     if (!keys.length) return;
-    const step = window.utbUndo?.capture([box]);
+    const step = window.utbUndo?.capture([box], keys.flatMap(k => PLAIN_FIELDS[k] || [k]));
     for (const k of keys) PLAIN_WRITE[k](box, patch[k]);
     if ('autoKern' in patch && patch.autoKern == null && typeof window.utbAutoKerning === 'function') {
       try { const k = window.utbAutoKerning(box); if (typeof k === 'boolean') box.kerning = k; } catch { /* the plugin's */ }
@@ -86,7 +91,7 @@
     if (!box) return;
     const call = (spaceCalls.get(box) || 0) + 1;
     spaceCalls.set(box, call);
-    const step = window.utbUndo?.capture([box]);
+    const step = window.utbUndo?.capture([box], ['spaceWidth', 'defaultSpaceWidth']);
     if (px == null) {
       box.defaultSpaceWidth = true;
       box.spaceWidth = null;
