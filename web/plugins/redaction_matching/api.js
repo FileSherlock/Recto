@@ -601,6 +601,10 @@ const NAME_FIELDS = {
 };
 const FIELD_LABEL = /^\W{0,3}(from|to|cc|bcc|sent by|reply-to)\s*:/i;
 const OPEN_QUOTE = /["\u201c]$/, CLOSE_QUOTE = /^["\u201d]/, BAR_MARK = '\u25a0';
+const rmCoveredLetter = (span, p, bars) => {
+  const at = span.x + p.x + (p.w || 0) / 2;
+  return bars.some(r => at > r.x && at < r.x + r.w);
+};
 
 /** What the bar's line shows before and after it, another bar as ■. Read from
  *  the text boxes on its row, a reader's before the PDF's own; a letter under a
@@ -611,9 +615,10 @@ function barLine(box) {
   if (box.h > 2.2 * emPx(box)) return { before: '', after: '' };
   const type = ['ocr', 'embedded'].find(t => near.some(b => b.type === t && b.baseCharPositions?.length)), middle = box.x + box.w / 2;
   const marks = bars.map(b => ({ x: b.x, end: b.x + b.w, c: BAR_MARK }));
+  bars.push(box);
   for (const b of near) if (b.type === type) for (const p of b.baseCharPositions || []) {
-    const x = b.x + p.x, at = x + (p.w || 0) / 2;
-    if (p.c?.trim() && ![box, ...bars].some(r => at > r.x && at < r.x + r.w)) marks.push({ x, end: x + (p.w || 0), c: p.c });
+    const x = b.x + p.x;
+    if (p.c?.trim() && !rmCoveredLetter(b, p, bars)) marks.push({ x, end: x + (p.w || 0), c: p.c });
   }
   marks.sort((a, b) => a.x - b.x);
   const text = list => list.map((m, k) => (k && m.x - list[k - 1].end > 0.12 * emPx(box) ? ' ' : '') + m.c).join('');
@@ -649,12 +654,33 @@ function barField({ before, after }) {
  *  ("Jeffrey EPSTEIN"), as many reports do? As often, and against as many full
  *  names written the usual way. → { alone, capitals } */
 const SURNAME_SEEN = 3;
-let _surnameHabit = { key: null, says: { alone: false, capitals: false } };
+
+// A layer can still carry the text under the black. Split the visible runs
+// there so a word before a bar cannot qualify a surname on the other side.
+// Without letter positions, omit a span that the bar could cover.
+function rmVisibleRuns(span, bars) {
+  const row = bars?.filter(b => sameRow(span, b));
+  if (!row?.length) return [span.text];
+  if (!span.baseCharPositions?.length)
+    return row.some(b => !(span.x + span.w <= b.x || span.x >= b.x + b.w)) ? [] : [span.text];
+  const runs = [''];
+  for (const p of span.baseCharPositions) {
+    if (rmCoveredLetter(span, p, row)) {
+      if (runs[runs.length - 1]) runs.push('');
+    } else runs[runs.length - 1] += p.c || '';
+  }
+  return runs;
+}
+
 function surnameHabit() {
   const shown = utbState.boxes.filter(b => (b.type === 'ocr' || b.type === 'embedded') && b.text);
-  const read = new Set(shown.filter(b => b.type === 'ocr').map(b => b.page)), texts = shown.filter(b => b.type === 'ocr' || !read.has(b.page)).map(b => b.text);
-  const key = `${rmDocGen}|${state.namesVersion}|${texts.length}|${texts.reduce((n, t) => n + t.length, 0)}`;
-  if (_surnameHabit.key === key) return _surnameHabit.says;
+  const read = new Set(shown.filter(b => b.type === 'ocr').map(b => b.page));
+  const bars = new Map();
+  for (const b of getRedactionBoxes()) {
+    if (!bars.has(b.page)) bars.set(b.page, []);
+    bars.get(b.page).push(b);
+  }
+  const texts = shown.filter(b => b.type === 'ocr' || !read.has(b.page)).flatMap(b => rmVisibleRuns(b, bars.get(b.page)));
   const first = new Set(), last = new Set(), upper = new Set(), small = new Set(), alone = new Map();
   for (const l of state.nameLists) if (l.on) for (const e of l.entries) {
     for (const n of e?.first || []) first.add(n);
@@ -677,10 +703,8 @@ function surnameHabit() {
     }
   }
   const counts = [...alone].filter(([w]) => !small.has(w.toLowerCase())).map(([, n]) => n);
-  const says = { alone: Math.max(0, ...counts) >= SURNAME_SEEN && full * 2 <= counts.reduce((a, b) => a + b, 0),
+  return { alone: Math.max(0, ...counts) >= SURNAME_SEEN && full * 2 <= counts.reduce((a, b) => a + b, 0),
     capitals: shouted >= SURNAME_SEEN && full * 2 <= shouted };
-  _surnameHabit = { key, says };
-  return says;
 }
 
 /** Is a bar in quotes the same text as the address in the bar behind it, to a
@@ -728,7 +752,9 @@ function narrowHabit() {
 function settleField(box, pass = {}) {
   const s = ensureBoxNameSettings(box);
   if (s.own || typeof utbState === 'undefined') return false;
-  const { alone, capitals } = surnameHabit();
+  // Reuse only within this pass. Moving a bar changes which letters show
+  // even when the text boxes and their lengths have not changed.
+  const { alone, capitals } = pass.surnames ??= surnameHabit();
   let field = barField(barLine(box));
   if (!field && alone) field = 'surname';
   if (!field) {
@@ -1082,14 +1108,23 @@ function writesMiddle(first, middle) {
  *  hidden, and those the gender filter leaves out) in each variant of each
  *  format that is on, through the letter filter → Map name → [{ list,
  *  index }], the entries that wrote it. */
-function makeNames(settings) {
+function makeNames(settings, box = null) {
   const s = completeNameSettings(settings);
   const variants = s.formats.filter(f => f.on).flatMap(f => parseNamePattern(f.pattern).variants || []);
   const names = new Map();
   if (!variants.length) return names;
   const uses = nameUses(variants);
+  // Both a format and the Text panel may set capitals. Measure one spelling
+  // per displayed name, keeping its original key and every contributing entry.
+  const displayed = box?.uppercase ? new Map() : null;
   const add = (name, list, index) => {
-    if (!name || !matchesLetterFilter(name, s)) return;
+    if (!name) return;
+    const text = displayed ? caseName(box, name) : name;
+    if (!matchesLetterFilter(text, s)) return;
+    if (displayed) {
+      if (!displayed.has(text)) displayed.set(text, name);
+      name = displayed.get(text);
+    }
     let who = names.get(name);
     if (!who) names.set(name, who = []);
     if (!who.some(o => o.list === list && o.index === index)) who.push({ list, index });
@@ -1109,10 +1144,11 @@ function makeNames(settings) {
 const _barNames = new WeakMap();
 function barNames(box) {
   const s = ensureBoxNameSettings(box);
-  const key = `${state.namesVersion}|${JSON.stringify(s.formats)}|${!!s.aliases.first}${!!s.aliases.last}|${s.startsWith}|${s.endsWith}|${NAME_GENDERS.map(([k]) => +!!s.gender[k]).join('')}`;
+  const key = JSON.stringify([state.namesVersion, box.uppercase, s.formats, !!s.aliases.first, !!s.aliases.last,
+    s.startsWith, s.endsWith, ...NAME_GENDERS.map(([k]) => !!s.gender[k])]);
   let c = _barNames.get(box);
   if (!c || c.key !== key) {
-    const names = makeNames(s);
+    const names = makeNames(s, box);
     c = { key, names, list: [...names.keys()] };
     _barNames.set(box, c);
     box.candidates = c.list;
@@ -1132,20 +1168,29 @@ function rebuildTemplateUnion() {
 
 /** The active settings changed: the selected bar's names are made again and
  *  measured — or, with no bar selected, the template's. */
-function nameSettingsChanged() {
-  const box = getSelectedRedaction();
+function nameSettingsChanged(box = getSelectedRedaction()) {
+  cancelSettingsChange(box);
+  if (box && !rmLive(box)) return;
   if (box) calculateWidthsForRedaction(box.id);
   else rebuildTemplateUnion();
+  if (box !== getSelectedRedaction()) return;
   rmRenderFilterSummary();
   rmRenderFormatSummary();
   rmRenderFormatCounts();
   rmRenderBar();
 }
 
-// While typing (a pattern, a letter filter) the measuring waits for a pause.
+// Each bar and the defaults have their own pause. Switching selection or
+// typing on another bar must not redirect or cancel the first edit.
+const _settingsSoon = new Map();
+function cancelSettingsChange(box) {
+  clearTimeout(_settingsSoon.get(box));
+  _settingsSoon.delete(box);
+}
 function nameSettingsChangedSoon() {
-  clearTimeout(rmUi.timers.settings);
-  rmUi.timers.settings = setTimeout(nameSettingsChanged, 250);
+  const box = getSelectedRedaction();
+  cancelSettingsChange(box);
+  _settingsSoon.set(box, setTimeout(() => nameSettingsChanged(box), 250));
 }
 
 /** The active formats and spellings go to every bar, and to new ones. */
@@ -1165,15 +1210,22 @@ function applyNameFormatToAll() {
 // become that bar's starts-with / ends-with filter, unless the user typed
 // one. Generic hook, no plugin named; nothing fires without a refiner.
 window.PDFHooks?.on('redaction:refined', ({ boxId, remnants } = {}) => {
-  if (!remnants?.length || typeof utbState === 'undefined') return;
+  if (!Array.isArray(remnants) || typeof utbState === 'undefined') return;
   const box = utbState.getBox(boxId);
   if (!box || box.type !== 'redaction') return;
   const s = ensureBoxNameSettings(box);
   const pre = remnants.filter(r => r.side === 'left').map(r => r.text).join('');
   const suf = remnants.filter(r => r.side === 'right').map(r => r.text).join('');
   let changed = false;
-  if (pre && !s.startsWith) { s.startsWith = pre; s.startsWithAuto = true; changed = true; }
-  if (suf && !s.endsWith) { s.endsWith = suf; s.endsWithAuto = true; changed = true; }
+  for (const [field, value] of [['startsWith', pre], ['endsWith', suf]]) {
+    const auto = `${field}Auto`;
+    // An explicit edit, including clearing the field, overrides later reads.
+    if (s[auto] === false || (s[field] && !s[auto]) || s[field] === value) continue;
+    s[field] = value;
+    if (value) s[auto] = true;
+    else delete s[auto];
+    changed = true;
+  }
   if (!changed) return;
   if (utbState.selectedId === box.id) rmRenderFilter();
   calculateWidthsForRedaction(box.id);
@@ -1249,13 +1301,13 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
   const lineSizePt = _median(lineSpans.map(b => b.sizePt).filter(s => s > 0));
   const rawSizePt = lineSizePt || box.sizePt;
   const sizePt = rawSizePt ? Math.round(rawSizePt) : rawSizePt;
-  const lineFont = lineSpans[0]?.fontFamily || box.fontFamily;
+  const span0 = lineSpans[0];
+  const lineFont = span0.fontFamily || box.fontFamily;
   const natural = typeof getNaturalSpaceWidth === 'function'
-    ? await getNaturalSpaceWidth({ fontFamily: lineFont, sizePt, kerning: box.kerning })
+    ? await getNaturalSpaceWidth({ fontFamily: lineFont, bold: !!span0.bold, italic: !!span0.italic, sizePt, kerning: box.kerning })
     : null;
   // the bar's own face, where it is not the line's: its space, at its size
-  const span0 = lineSpans[0];
-  const sameFace = !span0 || (span0.fontFamily === box.fontFamily && !!span0.bold === !!box.bold && !!span0.italic === !!box.italic);
+  const sameFace = lineFont === box.fontFamily && !!span0.bold === !!box.bold && !!span0.italic === !!box.italic;
   const sameSize = !(box.sizePt > 0) || !(rawSizePt > 0) || Math.abs(box.sizePt - rawSizePt) < 0.5;
   const own = natural == null || (sameFace && sameSize) ? natural
     : await getNaturalSpaceWidth({ fontFamily: box.fontFamily, bold: !!box.bold, italic: !!box.italic,
@@ -1406,7 +1458,7 @@ window.PDFHooks?.on('document:opening', () => {
   rmUi.measuring.clear();
   for (const timer of _measureSoon.values()) clearTimeout(timer);
   _measureSoon.clear();
-  clearTimeout(rmUi.timers.settings);
+  for (const box of _settingsSoon.keys()) cancelSettingsChange(box);
 });
 // a bar still in the model (not another document's, not deleted)
 const rmLive = box => typeof utbState === 'undefined' || utbState.getBox(box.id) === box;
@@ -1414,6 +1466,12 @@ const rmLive = box => typeof utbState === 'undefined' || utbState.getBox(box.id)
 const _measurement = new WeakMap();  // bar → its latest request, including while it is in flight
 const _scoring = new WeakMap();
 const _measuredKey = new WeakMap();   // bar → the names its widths were measured for
+// A half can appear or disappear when only the other bar's format, aliases
+// or filter changes. The two sides still have separate faces and widths.
+function rmWidthsKey(box, link = linkFor(box)) {
+  const own = barNames(box).key;
+  return link ? JSON.stringify([own, link.role, link.other.id, barNames(link.other).key]) : own;
+}
 const rmGeometry = b => `${b.page}|${b.x}|${b.y}|${b.w}|${b.h}`;
 function rmMoved(box) {
   const here = rmGeometry(box), measured = _measurement.get(box), scored = _scoring.get(box);
@@ -1436,7 +1494,7 @@ function rmForgetGeometry(box) {
 
 /** Measure a bar's names (and its half of every pair it may form), judge
  *  them against the page, and label the bar. */
-async function calculateWidthsForRedaction(boxId, { label = true, pass } = {}) {
+async function calculateWidthsForRedaction(boxId, { label = true, pass = {} } = {}) {
   await document.fonts.ready;
   const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction') return;
@@ -1452,25 +1510,40 @@ async function calculateWidthsForRedaction(boxId, { label = true, pass } = {}) {
     try { await settleSpaceWidth(box, stale); }
     catch (e) { console.warn('[redaction_matching] space width failed', e); }
     if (stale()) return;
-    if (settleField(box, pass) && utbState.selectedId === box.id) rmRenderFormat();
-    const { key, list } = barNames(box);
     // A bar that forms a name with another (linkFor) also needs its half of
-    // every person measured, so the pair readings can be judged bar by bar.
+    // every person measured. Settle both formats before deriving either half.
     const link = linkFor(box);
+    for (const b of link ? [box, link.other] : [box])
+      if (settleField(b, pass) && utbState.selectedId === b.id) rmRenderFormat();
+    const key = rmWidthsKey(box, link), list = getBoxCandidates(box);
     const strings = [...new Set([...list, ...(link ? halfStrings(box, link) : [])])];
     const measured = await measureNames(box, strings);
-    if (stale()) return;
+    if (stale() || key !== rmWidthsKey(box)) return;
     Object.assign(box, widthFields(measured));
     _measuredKey.set(box, key);
+    // A document pass visits both bars. A single edit must also measure
+    // the other side when its pool changed, even if it was previously empty.
+    const refresh = label && link && rmResizing !== link.other.id &&
+      (rmMoved(link.other) || _measuredKey.get(link.other) !== rmWidthsKey(link.other));
+    if (refresh) {
+      await calculateWidthsForRedaction(link.other.id, { label: false, pass });
+      if (stale() || key !== rmWidthsKey(box)) return;
+    }
     await scoreMatches(box);
     if (stale()) return;
-    // the partner's pair readings depend on these widths: judge them now
-    if (link && link.other.widths && Object.keys(link.other.widths).length) await scoreMatches(link.other);
+    // A partner with unchanged widths may now have new pairs to judge.
+    // A measurement already in progress handles its own scoring.
+    if (!refresh && link && !rmUi.measuring.has(link.other.id) && link.other.widths && Object.keys(link.other.widths).length)
+      await scoreMatches(link.other);
+    if (stale() || key !== rmWidthsKey(box)) return;
     // … and what the bar that hides the same text shows
     const twin = twinBar(box);
     if (label) {
       labelBar(box);
-      if (link) labelBar(link.other);
+      if (link) {
+        labelBar(link.other);
+        if (unjudged(link.other)) rmScoreSoon(link.other.id);
+      }
       if (twin && twin.widths && Object.keys(twin.widths).length) labelBar(twin);
     }
   } finally {
@@ -1765,14 +1838,17 @@ function pairPersons(A, B) {
       if (!matchesGenderFilter(e, sA) || !matchesGenderFilter(e, sB)) return;
       for (const v of nameSpellings(e, aliases, uses)) for (const [l, r] of splits) {
         const first = nameFromPattern(l, v), last = nameFromPattern(r, v);
-        if (!first || !last || !matchesLetterFilter(first, sA) || !matchesLetterFilter(last, sB)) continue;
+        if (!first || !last) continue;
+        const left = caseName(A, first), right = caseName(B, last);
+        if (!matchesLetterFilter(left, sA) || !matchesLetterFilter(right, sB)) continue;
         const origin = { list: list.id, index: i };
         // one reading per spelling; a list that holds the person twice
         // (names.json does) gives it every entry, so hiding it hides them all
-        const had = seen.get(`${first}|${last}`);
+        const display = JSON.stringify([left, right]);
+        const had = seen.get(display);
         if (had) { if (!had.origins.some(o => o.list === origin.list && o.index === origin.index)) had.origins.push(origin); continue; }
         const p = { first, last, origin, origins: [origin] };
-        seen.set(`${first}|${last}`, p);
+        seen.set(display, p);
         out.push(p);
       }
     });
@@ -2025,13 +2101,32 @@ const isLastLeft = (box, e, entries) => entryVerdict(box, e) === 'consistent' &&
 /** How many of a bar's names the page has not ruled out. */
 const standing = (box, entries) => entries.filter(e => entryVerdict(box, e) !== 'contradicted').length;
 
+// A drag can break a pair. linkFor now sees only the new neighbours, so
+// remember which partner the previous label depended on, including pins.
+const _labelPartner = new WeakMap();
+function rmTrackPartner(box, other) {
+  const previous = _labelPartner.get(box);
+  if (previous === other) return;
+  if (other) _labelPartner.set(box, other);
+  else _labelPartner.delete(box);
+  if (!previous) return;
+  if (box.matchPick?.startsWith('pair:')) box.matchPick = null;
+  if (_labelPartner.get(previous) !== box) return;
+  _labelPartner.delete(previous);
+  if (previous.matchPick?.startsWith('pair:')) previous.matchPick = null;
+  if (!rmLive(previous)) return;
+  labelBar(previous);
+  if (_measuredKey.get(previous) !== rmWidthsKey(previous)) rmMeasureSoon(previous.id);
+}
+
 /** Label a bar with its shown reading, as the bar writes it, in the colour of
  *  its verdict, on the edge the refiner knows exactly: a name that ends at a
  *  comma or a word's pen but starts somewhere after a tab stop is drawn
  *  ending at the bar's right edge (text_tool's labelAlign). */
 function labelBar(box) {
   if (!rmLive(box)) return;
-  const { entries, near, loose } = getBoxMatchInfo(box);
+  const { entries, near, loose, link } = getBoxMatchInfo(box);
+  rmTrackPartner(box, link?.other);
   const { name: shown, entry } = shownMatch(box, entries, near);
   const label = shown && isWritten(box, entry, loose, entries) ? caseName(box, shown) : '';
   box.text = label;
@@ -2050,7 +2145,7 @@ function labelBar(box) {
 // in, and only a relabel followed — are judged, and the bar labelled again.
 function rmCanScore(box) {
   return typeof ocrTestHypothesis === 'function' && rmResizing !== box.id && !rmUi.measuring.has(box.id)
-    && !rmMoved(box) && _measuredKey.get(box) === barNames(box).key;
+    && !rmMoved(box) && _measuredKey.get(box) === rmWidthsKey(box);
 }
 function unjudged(box) {
   if (!rmCanScore(box)) return false;
@@ -2090,7 +2185,7 @@ function updateAllMatchesView(onlyId = null) {
       const link = linkFor(box);
       if (link) labelBar(link.other);
     }
-    if (_measuredKey.has(box) && _measuredKey.get(box) !== barNames(box).key) rmMeasureSoon(box.id);
+    if (_measuredKey.has(box) && _measuredKey.get(box) !== rmWidthsKey(box)) rmMeasureSoon(box.id);
   }
   rmRenderBar();
 }
@@ -2481,7 +2576,7 @@ function rmFitRow(box, e, { shown, tagged }) {
   const pinned = box.matchPick === e.key || (e.kind === 'pair' && utbState.getBox(e.partnerId)?.matchPick === e.key);
   const w = box.widths?.[e.name];
   const name = escAttr(caseName(box, e.name));
-  const partner = e.kind === 'pair' ? escAttr(caseName(box, e.partnerName)) : '';
+  const partner = e.kind === 'pair' ? escAttr(caseName(utbState.getBox(e.partnerId), e.partnerName)) : '';
   const shownName = e.kind !== 'pair' ? name
     : e.name === e.first ? `${name}<span class="rm-partner"> ${partner}</span>`
     : `<span class="rm-partner">${partner} </span>${name}`;
@@ -2527,7 +2622,7 @@ function rmRenderBar() {
   let body;
   if (!names.list.length && !(link && pairReadings(box, link).length)) {
     body = '<p class="rm-note">No names to compare. Turn on a list under Names, or a format under Format.</p>';
-  } else if (_measuredKey.get(box) !== names.key) {
+  } else if (_measuredKey.get(box) !== rmWidthsKey(box, link)) {
     // not measured yet, or its names changed since the widths were taken:
     // they are on their way ("No name fits" was said of a bar never measured)
     if (!rmUi.measuring.has(box.id)) rmMeasureSoon(box.id);

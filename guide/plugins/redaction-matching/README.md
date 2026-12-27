@@ -207,8 +207,11 @@ that writes one correspondent so may write the other so too: where To is an addr
 twice, From's quotes held an address in 4 of 16 mails and a name in 5; where To has a
 name, an address in none of 101. Both are tried there (`headerNamesByAddress`).
 
-The line is read from the text boxes on the bar's row, a reader's before the PDF's
-own; a letter **under** a bar is hidden text and is never looked at (`barLine`).
+The matcher reads the text boxes on the bar's row, preferring a reader's text
+to the PDF's own. Both `barLine` and the document's surname counts exclude
+letters whose centres fall under a bar. A covered stretch separates the words
+on either side. When a span overlaps a bar and has no letter positions, the
+matcher leaves the whole span out of those counts.
 The place is asked again before each measurement (`settleField`), as a line may be
 read after its bar was found. The Format section says where the formats come from.
 A format somebody sets — on the bar, on the defaults, or with *Apply to all bars* —
@@ -257,19 +260,27 @@ decides; the panel shows a chip while it is set (`embedded_text_viewer` sets
 it to capitals when the bar's line writes its other names that way). The
 hypothesis tester and the page-face widths apply it the same way, so all
 three see the same string.
+Formats and aliases that produce the same text after applying letter case
+count as one reading. The matcher keeps every list entry behind it. It merges
+two pair readings only if they display the same text on both bars.
 
 Each bar also has a **filter**, its own (*Apply to all bars* leaves it be):
 
 - **Starts with / ends with** — one or more letters, case-insensitive, on the
   name as written (so under `{LAST}, {First}` the start is the last name's).
   A refiner that finds a letter of the hidden name sticking out of the bar
-  fills it for that bar through the `redaction:refined` event, unless the
-  user typed one (*seen* in the Filter summary).
+  fills it for that bar through the `redaction:refined` event (*seen* in the
+  Filter summary). A later reading can replace or clear either automatic
+  filter. Typing or clearing a field by hand keeps that field under user control.
 - **Gender** — *Women*, *Men*, *Not recorded*, all on at first: which entries
   the bar's names come from. A typed name, a plain-string entry and most of
   `names.json` have no gender recorded, so turning *Not recorded* off leaves
   few names; the context of a bar ("she", "his wife") is what the filter is
   for.
+
+Typing a pattern or letter filter starts a short delay before measurement.
+Each bar and the defaults have their own timer, so switching bars while
+typing leaves the edit with the bar it belongs to.
 
 ## Widths
 
@@ -332,12 +343,13 @@ all — a font that failed to load — the panel says so with the reason
 and every bar's pass a task of its own, the shown page's bars first, so the
 page answers while a document's bars are measured.
 
-**The space inside a name** (`settleSpaceWidth`) is the line's: the font's
-own space where the line is not justified, the measured one where it is. It
-is the **bar's own face's** space, plus what justification added to the
-line's: a bold bar on a regular Verdana line takes the bold face's 5.469 px,
-not the regular 5.625. It is settled again when the bar's face, size, line or
-kerning changes; a space set by hand in the Text panel stays.
+**The space inside a name** (`settleSpaceWidth`) starts with the natural
+space of the bar's font. The matcher measures the line's natural space
+with its bold and italic settings and adds any stretch from justification
+to the bar's space. On a regular Verdana line with no stretch, a bold bar
+uses the bold face's 5.469 px space. The matcher repeats this calculation
+when the bar's face, size, line or kerning changes. A space set by hand
+in the Text panel stays.
 
 ## Which names fit
 
@@ -533,6 +545,9 @@ holds the other half, and pinning it labels both bars (unpinning unpins
 both). Each half is judged on its own bar by the hypothesis tester:
 contradicted anywhere is contradicted, consistent on both is consistent,
 otherwise no evidence. A bar without a refiner verdict is never linked.
+Changing the formats, spellings, letter case or filters on either bar
+refreshes the candidate halves on both. Moving or resizing a bar out of
+the pair releases the pair pin and refreshes both labels.
 (`[Bledsoe] [is a]` on the reference page links too — and yields no pair,
 because no person's last name is 22 px wide.)
 
@@ -706,8 +721,9 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
   and shaper in both checkouts.
 
 The browser harness runs `smoke.mjs` separately. On the startup document
-it checks bar selection, pinning a folded near miss, dragging a part to a
-caret and editing a separator through an empty field. Run just that document
+it checks bar selection, the space in a bold line against HarfBuzz,
+pinning a folded near miss, dragging a part to a caret and editing a
+separator through an empty field. Run just that document
 with `npm run smoke -- --only startup` in the plugin repository or
 `node tests/smoke/smoke.mjs --only startup` in Recto.
 

@@ -28,6 +28,25 @@ export async function exercise(page, doc, note) {
     if (Math.abs(is.x - was.x) > 2 || is.w !== was.w || Math.abs(is.y - was.y) > 2) throw new Error(`${from}: the bar moved: ${JSON.stringify([was, is])}`);
   }
   note.push('a bar pressed opens its names');
+  // Exercise the host's actual HarfBuzz space measurement. Tahoma Bold's
+  // space differs from regular by more than a pen-exact bar allows.
+  await page.evaluate(async () => {
+    const style = { fontFamily: 'Tahoma', bold: true, italic: false, sizePt: 12, kerning: false, lineId: 'rm-test-style' };
+    const space = await getNaturalSpaceWidth(style);
+    if (!(space > 0)) throw Error('missing bold space measurement');
+    const span = utbState.addBox({ type: 'embedded', ...style, baseCharPositions: [{ c: ' ', x: 0, w: space }] });
+    const b = utbState.addBox({ type: 'redaction', ...style, page: 1, x: 20, y: 20, w: 100, h: 20 });
+    try {
+      await settleSpaceWidth(b);
+      if (b.spaceWidth !== space) throw Error(`bold space expected ${space}, got ${b.spaceWidth}`);
+    } finally {
+      for (const box of [span, b]) {
+        utbState.removeBox(box.id);
+        document.querySelector(`.utb-group[data-id="${box.id}"]`)?.remove();
+      }
+    }
+  });
+  note.push('bold line space matches HarfBuzz');
   // A separate bar with one contradicted fit and one folded alternative,
   // independent of the startup document's filters and linked bars.
   await page.evaluate(() => {
@@ -114,7 +133,7 @@ async function exercisePills(page) {
     await check('{Last}{First}');
   } finally {
     await page.evaluate(saved => {
-      clearTimeout(rmUi.timers.settings);
+      cancelSettingsChange(null);
       state.nameSettings = saved.settings;
       utbState.selectedId = saved.selected;
       rebuildTemplateUnion();

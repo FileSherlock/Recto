@@ -314,6 +314,29 @@ test('a document that writes last names alone: a bar in running text hides one',
   assert.deepEqual(getBoxCandidates(narrow), ['Quinn', 'Ada Quinn']);
 });
 
+test('document surname patterns count only visible letters, even when the layer carries hidden text', () => {
+  useNames([person('Ada', 'Quinn')]);
+  for (const type of ['embedded', 'ocr']) {
+    for (const [text, word, habit] of [['saw Quinn', 'Quinn', 'alone'], ['Ada QUINN', 'QUINN', 'capitals']]) {
+      const [line] = lineWithBars([text, text, text].join(' and '), { type });
+      const masks = [...line.text.matchAll(new RegExp(word, 'g'))].map(m =>
+        bar({ x: line.baseCharPositions[m.index].x, y: line.y, w: word.length * 6 }));
+      const target = bar({ y: 300 });
+      utbState.boxes = [line, target, ...masks];
+      settleField(target);
+      assert.equal(target.nameSettings.field, null);
+      assert.equal(target.nameSettings.capitals, false);
+      for (const mask of masks) mask.x += 600;
+      assert.equal(surnameHabit()[habit], true, 'moving the bars reveals the same text');
+      masks[0].x -= 600;
+      assert.equal(surnameHabit()[habit], false, 'two visible occurrences do not suffice');
+      line.baseCharPositions = null;
+      assert.equal(surnameHabit()[habit], false, 'an overlapping span with no positions is omitted');
+    }
+  }
+  utbState.boxes = [];
+});
+
 test('a document that writes last names in capitals has its bars written so', () => {
   const formats = (texts, own = false) => {
     useNames([person('Ada', 'Quinn'), person('Bo', 'Park')]);
@@ -354,6 +377,37 @@ test('a bar in a heading of capitals is tried in capitals too', () => {
   assert.equal(field('SUBJECT: ■'), null, 'what a label asks for is written as ever');
   assert.equal(field('FBI ■'), null, 'initials are no heading');
   assert.equal(field('SECTION on ■'), null);
+});
+
+test('a heading in capitals has one displayed reading, with all its origins and one pixel check', async () => {
+  useNames([person('Ada', 'Quinn')], ['ADA QUINN']);
+  const [line, b] = lineWithBars('PART I – ■');
+  b.uppercase = true;
+  b.refineInfo = exactInfo(b);
+  utbState.boxes = [line, b];
+  const tested = [];
+  globalThis.ocrMeasureWidths = async (box, names) => ({
+    widths: names.map(() => box.w), face: 'Test', rule: 'Word', lineLimit: 0.135,
+  });
+  globalThis.ocrTestHypothesis = async (box, name) => { tested.push(name); return { verdict: 'consistent' }; };
+  try {
+    await calculateWidthsForRedaction(b.id);
+    assert.equal(b.nameSettings.field, 'heading');
+    assert.deepEqual(tested, ['ADA QUINN']);
+    assert.deepEqual(rmFitCount(b), { n: 1, left: 1, open: false });
+    assert.equal(b.labelText, 'ADA QUINN');
+    assert.equal(b.labelColor, VERDICT_COLOR.consistent);
+    const [entry] = getBoxMatchInfo(b).entries;
+    assert.deepEqual(readingOrigins(b, entry).map(o => o.list), ['people', 'yours']);
+    b.uppercase = false;
+    await calculateWidthsForRedaction(b.id);
+    assert.deepEqual(getBoxMatches(b), ['ADA QUINN', 'Ada Quinn']);
+    assert.equal(b.labelText, '', 'in mixed case the two readings really are distinct');
+  } finally {
+    delete globalThis.ocrMeasureWidths;
+    delete globalThis.ocrTestHypothesis;
+    utbState.boxes = [];
+  }
 });
 
 test('a bar too narrow for a first and a last name takes a single one', () => {
@@ -824,6 +878,67 @@ test('picking a pair reading labels both bars; the partner follows a pair pick',
   assert.equal(B.matchPick, null, 'a folded single replaces both halves of a pair pin');
 });
 
+test('a single edit measures newly admitted halves on both sides, including an empty partner', async () => {
+  const { A, B } = pairFixture();
+  const shape = Shaping.widths;
+  const widths = { Nadia: A.w, Marcinkova: B.w, MARCINKOVA: B.w };
+  Shaping.widths = async ({ strings }) => ({ results: strings.map(s => ({ width: widths[s] || 150 })) });
+  globalThis.ocrTestHypothesis = async () => ({ verdict: 'consistent' });
+  try {
+    A.nameSettings.startsWith = 'Z';
+    await calculateAllWidths();
+    assert.deepEqual(pairKeys(A), []);
+    assert.equal(B.widths.Marcinkova, undefined);
+    A.nameSettings.startsWith = '';
+    await calculateWidthsForRedaction(A.id);
+    assert.equal(B.widths.Marcinkova, B.w);
+    assert.equal(B.verdicts.Marcinkova.verdict, 'consistent');
+    assert.deepEqual(pairKeys(A), ['pair:Nadia|Marcinkova']);
+    assert.deepEqual(pairKeys(B), pairKeys(A));
+    A.nameSettings.formats[0].pattern = '{First} {LAST}';
+    ownFormats(A.nameSettings);
+    await calculateWidthsForRedaction(A.id);
+    assert.deepEqual(pairKeys(B), ['pair:Nadia|MARCINKOVA', 'pair:Nadia|Marcinkova']);
+    B.uppercase = true;
+    await calculateWidthsForRedaction(B.id);
+    assert.deepEqual(pairKeys(A), ['pair:Nadia|MARCINKOVA'], 'the partner now writes both spellings identically');
+    assert.deepEqual(pairKeys(B), pairKeys(A));
+    assert.deepEqual([A.labelText, B.labelText], ['Nadia', 'MARCINKOVA']);
+  } finally {
+    Shaping.widths = shape;
+    delete globalThis.ocrTestHypothesis;
+    utbState.boxes = [];
+  }
+});
+
+test('moving a pinned half out of range releases and relabels the former partner', async () => {
+  const shape = Shaping.widths;
+  try {
+    for (const kind of ['row', 'line']) {
+      const { A, B } = pairFixture(kind);
+      const widths = { Nadia: A.w, Marcinkova: B.w };
+      Shaping.widths = async ({ strings }) => ({ results: strings.map(s => ({ width: widths[s] || 150 })) });
+      await calculateAllWidths();
+      setBoxMatch(A.id, 'pair:Nadia|Marcinkova');
+      assert.deepEqual([A.labelText, B.labelText], ['Nadia', 'Marcinkova']);
+      if (kind === 'row') A.x -= 50;
+      else B.y += 80;
+      rmRefreshMovedBars();
+      assert.deepEqual([A.labelText, B.labelText], ['', ''], 'cleared before measuring');
+      await tick();
+      for (const b of [A, B]) {
+        assert.equal(linkFor(b), null);
+        assert.equal(b.matchPick, null);
+        assert.equal(b.labelText, '');
+        assert.deepEqual(pairKeys(b), []);
+      }
+    }
+  } finally {
+    Shaping.widths = shape;
+    utbState.boxes = [];
+  }
+});
+
 test('a pair is judged on both bars: contradicted anywhere is contradicted', async () => {
   const { A, B } = pairFixture('row');
   A.widths.Sarah = 40.0; B.widths.Kellen = 76.1;
@@ -938,7 +1053,7 @@ test('an empty text input can restore a separator inside an optional group until
     rmOnChange({ target: input });
     assert.equal(f.pattern, '{First}[{M}.] {Last}', 'blur leaves the adjacent part alone');
   } finally {
-    clearTimeout(rmUi.timers.settings);
+    cancelSettingsChange(null);
     rmUi.pill = null;
     state.nameSettings = saved;
   }
@@ -1211,6 +1326,69 @@ test('hiding a two-bar reading hides every entry that writes it (a list may hold
 
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 
+test('fast edits on two bars and the defaults each measure their own settings after deselection', async () => {
+  useNames([person(null, 'Bob'), person(null, 'Ada')]);
+  const a = bar({ x: 20, w: 40 }), b = bar({ x: 140, w: 30 });
+  utbState.boxes = [a, b];
+  const saved = state.nameSettings;
+  try {
+    await calculateAllWidths();
+    assert.deepEqual([a.labelText, b.labelText], ['Bob', 'Ada']);
+    utbState.selectedId = null;
+    state.nameSettings = { ...defaultNameSettings(), startsWith: 'A' };
+    nameSettingsChangedSoon();
+    await selectRedaction(a.id);
+    rmOnInput({ target: { id: 'ns-starts-with', value: 'A' } });
+    await selectRedaction(b.id);
+    rmOnInput({ target: { id: 'ns-ends-with', value: 'b' } });
+    utbState.selectedId = null;
+    await tick(300);
+    assert.deepEqual([a.labelText, b.labelText], ['', '']);
+    assert.deepEqual(Object.keys(a.widths), ['Ada']);
+    assert.deepEqual(Object.keys(b.widths), ['Bob']);
+    assert.deepEqual(state.candidates, ['Ada']);
+    assert.equal(_settingsSoon.size, 0);
+  } finally {
+    state.nameSettings = saved;
+    utbState.selectedId = null;
+    utbState.boxes = [];
+  }
+});
+
+test('new OCR letters replace or clear automatic filters and respect explicit edits on either side', async () => {
+  useNames([person(null, 'Bob'), person(null, 'Ada')]);
+  const b = bar({ w: 40 });
+  utbState.boxes = [b];
+  utbState.selectedId = b.id;
+  const refine = async (left, right) => {
+    const remnants = [{ side: 'left', text: left }, { side: 'right', text: right }].filter(r => r.text);
+    PDFHooks.emit('redaction:refined', { boxId: b.id, remnants });
+    await tick();
+  };
+  try {
+    await refine('A', 'a');
+    assert.deepEqual(getBoxCandidates(b), ['Ada']);
+    await refine('B', 'b');
+    assert.equal(b.labelText, 'Bob');
+    assert.deepEqual(getBoxCandidates(b), ['Bob']);
+    await refine('', '');
+    assert.deepEqual(getBoxCandidates(b), ['Bob', 'Ada']);
+    await refine('B', 'b');
+    rmOnInput({ target: { id: 'ns-starts-with', value: '' } });
+    await refine('B', 'a');
+    assert.equal(b.nameSettings.startsWith, '', 'a deliberate clear stays clear');
+    assert.equal(b.nameSettings.endsWith, 'a', 'the other side still follows the reader');
+    rmOnInput({ target: { id: 'ns-ends-with', value: 'da' } });
+    await refine('B', '');
+    assert.equal(b.nameSettings.endsWith, 'da');
+    assert.deepEqual(getBoxCandidates(b), ['Ada']);
+  } finally {
+    cancelSettingsChange(b);
+    utbState.selectedId = null;
+    utbState.boxes = [];
+  }
+});
+
 test('Add Box measures with the selected line style and preserves a zero tolerance', async () => {
   useNames([person(null, 'Ada')]);
   const shape = Shaping.widths, tol = els.tol;
@@ -1442,6 +1620,25 @@ test('a bar whose ink runs to the text column\'s edge bounds no narrower name', 
   assert.equal(fitRange(box).under, Infinity);
   assert.ok(getBoxMatches(box).includes('Woody Allen'), 'a name 23 px short may end anywhere before the margin');
   assert.ok(!getBoxMatches(bar({ w: 140, refineInfo: margin(false) })).includes('Woody Allen'));
+});
+
+test('a styled line and matching bar use that style for both natural and justified spaces', async () => {
+  const style = { fontFamily: 'Tahoma', sizePt: 12, bold: true, italic: true, kerning: false };
+  const natural = 4.6875;
+  globalThis.getNaturalSpaceWidth = async q => q.bold && q.italic ? natural : 5;
+  try {
+    for (const stretch of [0, 3]) {
+      const lineId = `styled-${stretch}`;
+      const b = bar({ ...style, lineId });
+      utbState.boxes = [b, { type: 'embedded', ...style, lineId, baseCharPositions: [{ c: ' ', w: natural + stretch }] }];
+      await settleSpaceWidth(b);
+      assert.equal(b.nativeSpaceWidth, natural);
+      assert.equal(b.spaceWidth, natural + stretch);
+    }
+  } finally {
+    delete globalThis.getNaturalSpaceWidth;
+    utbState.boxes = [];
+  }
 });
 
 test('the space is settled in the bar\'s own face, again when the bar changes, never over the user\'s', async () => {
