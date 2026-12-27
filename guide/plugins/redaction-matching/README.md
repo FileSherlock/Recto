@@ -289,6 +289,11 @@ default — laid `Groff` at f + f, and HarfBuzz's `ff` / `tt` ligatures would
 put such a name half a pixel short of its bar, outside the pen lattice
 (*Lesley Groff* and *Richard Barnett* on the memo).
 
+With **Add Box**, the bar inherits the font, size, bold and italic settings
+of the span nearest the click. This matters on a line with several styles.
+The bar uses the Text panel's width tolerance, including an explicit zero.
+If the control is missing or empty, the tolerance defaults to 3 px.
+
 When a reader has read the bar's row, the optional seam
 **`window.ocrMeasureWidths(box, strings)`** (`ocr_tool`, over the reader's
 glyph set) lays the strings out in the face that actually drew the page, and

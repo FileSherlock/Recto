@@ -1578,10 +1578,11 @@ function penTolerance(box) {
   return Number.isFinite(slack) && box.widthFace ? Math.min(PEN_TOL_PX, slack + PEN_ROUNDING_PX) : PEN_TOL_PX;
 }
 
+const RM_DEFAULT_TOLERANCE_PX = 3;
 /** The tolerance in force: the pens' when the width is pen-exact
  *  (a tighter user field still wins), else the user's pixel field. */
 function effectiveTolerance(box) {
-  const t = box.tolerance ?? 3;
+  const t = box.tolerance ?? RM_DEFAULT_TOLERANCE_PX;
   return penExact(box) ? Math.min(t, penTolerance(box)) : t;
 }
 
@@ -1850,7 +1851,8 @@ function getBoxMatchInfo(box) {
   // into the bar's line: there is no such slip left to make up for (of 1,643
   // hidden texts on such bars two missed, neither vouched for by the page), and
   // names 1.3 px off got in.
-  const field = { over: box.tolerance ?? 3, under: Math.max(box.tolerance ?? 3, range.under) };
+  const tolerance = box.tolerance ?? RM_DEFAULT_TOLERANCE_PX;
+  const field = { over: tolerance, under: Math.max(tolerance, range.under) };
   const near = range.over < field.over
     ? measured.filter(c => !fitsHere(c) && fitsRange(field, widths[c], width)).map(c => entry(c, true))
     : [];
@@ -2126,13 +2128,14 @@ function rmShowBar(id) {
   if ('top' in to || 'left' in to) viewer.scrollTo({ ...to, behavior: 'smooth' });
 }
 
-function createNewRedaction(pageNum, x, y, width, height, lineId = null, lineFont = null, lineSizePt = null) {
+function createNewRedaction(pageNum, x, y, width, height, lineId = null, lineFont = null, lineSizePt = null, lineStyle = null) {
   const normFn = typeof normUtbFont === 'function' ? normUtbFont : (n => n);
   const fontFamily = (lineFont ? normFn(lineFont) : null)
     || document.getElementById('fabric-font-family')?.value
     || 'Times New Roman';
   // the font-size field is in POINTS — no DPI conversion
   const sizePt = lineSizePt || parseFloat(document.getElementById('fabric-font-size')?.value) || 12;
+  const tolerance = parseFloat(els.tol?.value);
   const newBox = utbState.addBox(new UnifiedTextBox({
     type: 'redaction',
     page: pageNum,
@@ -2141,9 +2144,11 @@ function createNewRedaction(pageNum, x, y, width, height, lineId = null, lineFon
     x, y, w: width, h: height,
     fontFamily,
     sizePt,
+    bold: !!lineStyle?.bold,
+    italic: !!lineStyle?.italic,
     kerning: els.kern?.checked ?? true,
     uppercase: caseMode(els.upper?.value),
-    tolerance: parseFloat(els.tol?.value) || 0,
+    tolerance: Number.isFinite(tolerance) ? tolerance : RM_DEFAULT_TOLERANCE_PX,
     widths: {},
     labelText: '',
     manualLabel: false,

@@ -1131,6 +1131,42 @@ test('hiding a two-bar reading hides every entry that writes it (a list may hold
 
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 
+test('Add Box measures with the selected line style and preserves a zero tolerance', async () => {
+  useNames([person(null, 'Ada')]);
+  const shape = Shaping.widths, tol = els.tol;
+  globalThis.UnifiedTextBox = class {
+    constructor(data) { Object.assign(this, data, { id: `manual${++n}` }); }
+  };
+  utbState.addBox = b => { utbState.boxes.push(b); return b; };
+  const measured = [];
+  Shaping.widths = async req => {
+    measured.push([req.family, req.size, req.bold, req.italic]);
+    return shape(req);
+  };
+  try {
+    for (const [style, value, expected] of [
+      [{ bold: true, italic: true }, null, 3],
+      [{ bold: true }, '0', 0],
+      [{ italic: true }, '0.7', .7],
+      [undefined, '', 3],
+    ]) {
+      els.tol = value == null ? null : { value };
+      createNewRedaction(1, 20, 40, 30, 20, 'L1', 'Verdana', 14, style);
+      await tick();
+      const b = utbState.getBox(utbState.selectedId);
+      assert.equal(effectiveTolerance(b), expected);
+      assert.deepEqual(measured.shift(), ['Verdana', 14, !!style?.bold, !!style?.italic]);
+    }
+  } finally {
+    Shaping.widths = shape;
+    els.tol = tol;
+    utbState.selectedId = null;
+    utbState.boxes = [];
+    delete utbState.addBox;
+    delete globalThis.UnifiedTextBox;
+  }
+});
+
 test('a name the shaper gave no width fits no bar, and a shaper that fails says so', async () => {
   // the shaper's 0 for a name it could not measure fitted every bar under the redactor's padding
   useNames([person('Aaron', 'Kwok'), person(null, 'Ada')]);

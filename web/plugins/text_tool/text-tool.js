@@ -23,9 +23,10 @@ window.handleManualAddBox = function (pageNum, x, y) {
 function addBox(pageNum, x, y) {
   // the nearest shown line (unified-text-box.js): its face, style, size and band
   const nearest = utbFindNearestLine(pageNum, { x, y });
+  const style = { bold: !!nearest?.bold, italic: !!nearest?.italic };
   if (typeof createNewRedaction === 'function') {
     createNewRedaction(pageNum, x - 50, nearest ? nearest.y : y - 10, 100, nearest ? nearest.h : 20,
-      nearest ? nearest.lineId : null, nearest?.font, nearest?.sizePt);
+      nearest ? nearest.lineId : null, nearest?.font, nearest?.sizePt, style);
     return;
   }
 
@@ -44,8 +45,7 @@ function addBox(pageNum, x, y) {
     w: nearest ? nearest.w : 100,
     h: nearest ? nearest.h : 20,
     fontFamily: nearest ? nearest.font : defaultFF,
-    bold: !!nearest?.bold,
-    italic: !!nearest?.italic,
+    ...style,
     sizePt: nearest ? nearest.sizePt : defaultSizePt,
   }));
 

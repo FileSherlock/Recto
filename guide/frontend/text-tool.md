@@ -374,7 +374,7 @@ opens it on a tab.
 
 The click itself is caught by the core (`app.js`, a `mousedown` on the viewer), which maps it to document pixel space and, for the add-box tool, calls `handleManualAddBox` behind a `typeof` guard. Text is added with the Artistic and Frame Text tools, which catch their own presses (below).
 
-- `window.handleManualAddBox(pageNum, x, y)`: delegates to `createNewRedaction()` if a plugin supplies it, otherwise creates a `type='redaction'` box directly. Takes the nearest line from `utbFindNearestLine` (`unified-text-box.js`, preferring the most accurate source on that row regardless of whether its overlay is hidden); without one, the font and size new text takes (`newTextFont()`, the Text panel's).
+- `window.handleManualAddBox(pageNum, x, y)` delegates to `createNewRedaction()` if a plugin supplies it, otherwise it creates a `type='redaction'` box directly. Both paths take the font, size and style of the span nearest the click from `utbFindNearestLine`. The hook receives `{ bold, italic }` as the optional ninth argument after the line's size in points. With no nearby line, the tool uses the Text panel's font and size.
 
 ### Artistic and Frame text
 
