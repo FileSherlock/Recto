@@ -358,6 +358,37 @@ test('a bar the PDF itself measures: its edges, its letters, its tolerance; a st
   } finally { delete globalThis.pdfMeasureWidths; }
 });
 
+test('a justified line without a line limit excludes names the reader cannot lay out', async () => {
+  useNames([person(null, 'Ada'), person(null, 'Bob')]);
+  const box = bar({ w: HB.Bob });   // Bob's font advance happens to match the black rectangle
+  box.refineInfo = { ...exactInfo(box), exact: false, left: { kind: 'word' }, right: null };
+  utbState.boxes = [box];
+  globalThis.ocrMeasureWidths = async (b, strings) => ({
+    face: 'times16', rule: 'Word, printed through Adobe Distiller', justified: true, far: 'right',
+    widths: strings.map(s => s === 'Ada' ? b.w + .04 : null),
+  });
+  try {
+    await calculateWidthsForRedaction(box.id);
+    assert.equal(rmGrade(box), 'exact');
+    assert.deepEqual(fitRange(box), { under: .05, over: .05 });
+    assert.deepEqual(getBoxMatches(box), ['Ada']);
+    assert.equal(box.widths.Bob, undefined);
+  } finally { delete globalThis.ocrMeasureWidths; }
+});
+
+test('letter spacing applies to font advances but leaves whole-line offsets unchanged', async () => {
+  const box = bar({ w: 40, sizePt: 12, letterSpacing: .01 });
+  const names = ['Ada', 'Bob'];
+  const widths = [box.w - .04, null];
+  globalThis.ocrMeasureWidths = async () => ({ face: 'calibri102', rule: 'links', widths });
+  try {
+    assert.deepEqual((await measureNames(box, names)).widths, { Ada: widths[0] });
+    globalThis.ocrMeasureWidths = async () => ({ face: 'calibri102', widths });
+    const spacing = 2 * box.letterSpacing * GEO.docPtToPx(box.sizePt);
+    assert.deepEqual((await measureNames(box, names)).widths, { Ada: widths[0] + spacing, Bob: HB.Bob + spacing });
+  } finally { delete globalThis.ocrMeasureWidths; }
+});
+
 test('the Word grid limit is final for both directions, missing glyphs and typed names', async () => {
   useNames([person(null, 'Ada'), person(null, 'Bob'), person('Cy', 'Dee')]);
   const box = bar({ w: 40, letterSpacing: .01, sizePt: 12 });
@@ -1046,6 +1077,130 @@ test('only the newest scoring of a bar writes its verdicts', async () => {
   } finally { delete globalThis.ocrTestHypothesis; }
   const v = Object.values(box.verdicts).map(x => x.verdict);
   assert.ok(v.length && v.every(x => x === 'contradicted'), JSON.stringify(v));
+});
+
+test('undo and redo of a resize measure whole-line offsets against the restored width', async () => {
+  useNames([person(null, 'Ada')]);
+  const box = bar({ w: 120 });
+  utbState.boxes = [box];
+  const measured = [];
+  globalThis.ocrMeasureWidths = async b => {
+    measured.push(b.w);
+    return { face: 'times16', rule: 'links', widths: [b.w + .04] };
+  };
+  try {
+    await calculateWidthsForRedaction(box.id);
+    for (const w of [100, 120]) {
+      box.w = w;
+      updateAllMatchesView(box.id);
+      updateAllMatchesView();
+      await tick();
+      assert.equal(box.widths.Ada, w + .04);
+      assert.deepEqual(getBoxMatches(box), ['Ada']);
+      assert.equal(box.labelText, 'Ada');
+    }
+    assert.deepEqual(measured, [120, 100, 120]);
+  } finally { delete globalThis.ocrMeasureWidths; }
+});
+
+test('live resize previews plain advances and waits for release to measure or score again', async () => {
+  useNames([person(null, 'Bob')]);
+  const box = bar({ w: 40 });
+  utbState.boxes = [box];
+  const measured = [], judged = [];
+  globalThis.ocrMeasureWidths = async b => {
+    measured.push(b.w);
+    return { face: 'times16', widths: [HB.Bob] };
+  };
+  globalThis.ocrTestHypothesis = async b => {
+    judged.push(b.w);
+    return { verdict: 'consistent' };
+  };
+  try {
+    await calculateWidthsForRedaction(box.id);
+    rmResizing = box.id;
+    for (const w of [35, 39]) {
+      box.w = w;
+      updateAllMatchesView(box.id);
+      await tick();
+      assert.equal(box.verdicts, null);
+      assert.equal(box.labelText, w === 35 ? '' : 'Bob');
+    }
+    rmResizing = null;
+    await calculateWidthsForRedaction(box.id);
+    assert.deepEqual(measured, [40, 39]);
+    assert.deepEqual(judged, [40, 39]);
+  } finally {
+    rmResizing = null;
+    delete globalThis.ocrMeasureWidths;
+    delete globalThis.ocrTestHypothesis;
+  }
+});
+
+test('moving a bar drops its old pixel verdict before relabelling, including a grouped drag', async () => {
+  useNames([person(null, 'Bob')]);
+  const box = bar({ x: 20, w: 40 }), other = bar({ x: 100, w: 40 });
+  utbState.boxes = [box, other];
+  const judged = [];
+  globalThis.ocrTestHypothesis = async b => {
+    judged.push([b.x, b.y]);
+    return { verdict: b.x === 30 && !b.y ? 'contradicted' : 'consistent' };
+  };
+  try {
+    await calculateWidthsForRedaction(box.id);
+    await calculateWidthsForRedaction(other.id);
+    assert.equal(box.labelColor, VERDICT_COLOR.consistent);
+    box.x = 30;
+    updateAllMatchesView(box.id);
+    assert.equal(box.verdicts, null);
+    assert.notEqual(box.labelColor, VERDICT_COLOR.consistent);
+    await tick();
+    assert.equal(box.verdicts.Bob.verdict, 'contradicted');
+    assert.equal(box.labelText, '');
+    box.y = other.y = 12;
+    rmRefreshMovedBars();   // text_tool commits a drag without calling updateAllMatchesView
+    await tick();
+    assert.equal(box.labelText, 'Bob');
+    assert.equal(box.labelColor, VERDICT_COLOR.consistent);
+    updateAllMatchesView();
+    await tick();
+    assert.deepEqual(judged, [[20, 0], [100, 0], [30, 0], [30, 12], [100, 12]]);
+  } finally { delete globalThis.ocrTestHypothesis; }
+});
+
+test('widths and verdicts in flight cannot land on a moved bar', async () => {
+  useNames([person(null, 'Ada')]);
+  const box = bar({ w: 100, widths: {} });
+  utbState.boxes = [box];
+  let release;
+  globalThis.ocrMeasureWidths = async b => {
+    const w = b.w;
+    if (w === 100) await new Promise(resolve => { release = resolve; });
+    return { face: 'times16', rule: 'links', widths: [w] };
+  };
+  try {
+    const first = calculateWidthsForRedaction(box.id);
+    await tick();
+    box.w = 120;
+    updateAllMatchesView(box.id);
+    release();
+    await first;
+    assert.equal(box.widths.Ada, undefined, 'the first result arrived before the next measurement started');
+    await tick();
+    assert.equal(box.widths.Ada, 120);
+    globalThis.ocrTestHypothesis = async () => {
+      await new Promise(resolve => { release = resolve; });
+      return { verdict: 'consistent' };
+    };
+    const scoring = scoreMatches(box);
+    box.x++;
+    release();
+    await scoring;
+    assert.equal(box.verdicts, null);
+  } finally {
+    delete globalThis.ocrMeasureWidths;
+    delete globalThis.ocrTestHypothesis;
+  }
 });
 
 test('another document stops a measurement still running: the old bar gets no widths and no label', async () => {

@@ -284,8 +284,9 @@ When a reader has read the bar's row, the optional seam
 **`window.ocrMeasureWidths(box, strings)`** (`ocr_tool`, over the reader's
 glyph set) lays the strings out in the face that actually drew the page, and
 those widths replace the HarfBuzz ones; the width's tooltip names the set
-(`measured in the page's own face (calibri102mid_1024)`). A string the set
-cannot draw keeps its HarfBuzz width. The two agree to the font unit on the
+(`measured in the page's own face (calibri102mid_1024)`). When the reader
+measures plain advances, a string the set cannot draw keeps its HarfBuzz
+width. The two agree to the font unit on the
 memos; they differ where a document was set in another build of the face
 (tol0 LAWS §6).
 
@@ -341,10 +342,11 @@ A name fits when its measured width lies within the bar's **fit range**:
   lays each name into the bar's line, by the rule the page's producer laid it
   with, and a name fits when one start puts every letter on both sides of the
   bar on its pen (`box.widthRule` names the rule; Recto's
-  `guide/plugins/ocr-tool/README.md`, "a bar as a hole in its line"). The width
-  it hands back is the bar's own and how far the name is from fitting, on the
-  scale of this same tolerance — so nothing here changes, and of two names that
-  fit the one with more room to spare is the nearer.
+  `guide/plugins/ocr-tool/README.md`, "a bar as a hole in its line"). Whenever
+  the reader returns a `rule`, each width is the bar's width plus a signed
+  offset. The matcher uses it unchanged, without adding letter spacing, and
+  skips names the reader could not lay out. This holds even when the reader
+  supplies no `lineLimit`.
 
   **When Word saved the PDF on a printer grid**, the reader gives the final
   limit (`widthHow.lineLimit`), 0.10125 pt or 0.135 px at 96 dpi, and twice that
@@ -352,9 +354,7 @@ A name fits when its measured width lies within the bar's **fit range**:
   the panel says). Each width
   is the bar width plus the signed error of the furthest visible letter.
   The matcher adds no rounding or margin allowance. A tighter user field
-  still wins. A name the line cannot measure gets no width. A plain font
-  advance cannot establish a fit. Other producers retain their rounding
-  allowance of 0.05 px.
+  still wins. Other producers retain their rounding allowance of 0.05 px.
   A bar whose names were laid so is judged to the pens (`penExact`) even where
   the refiner's own verdict is not exact because it had to guess what stands
   beside the name — a second space the black asked for, the rest of a word the
@@ -459,9 +459,16 @@ the tester has not judged (yet) is grey — the type's own colour is a green
 too close to "vouched" — and without a tester the label keeps the type's
 colour. Every bar's fits are judged first; the near misses of a bar whose names
 were laid into its line, which can change nothing it shows, are judged after all
-of them, and the page stays usable meanwhile. Only the newest scoring of a bar
-writes its verdicts: one still
-running for the bar's old geometry, finishing later, is dropped. The label sits on the edge the
+of them, and the page stays usable meanwhile.
+
+**Moving or resizing a bar** changes which pixels and neighbouring letters
+the reader sees. The matcher records the page, position and size with each
+measurement and pixel check. It discards late results for the old rectangle
+and checks the new one, including after Undo or Redo. While an edge is being
+dragged, the preview can still compare plain advances with the changing width.
+It drops whole-line offsets and pixel verdicts and measures again on release.
+
+The label sits on the edge the
 refiner knows exactly (`box.labelAlign`, the same kind of seam): a name that
 ends at a comma or a word's pen but starts somewhere after a tab stop is drawn
 ending at the bar's right edge. The seam draws the name where the refiner put
@@ -629,6 +636,8 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
   `utbState` is never labelled.
 - Listens to **`document:source`** (what laid the document's lines): the overview
   is drawn again.
+- Listens to **`utbUndo.onChange`** when available to catch drags that move
+  a bar or a whole line without calling `updateAllMatchesView`.
 - Reads **`box.refineInfo`** (`exact`, `left` / `right`, `blocked`) when a
   refiner wrote it; without one every bar is a raster bar with detector edges.
 - Calls **`window.ocrTestHypothesis`**, **`window.ocrMeasureWidths`** and
