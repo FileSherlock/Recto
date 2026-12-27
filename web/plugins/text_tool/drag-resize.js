@@ -27,6 +27,12 @@
 
   // ── Drag ──────────────────────────────────────────────────────
 
+  // A press that moves less than this on the screen is a click: it selects and
+  // moves nothing. A hand is never quite still, and a box moved a pixel by the
+  // click that selected it is no longer where it was measured. Past it the box
+  // is under the pointer again, and stays with it however far back it goes.
+  const DRAG_START_PX = 4;
+
   function initDrag(downEvent, box, svgEl) {
     downEvent.preventDefault();
     downEvent.stopPropagation();
@@ -40,8 +46,11 @@
     const linkedReds = getLinkedRedactions(box.lineId, box.page);
     const origRedYs = linkedReds.map(b => b.y);
     const step = window.utbUndo?.capture([box, ...lineBoxes, ...linkedReds]);
+    let dragged = false;
 
     function onMove(e) {
+      if (!dragged && Math.hypot(e.clientX - downEvent.clientX, e.clientY - downEvent.clientY) < DRAG_START_PX) return;
+      dragged = true;
       const cur = toSVGPoint(svgEl, e.clientX, e.clientY);
       const dx = cur.x - start.x;
       const dy = cur.y - start.y;
@@ -67,7 +76,7 @@
     function onUp() {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      window.utbUndo?.commit(step, 'move', `move:${box.id}`);
+      if (dragged) window.utbUndo?.commit(step, 'move', `move:${box.id}`);
     }
 
     window.addEventListener('mousemove', onMove);

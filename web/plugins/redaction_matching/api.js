@@ -128,6 +128,7 @@ Object.assign(els, {
 const rmUi = {
   openFormat: null, pill: null, patternOpen: false, nearOpen: false, howOpen: true, allFits: false,
   measuring: new Set(), trySeq: 0, timers: {}, dragged: false,
+  settings: null,   // the settings the Format section was drawn from
   info: { key: null, anchor: null, pinned: false, html: '' },
 };
 
@@ -609,8 +610,8 @@ const rmCoveredLetter = (span, p, bars) => {
 /** What the bar's line shows before and after it, another bar as ■. Read from
  *  the text boxes on its row, a reader's before the PDF's own; a letter under a
  *  bar is hidden text and is never looked at. */
-function barLine(box) {
-  const near = utbState.boxes.filter(b => b.page === box.page && b !== box && sameRow(b, box)), bars = near.filter(b => b.type === 'redaction');
+function barLine(box, boxes = utbState.boxes) {
+  const near = boxes.filter(b => b.page === box.page && b !== box && sameRow(b, box)), bars = near.filter(b => b.type === 'redaction');
   // (a box over several lines stands in none of them)
   if (box.h > 2.2 * emPx(box)) return { before: '', after: '' };
   const type = ['ocr', 'embedded'].find(t => near.some(b => b.type === t && b.baseCharPositions?.length)), middle = box.x + box.w / 2;
@@ -672,7 +673,23 @@ function rmVisibleRuns(span, bars) {
   return runs;
 }
 
+// The text is read again only when something the answer comes from is another: a
+// list, a line or where it stands, or any bar, since moving one changes which
+// letters show. (Every bar measured on its own asks, and a reader that learned
+// something about a page has each of its bars measured so: reading a report of
+// 340 pages took 0.1 s each time.)
+let _surnames = { from: [], says: null };
 function surnameHabit() {
+  const from = state.nameLists.map(l => (l.on ? l.entries : null));
+  for (const b of utbState.boxes) {
+    if (b.type === 'redaction') from.push(b.page, b.x, b.y, b.w, b.h);
+    else if ((b.type === 'ocr' || b.type === 'embedded') && b.text) from.push(b.type, b.page, b.text, b.baseCharPositions, b.x, b.y, b.w, b.h);
+  }
+  if (!_surnames.says || from.length !== _surnames.from.length || from.some((v, i) => v !== _surnames.from[i]))
+    _surnames = { from, says: readSurnames() };
+  return _surnames.says;
+}
+function readSurnames() {
   const shown = utbState.boxes.filter(b => (b.type === 'ocr' || b.type === 'embedded') && b.text);
   const read = new Set(shown.filter(b => b.type === 'ocr').map(b => b.page));
   const bars = new Map();
@@ -742,7 +759,13 @@ const narrowBar = box => exactAnchors(box) && isNarrow(box) && !linkFor(box);
 function narrowHabit() {
   const exact = getRedactionBoxes().filter(exactAnchors);
   if (exact.filter(isNarrow).length < SURNAME_SEEN) return false;
-  const running = exact.filter(b => !linkFor(b) && !barField(barLine(b)));
+  // (each bar looks among its own page's boxes: among all of a report's 16,000 it took 0.2 s)
+  const pages = new Map();
+  for (const b of utbState.boxes) {
+    if (!pages.has(b.page)) pages.set(b.page, []);
+    pages.get(b.page).push(b);
+  }
+  const running = exact.filter(b => !linkFor(b, pages.get(b.page)) && !barField(barLine(b, pages.get(b.page))));
   const n = running.filter(isNarrow).length;
   return n >= SURNAME_SEEN && n * 2 >= running.length;
 }
@@ -777,6 +800,27 @@ function ownFormats(s = getActiveNameSettings()) {
   s.own = true;
   s.field = null;
   s.capitals = false;
+}
+
+/** A change somebody makes to bars in the panel — their formats, their filter, a pin — as
+ *  one step on the host's undo stack (text_tool's utbUndo), like the Text panel's. A
+ *  drag's step puts back every field a bar had, so without steps of their own a format
+ *  set after a drag went with the drag's Undo, and no Redo returned it. The panel's are
+ *  about the one `field` they change — nameSettings or matchPick; the label follows: a
+ *  bar pinned while its page was still being read keeps the edges, the face and the
+ *  letters found since when the pin is undone. Steps with the same `key` collapse while
+ *  they follow each other: a pattern as it is typed is one. */
+function rmStep(label, boxes, field, change, key = null) {
+  const held = boxes.filter(Boolean);
+  for (const b of held) b[field] ??= null;         // (unpinned again is as it was: no step)
+  const step = window.utbUndo?.capture?.(held, [field]);
+  change();
+  if (step) window.utbUndo.commit(step, label, key);
+}
+/** … to the settings the panel edits. The defaults for new bars are no bar's: no step. */
+function rmSettingsStep(label, change, typing = null) {
+  const box = getSelectedRedaction(), s = getActiveNameSettings();
+  rmStep(label, [box], 'nameSettings', () => change(s), typing && box ? `${typing}:${box.id}` : null);
 }
 
 /** The settings the panel edits: the selected bar's, else the template. */
@@ -1195,10 +1239,13 @@ function nameSettingsChangedSoon() {
 
 /** The active formats and spellings go to every bar, and to new ones. */
 function applyNameFormatToAll() {
-  const src = getActiveNameSettings();
-  ownFormats(src);
-  Object.assign(completeNameSettings(state.nameSettings), nameFormatCopy(src));
-  for (const box of getRedactionBoxes()) Object.assign(ensureBoxNameSettings(box), nameFormatCopy(src));
+  const src = getActiveNameSettings(), bars = getRedactionBoxes();
+  bars.forEach(ensureBoxNameSettings);
+  rmStep('formats of all bars', bars, 'nameSettings', () => {
+    ownFormats(src);
+    Object.assign(completeNameSettings(state.nameSettings), nameFormatCopy(src));
+    for (const box of bars) Object.assign(box.nameSettings, nameFormatCopy(src));
+  });
   rebuildTemplateUnion();
   rmRenderFormat();
   calculateAllWidths();
@@ -1276,16 +1323,21 @@ const JUSTIFY_SPACE_TOL_FLOOR_PX = 0.5;
 // space the user set by hand stays. And the space between a name's words is
 // the bar's face's: a bold bar on a regular line takes the bold face's own
 // advance, plus whatever justification added to the line's (Verdana's bold
-// space is 5.469 px where the regular is 5.625).
-const _settledSpace = new WeakMap();   // bar → { key, w }: the space this plugin set, and for what
+// space is 5.469 px where the regular is 5.625). And a bar somebody put back to
+// the font's own space (the Text panel's "Font's") after it was settled keeps
+// that: it was settled again at once, and the box could not be ticked.
+const _settledSpace = new WeakMap();   // bar → { key, w, font }: the space this plugin set, for what, and whether the font's was chosen since
 const spaceKey = box => `${box.lineId}|${box.fontFamily}|${!!box.bold}|${!!box.italic}|${box.sizePt}|${!!box.kerning}`;
 // `stale`: the caller's "this measurement is no longer wanted" — another
 // document opened meanwhile: nothing is written, nothing drawn.
 async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
   if (!box.lineId) return;
+  const mine = _settledSpace.get(box);
   if (box.spaceWidth != null && box.defaultSpaceWidth === false) {
-    const mine = _settledSpace.get(box);
     if (!mine || mine.w !== box.spaceWidth || mine.key === spaceKey(box)) return;   // the user's, or still right
+  } else if (mine && (mine.font || mine.key === spaceKey(box))) {
+    mine.font = true;
+    return;
   }
   const lineSpans = utbState.boxes.filter(b => b.lineId === box.lineId && b.type === 'embedded' && b.baseCharPositions);
   const detected = lineSpans
@@ -1359,8 +1411,9 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms where every name has to be shaped
 async function measureNames(box, strings) {
   const widths = {};
-  let face = null, rule = null, how = null, loosePens = false, open = null, openSide = null, pitch = 0, error = null, shaped = null, unshaped = 0;
-  if (!strings.length) return { widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped };
+  const lacking = new Set();   // the names that got no width: a letter the face does not have, or a line they cannot be laid into
+  let face = null, rule = null, how = null, loosePens = false, open = null, openSide = null, pitch = 0, error = null, shaped = null;
+  if (!strings.length) return { widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped: 0 };
   const given = typeof pdfMeasureWidths === 'function' ? pdfMeasureWidths(box, strings.map(c => caseName(box, c))) : null;
   if (given) {
     strings.forEach((c, i) => { if (given.widths[i] > 0) widths[c] = given.widths[i]; });
@@ -1394,7 +1447,7 @@ async function measureNames(box, strings) {
       part.forEach((c, i) => {
         const r = data?.results?.[i], w = r?.width;
         if (r?.error) error ||= String(r.error);
-        else if (r?.missing?.length) unshaped++;
+        else if (r?.missing?.length) lacking.add(c);
         else if (Number.isFinite(w) && w > 0) widths[c] = spaced(c, w);
       });
     }
@@ -1410,10 +1463,13 @@ async function measureNames(box, strings) {
         // Only plain advances take letter spacing or a HarfBuzz fallback.
         rule = r.rule || null;
         strings.forEach((c, i) => {
-          if (rule) {
-            if (Number.isFinite(r.widths[i])) widths[c] = r.widths[i];
-            else delete widths[c];
-          } else if (r.widths[i] != null) widths[c] = spaced(c, r.widths[i]);
+          if (rule ? Number.isFinite(r.widths[i]) : r.widths[i] != null) {
+            widths[c] = rule ? r.widths[i] : spaced(c, r.widths[i]);
+            lacking.delete(c);
+          } else if (rule) {
+            delete widths[c];
+            lacking.add(c);
+          }
         });
         face = r.face || null;
         // a page whose letters stand a little off the font's own widths: the reader says so (a printer's grid moved them, by the look of it)
@@ -1439,7 +1495,7 @@ async function measureNames(box, strings) {
     }
   }
   if (Object.keys(widths).length) error = null;   // what was measured counts; a failure is the case of none
-  return { widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped };
+  return { widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped: lacking.size };
 }
 
 // A typed name is tried separately. Use the evidence returned by that call,
@@ -1622,6 +1678,9 @@ function rmBarWidth(box) {
   const right = rmDetachedEdge(box, 'right') ? box.ink.x1 : box.x + box.w;
   return right > left ? right - left : box.w;
 }
+/** Is the refiner's word still about this bar? Not once somebody moved or resized
+ *  it: its edges are where they put them, whatever stood beside the old ones. */
+const rmRefinedHere = box => !!box.refineInfo && box.refineInfo.x === box.x && box.refineInfo.w === box.w;
 /** Are both of the bar's edges a refiner's pens, with nothing left to guess?
  *  Set on box.refineInfo; a bar moved or resized since is no longer exact. */
 function exactAnchors(box) {
@@ -1706,10 +1765,14 @@ function fitRange(box) {
   const tol = effectiveTolerance(box);
   const i = box.refineInfo;
   if (box.widthRule && (box.widthHow?.far || box.widthHow?.lineLimit != null) && penExact(box)) return { over: tol, under: tol };
-  if (i?.margin?.left || i?.margin?.right) return { over: tol, under: Infinity };
+  // An edge set by hand is a fixed point, and so is the one it was set against.
+  // (The margin of the old verdict let every narrower name in: a bar whose right
+  // edge had just been put in place fitted 4,564 of 4,603, and wrote one.)
+  if (i && !rmRefinedHere(box)) return { over: tol, under: tol };
   const left = rmAnchor(box, 'left'), right = rmAnchor(box, 'right');
   if (left && right) return { over: tol, under: tol };
   const over = left !== right ? Math.min(tol, INK_OVER_PX) : tol;
+  if (i?.margin?.left || i?.margin?.right) return { over, under: Infinity };
   const seen = seenPadding();
   const pad = Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box), seen == null ? Infinity : seen + PAD_SEEN_MARGIN_PX);
   return { over, under: Math.max(over, pad) };
@@ -1763,9 +1826,9 @@ const barSide = (b, side) => !!b.refineInfo && !b.refineInfo[side] && !!b.refine
 /** The bar this one forms a name with — { other, role, kind } or null.
  *  `role` is this bar's place in reading order ('first' | 'last'); `kind` is
  *  'row' (a space apart) or 'line' (split over a line break). */
-function linkFor(box) {
+function linkFor(box, boxes = getRedactionBoxes()) {
   if (!box.refineInfo) return null;
-  const bars = getRedactionBoxes().filter(b => b.id !== box.id && b.page === box.page && b.refineInfo);
+  const bars = boxes.filter(b => b.type === 'redaction' && b.id !== box.id && b.page === box.page && b.refineInfo);
   const maxGap = LINK_ROW_GAP_EM * emPx(box);
   if (barSide(box, 'right')) {
     const right = bars.filter(b => sameRow(box, b) && b.x >= box.x + box.w - 2.5).sort((p, q) => p.x - q.x)[0];
@@ -1937,8 +2000,8 @@ function getBoxMatchInfo(box) {
   const near = range.over < field.over
     ? measured.filter(c => !fitsHere(c) && fitsRange(field, widths[c], width)).map(c => entry(c, true))
     : [];
-  const rank = e => VERDICT_RANK[entryVerdict(box, e)] ?? 1;
-  const mine = e => (unreadPage(box) && isOwnName(box, e) ? 0 : 1);   // the user's names before strangers of the same width
+  const rank = e => VERDICT_RANK[entryVerdict(box, e)] ?? 1, unread = unreadPage(box);
+  const mine = e => (unread && isOwnName(box, e) ? 0 : 1);   // the user's names before strangers of the same width
   const best = (x, y) => (rank(x) - rank(y))
     || (mine(x) - mine(y))
     || ((x.kind === 'pair' ? 0 : 1) - (y.kind === 'pair' ? 0 : 1))
@@ -2027,19 +2090,22 @@ function shownMatch(box, entries, near) {
 function setBoxMatch(boxId, key) {
   const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction') return;
-  const was = box.matchPick;
-  box.matchPick = key || null;
-  const entry = key ? getBoxMatchInfo(box).entries.find(e => e.key === key) : null;
-  let other = entry?.kind === 'pair' ? utbState.getBox(entry.partnerId) : null;
-  if (other) other.matchPick = key;
-  else {
-    // Unpinning a pair or replacing it with a single name releases both halves.
-    const o = linkFor(box)?.other;
-    const pick = was || o?.matchPick;
-    if (o && pick?.startsWith('pair:') && o.matchPick === pick) { o.matchPick = null; other = o; }
-  }
-  labelBar(box);
-  if (other) labelBar(other);
+  const linked = linkFor(box)?.other;
+  // (stepping through the names with [ and ] is one step to undo)
+  rmStep('pinned name', [box, linked], 'matchPick', () => {
+    const was = box.matchPick;
+    box.matchPick = key || null;
+    const entry = key ? getBoxMatchInfo(box).entries.find(e => e.key === key) : null;
+    let other = entry?.kind === 'pair' ? linked : null;
+    if (other) other.matchPick = key;
+    else {
+      // Unpinning a pair or replacing it with a single name releases both halves.
+      const pick = was || linked?.matchPick;
+      if (pick?.startsWith('pair:') && linked?.matchPick === pick) { linked.matchPick = null; other = linked; }
+    }
+    labelBar(box);
+    if (other) labelBar(other);
+  }, `pin:${box.id}`);
   rmRenderBar();
 }
 
@@ -2047,10 +2113,14 @@ function setBoxMatch(boxId, key) {
 function cycleBoxMatch(delta, boxId = typeof utbState !== 'undefined' ? utbState.selectedId : null) {
   const box = boxId ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction') return;
-  const { entries, near } = getBoxMatchInfo(box);
-  const { index } = shownMatch(box, entries, near);
-  if (!entries.length || (entries.length === 1 && index === 0)) return;
-  const start = index < 0 && delta < 0 ? 0 : index;
+  const { entries, near, loose } = getBoxMatchInfo(box);
+  if (!entries.length) return;
+  const { index, entry } = shownMatch(box, entries, near);
+  // Where no reading of the list is on the bar, the first step writes the best
+  // one (backwards, the last). It went to the second, and to none of one.
+  const at = index >= 0 && isWritten(box, entry, loose, entries) ? index : -1;
+  if (at === 0 && entries.length === 1) return;
+  const start = at < 0 && delta < 0 ? 0 : at;
   setBoxMatch(boxId, entries[(start + delta + entries.length) % entries.length].key);
 }
 
@@ -2078,6 +2148,10 @@ const VERDICT_COLOR = { consistent: '#3ddc84', 'no-evidence': '#fdd663', contrad
 // the type's own colour is a green too close to "the page vouched".
 const UNJUDGED_COLOR = '#dadce0';
 
+/** Is a reading pinned on a bar? A pair's pin on either bar is both bars'. */
+const isPinned = (box, e) => box.matchPick === e.key
+  || (e.kind === 'pair' && !box.matchPick && utbState.getBox(e.partnerId)?.matchPick === e.key);
+
 /** Is a bar's shown reading written on the page? A near miss is no fit, and one
  *  the page's pixels speak against is nobody's claim: both stay in the panel,
  *  and are written only when the user pins them. So does a name from a shipped
@@ -2085,13 +2159,20 @@ const UNJUDGED_COLOR = '#dadce0';
  *  shows no pixel of the text): that a stranger's name is as wide as the bar is
  *  no reason to write it into somebody's letter. A name of the user's own is
  *  written. */
-const unreadPage = box => box.refineInfo?.source === 'pdf' || box.refineInfo?.source === 'embedded';
+function unreadPage(box) {
+  const source = box.refineInfo?.source;
+  if (source || typeof utbState === 'undefined') return source === 'pdf' || source === 'embedded';
+  // A bar just drawn by hand has no refiner's word yet: the page has text of its
+  // own and no line of a reader's. (It took a stranger's name for its first 100 px.)
+  const page = utbState.boxes.filter(b => b.page === box.page);
+  return page.some(b => b.type === 'embedded') && !page.some(b => b.type === 'ocr');
+}
 const isOwnName = (box, e) => readingOrigins(box, e).some(o => o?.list === YOUR_NAMES);
 // Even a unique width can belong to somebody else if the true spelling
 // is absent from the list. Require pixel support on a Word grid and when
 // a printer moved the letters but the line could not be laid again.
 const printerFallback = box => box.widthLoosePens && !box.widthRule;
-const isWritten = (box, e, loose, entries) => box.matchPick === e.key
+const isWritten = (box, e, loose, entries) => isPinned(box, e)
   || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e))
     && ((box.widthHow?.lineLimit == null && !printerFallback(box) && rmWidthKnown(box)) || isLastLeft(box, e, entries)));
 // Where a bar's width is not known, letters that show at its edge may still be
@@ -2111,10 +2192,10 @@ function rmTrackPartner(box, other) {
   else _labelPartner.delete(box);
   if (!previous) return;
   if (box.matchPick?.startsWith('pair:')) box.matchPick = null;
-  if (_labelPartner.get(previous) !== box) return;
+  // (a deleted bar keeps its pin: Undo brings it back, and the pair with it)
+  if (!rmLive(previous) || _labelPartner.get(previous) !== box) return;
   _labelPartner.delete(previous);
   if (previous.matchPick?.startsWith('pair:')) previous.matchPick = null;
-  if (!rmLive(previous)) return;
   labelBar(previous);
   if (_measuredKey.get(previous) !== rmWidthsKey(previous)) rmMeasureSoon(previous.id);
 }
@@ -2195,6 +2276,13 @@ function updateAllMatchesView(onlyId = null) {
 function rmRefreshMovedBars() {
   for (const box of getRedactionBoxes()) if (rmMoved(box)) updateAllMatchesView(box.id);
 }
+// An undone format or filter is another object on the bar: the sections that
+// edit it are drawn from that one. (Not on a step of the panel's own, which
+// changes the object in place — the field typed in would lose the caret.)
+function rmOnUndoStack() {
+  rmRefreshMovedBars();
+  if (rmUi.settings && rmUi.settings !== getActiveNameSettings()) syncNameSettingsUI();
+}
 
 // ── Selection and new bars ──────────────────────────────────
 
@@ -2210,7 +2298,9 @@ async function selectRedaction(boxId) {
   if (els.upper) els.upper.value = caseValue(box.uppercase);
   if (typeof selectBoxInSVG === 'function') selectBoxInSVG(box.id);
   if (typeof syncToolbarToBox === 'function') syncToolbarToBox(box);
-  rmShowBar(box.id);
+  // (a bar held down on the page waits for the release: until then the page stays still)
+  if (rmHeld?.id === box.id) rmHeld.show = true;
+  else rmShowBar(box.id);
   rmUi.allFits = false;
   rmUi.pill = null;   // another bar's formats: the pill selected was one of the last bar's
   labelBar(box);
@@ -2278,8 +2368,14 @@ function rmRenderPanel() {
   rmRenderNames();
 }
 
-// Recto's text_tool calls these by name — after a drag, a deselect, an undo.
+// Recto's text_tool calls these by name — after a drag, a deselect, a delete, an undo.
 function renderCandidates() {
+  // A bar whose other half was deleted gives up the pair's pin and its half of
+  // the name, which stayed on the page until the bar was next selected.
+  for (const box of getRedactionBoxes()) {
+    const other = _labelPartner.get(box);
+    if (other && !rmLive(other)) updateAllMatchesView(box.id);
+  }
   rmRenderBar();
   rmRenderTry();
 }
@@ -2339,7 +2435,7 @@ function rmTolChip(box) {
       : "Both edges come from the reader's ¼-px pens: the width is exact to the lattice.";
     return `<span class="rm-chip is-pens" title="${escAttr(why)}">±${+tol.toFixed(2)} px · pens</span>`;
   }
-  const ri = box.refineInfo;
+  const ri = rmRefinedHere(box) ? box.refineInfo : null;   // (what bounded the bar before it was moved bounds it no more)
   const ink = ['left', 'right'].filter(s => ri?.[s]?.kind === 'ink');
   const margin = ['left', 'right'].filter(s => ri?.margin?.[s]);
   const known = rmWidthKnown(box), why = [known ? 'Edges from the raster: the Tolerance in Settings applies.' : 'How wide the black is, not the text under it: a width needs two fixed points.'];
@@ -2573,7 +2669,7 @@ function rmInfoFitHtml(box, e, loose) {
 
 function rmFitRow(box, e, { shown, tagged }) {
   const v = entryVerdict(box, e);
-  const pinned = box.matchPick === e.key || (e.kind === 'pair' && utbState.getBox(e.partnerId)?.matchPick === e.key);
+  const pinned = isPinned(box, e);
   const w = box.widths?.[e.name];
   const name = escAttr(caseName(box, e.name));
   const partner = e.kind === 'pair' ? escAttr(caseName(utbState.getBox(e.partnerId), e.partnerName)) : '';
@@ -2651,7 +2747,10 @@ function rmRenderBar() {
       <summary>${misses.length} near ${misses.length === 1 ? 'miss' : 'misses'}</summary>
       <ol class="rm-fits">${misses.map(e => rmFitRow(box, e, { shown: written && e === first, tagged: false })).join('')}</ol>
     </details>` : '';
-  const lacking = box.unshaped ? `<p class="rm-note">${rmNumber(box.unshaped)} ${box.unshaped === 1 ? 'name has' : 'names have'} characters ${escAttr(box.shapedFace?.family || 'the face')} cannot draw: not compared.</p>` : '';
+  const one = box.unshaped === 1;
+  const lacking = !box.unshaped ? '' : `<p class="rm-note">${rmNumber(box.unshaped)} ${box.widthRule
+    ? `${one ? 'name' : 'names'} could not be laid into this line with the page's own letters`
+    : `${one ? 'name has' : 'names have'} characters ${escAttr(box.shapedFace?.family || 'the face')} cannot draw`}: not compared.</p>`;
   host.innerHTML = `${head}${rmHowHtml(box)}${linkNote}${body}${lacking}${nearHtml}`;
   rmInfoReanchor();
 }
@@ -2980,11 +3079,12 @@ function rmPaletteHtml() {
   return `<div class="rm-palette" role="group" aria-label="Add to the format">${RM_PALETTE.map(([what, label, kind]) => `<button type="button" class="rm-pal is-${kind}" data-act="pal-add" data-add="${what}" data-paldrag title="Add ${escAttr(what === 'text' ? 'text' : label)} — click, or drag it into place">${rmIcon('add')}${escAttr(label)}</button>`).join('')}</div>`;
 }
 
-// The names a format makes for the active settings (its filter too), and
+// The names a format makes for the active settings (its filter too), counted as
+// the bar writes them (in its letter case, two spellings may be one name), and
 // some of them.
 function rmFormatEg(f, parsed, s) {
   if (parsed.error) return `<span class="is-warn">${escAttr(parsed.error)}</span>`;
-  const n = makeNames({ ...s, formats: [{ ...f, on: true }] }).size;
+  const n = makeNames({ ...s, formats: [{ ...f, on: true }] }, getSelectedRedaction()).size;
   const eg = rmSampleNames(parsed, 3);
   const count = n
     ? `<span${n > RM_MANY_NAMES ? ' class="is-warn" title="Every name is measured against the bar: this many takes a while"' : ''}>${rmNumber(n)} ${n === 1 ? 'name' : 'names'}</span>`
@@ -3028,6 +3128,7 @@ function rmFormatRow(f, s) {
 
 /** The Format section: the active settings' formats, one open in the editor. */
 function rmRenderFormat() {
+  rmUi.settings = getActiveNameSettings();
   rmRenderFormatSummary();
   const host = document.getElementById('rm-format');
   if (!host) return;
@@ -3102,8 +3203,7 @@ function rmEditTree(el, edit) {
   if (!tree) return;
   const copy = structuredClone(tree);
   const sel = edit(copy);
-  f.pattern = patternOfNameTree(copy);
-  ownFormats();
+  rmSettingsStep('name format', s => { f.pattern = patternOfNameTree(copy); ownFormats(s); });
   if (sel !== undefined) rmUi.pill = sel ? sel.join('.') : null;
   rmRenderFormat();
   nameSettingsChanged();
@@ -3145,8 +3245,7 @@ function rmTypePattern(input) {
   const err = li.querySelector('.rm-err');
   if (err) err.textContent = parsed.error || '';
   if (parsed.error) return;
-  f.pattern = input.value;
-  ownFormats();
+  rmSettingsStep('name format', s => { f.pattern = input.value; ownFormats(s); }, `pattern:${f.id}`);
   rmUi.pill = null;   // the pills are other nodes now
   const pilled = li.querySelector('.rm-pilled');
   if (pilled) pilled.innerHTML = rmPillEditor(f);
@@ -3171,8 +3270,7 @@ function rmTypeText(input) {
   if (input.value) x.s = input.value;
   else nameTreeRemove(copy, path);
   rmUi.pill = input.value ? p : null;
-  f.pattern = patternOfNameTree(copy);
-  ownFormats();
+  rmSettingsStep('name format', s => { f.pattern = patternOfNameTree(copy); ownFormats(s); }, `pattern:${f.id}`);
   rmRefreshFormat(li, f);
   nameSettingsChangedSoon();
 }
@@ -3383,25 +3481,33 @@ window.PDFHooks?.on('sidepanel:shown', ({ id } = {}) => {
   if (panel && id !== panel.id && !panel.classList.contains('hidden')) rmSetPanelOpen(false, { announce: false });
 });
 // A bar pressed on the page brings its names up: the panel is shown, from
-// whichever panel was showing. On release, not on the press: a panel that opens
-// moves the page, and the bar would be dragged along under the pointer. A bar
-// chosen in another panel's list leaves that panel where it is, and with a tool
-// in hand a press on the page is the tool's.
-let rmPressedBar = null, rmResizing = null;
+// whichever panel was showing, and a bar partly out of view comes into it. On
+// release, not on the press: either one moves the page, and the bar would be
+// dragged along under the pointer (a click on a bar half out of view took it,
+// and the whole line it stands on, 190 px down the page). A bar that was dragged
+// stays as it was put: the page does not go after it. A bar chosen in another
+// panel's list leaves that panel where it is, and with a tool in hand a press on
+// the page is the tool's.
+let rmHeld = null, rmResizing = null;   // rmHeld: the bar under a pressed button — { id, at: where it stood, opens, show }
 document.addEventListener('mousedown', e => {
-  const id = e.target.closest?.('svg.text-layer .utb-group')?.dataset.id;
+  const id = e.target.closest?.('svg.text-layer .utb-group')?.dataset.id, box = id ? utbState.getBox(id) : null;
   rmResizing = e.target.classList?.contains('utb-edge') ? id : null;
-  rmPressedBar = e.button === 0 && !state.activeTool && id && utbState.getBox(id)?.type === 'redaction' ? id : null;
+  rmHeld = box?.type !== 'redaction' ? null
+    : { id, at: rmGeometry(box), opens: e.button === 0 && !state.activeTool, show: false };
 }, true);
 document.addEventListener('mouseup', () => {
-  const id = rmPressedBar;
-  rmPressedBar = rmResizing = null;
-  if (!id || !els.namesPanel?.classList.contains('hidden')) return;
+  const held = rmHeld;
+  rmHeld = rmResizing = null;
+  const opens = !!held?.opens && !!els.namesPanel?.classList.contains('hidden');
+  if (!opens && !held?.show) return;
   setTimeout(() => {                                       // after the release's own handlers
-    if (utbState.selectedId !== id) return;
-    rmSetPanelOpen(true);
-    rmRenderPanel();
-    rmShowBar(id);
+    const box = utbState.getBox(held.id);
+    if (!box || utbState.selectedId !== held.id) return;
+    if (opens) {
+      rmSetPanelOpen(true);
+      rmRenderPanel();
+    }
+    if (opens || rmGeometry(box) === held.at) rmShowBar(held.id);
   }, 0);
 }, true);
 // As the user left it — at load, so a panel of a later plugin sees whether
@@ -3443,7 +3549,6 @@ function rmOnClick(e) {
     if (row && box) setBoxMatch(box.id, row.classList.contains('is-pinned') ? null : row.dataset.key);
     return;
   }
-  const s = getActiveNameSettings();
   switch (act) {
     case 'close': rmSetPanelOpen(false); break;
     case 'add-names': rmAddTypedNames(); break;
@@ -3469,8 +3574,7 @@ function rmOnClick(e) {
     case 'fmt-remove': {
       const f = rmFormatOf(t);
       if (!f) break;
-      s.formats = s.formats.filter(x => x !== f);
-      ownFormats(s);
+      rmSettingsStep('name format', s => { s.formats = s.formats.filter(x => x !== f); ownFormats(s); });
       rmRenderFormat();
       nameSettingsChanged();
       break;
@@ -3527,28 +3631,26 @@ function rmOnChange(e) {
   const t = e.target;
   const act = t.dataset?.act;
   if (!act) return;
-  const s = getActiveNameSettings();
   switch (act) {
     case 'fmt-on': {
       const f = rmFormatOf(t);
-      if (f) { f.on = t.checked; ownFormats(s); }
+      if (f) rmSettingsStep('name format', s => { f.on = t.checked; ownFormats(s); });
       t.closest('.rm-format')?.classList.toggle('is-off', !t.checked);
       nameSettingsChanged();
       break;
     }
     case 'fmt-add': {
       if (!t.value) break;
-      const f = { id: rmNextFormatId(s), pattern: t.value, on: true };
-      s.formats.push(f);
-      ownFormats(s);
+      const f = { id: rmNextFormatId(getActiveNameSettings()), pattern: t.value, on: true };
+      rmSettingsStep('name format', s => { s.formats.push(f); ownFormats(s); });
       rmUi.openFormat = f.id;
       rmUi.pill = null;
       rmRenderFormat();
       nameSettingsChanged();
       break;
     }
-    case 'alias-first': s.aliases.first = t.checked; nameSettingsChanged(); break;
-    case 'alias-last': s.aliases.last = t.checked; nameSettingsChanged(); break;
+    case 'alias-first': rmSettingsStep('spellings', s => { s.aliases.first = t.checked; }); nameSettingsChanged(); break;
+    case 'alias-last': rmSettingsStep('spellings', s => { s.aliases.last = t.checked; }); nameSettingsChanged(); break;
     // the pill editor
     case 'alt-field':
       rmEditPill(t, x => {
@@ -3569,9 +3671,8 @@ function rmOnChange(e) {
       if (!t.value) rmRenderFormat();
       break;
     case 'gender': {
-      const box = getSelectedRedaction();
-      if (!box) break;
-      ensureBoxNameSettings(box).gender[t.dataset.g] = t.checked;
+      if (!getSelectedRedaction()) break;
+      rmSettingsStep('name filter', s => { s.gender[t.dataset.g] = t.checked; });
       rmRenderFilterSummary();
       nameSettingsChanged();
       break;
@@ -3589,12 +3690,9 @@ function rmOnInput(e) {
   if (t.dataset?.act === 'ed-pattern') { rmTypePattern(t); return; }
   if (t.dataset?.act === 'text-input') { rmTypeText(t); return; }
   if (t.id === 'ns-starts-with' || t.id === 'ns-ends-with') {
-    const box = getSelectedRedaction();
-    if (!box) return;
-    const s = ensureBoxNameSettings(box);
+    if (!getSelectedRedaction()) return;
     const which = t.id === 'ns-starts-with' ? 'startsWith' : 'endsWith';
-    s[which] = t.value.trim();
-    s[`${which}Auto`] = false;
+    rmSettingsStep('name filter', s => { s[which] = t.value.trim(); s[`${which}Auto`] = false; }, which);
     rmRenderFilterSummary();
     nameSettingsChangedSoon();
     return;
@@ -3696,7 +3794,7 @@ function rmWirePanel() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  window.utbUndo?.onChange?.(rmRefreshMovedBars);
+  window.utbUndo?.onChange?.(rmOnUndoStack);
   rmWirePanel();
   rmRenderPanel();
   loadNameLists();

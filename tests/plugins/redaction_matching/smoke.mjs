@@ -1,6 +1,6 @@
 // A bar pressed on the page brings its names up, in the real app: from a closed
 // panel and from another panel, and without the bar being dragged along when the
-// opening panel moves the page.
+// opening panel moves the page, or when the page goes to a bar half out of view.
 export async function exercise(page, doc, note) {
   if (doc.name !== 'startup') return;
   const bar = () => page.evaluate(() => {
@@ -25,9 +25,48 @@ export async function exercise(page, doc, note) {
     await new Promise(done => setTimeout(done, 400));
     const now = await shown(was.id), is = await bar();
     if (!now.open || now.text || !now.selected) throw new Error(`${from}: pressing a bar shows its names: ${JSON.stringify(now)}`);
-    if (Math.abs(is.x - was.x) > 2 || is.w !== was.w || Math.abs(is.y - was.y) > 2) throw new Error(`${from}: the bar moved: ${JSON.stringify([was, is])}`);
+    if (is.x !== was.x || is.w !== was.w || is.y !== was.y) throw new Error(`${from}: the click moved the bar: ${JSON.stringify([was, is])}`);
   }
   note.push('a bar pressed opens its names');
+  // The viewer goes to a bar cut by its edge on the release of a click, never under
+  // the held button: a drag took the bar and its whole line along with the page.
+  const cut = await page.evaluate(() => {
+    const v = els.viewerContainer, view = v.getBoundingClientRect();
+    utbState.selectedId = null; deselectAllInSVG();
+    for (const b of getRedactionBoxes().filter(b => b.page === state.currentPage)) for (const edge of ['bottom', 'top']) {
+      const g = document.querySelector(`.utb-group[data-id="${b.id}"] .utb-bbox`), r0 = g.getBoundingClientRect();
+      v.scrollTop += (r0.top + r0.bottom) / 2 - view[edge];
+      const r = g.getBoundingClientRect(), at = [(r.left + r.right) / 2, edge === 'bottom' ? (r.top + view.bottom) / 2 : (r.bottom + view.top) / 2];
+      if (r.top < view[edge] - 3 && r.bottom > view[edge] + 3 && document.elementFromPoint(...at)?.closest('.utb-group')?.dataset.id === b.id) return { id: b.id, at };
+    }
+    return null;
+  });
+  if (!cut) throw new Error('no bar of the page can be scrolled half out of view');
+  const now = () => page.evaluate(id => {
+    const b = utbState.getBox(id), r = document.querySelector(`.utb-group[data-id="${id}"] .utb-bbox`).getBoundingClientRect(), view = els.viewerContainer.getBoundingClientRect();
+    return { x: b.x, line: JSON.stringify(utbState.boxes.filter(o => o === b || (b.lineId && o.lineId === b.lineId && o.page === b.page)).map(o => [o.y, o === b || o.x])),
+      scroll: els.viewerContainer.scrollTop, whole: r.top >= view.top && r.bottom <= view.bottom };
+  }, cut.id);
+  const press = async dx => {
+    await page.mouse.move(...cut.at);
+    await page.mouse.down();
+    await new Promise(done => setTimeout(done, 200));     // long enough for a page that scrolls to have moved
+    await page.mouse.move(cut.at[0] + dx, cut.at[1]);
+    await page.mouse.up();
+    await new Promise(done => setTimeout(done, 700));     // … and to have come to rest
+  };
+  const was = await now();
+  if (was.whole) throw new Error('the bar is not cut by the edge');
+  await press(12);
+  const dragged = await now();
+  if (Math.abs(dragged.x - was.x - 12) > 0.01 || dragged.line !== was.line || dragged.scroll !== was.scroll)
+    throw new Error(`a bar half out of view, dragged 12 px sideways, went with the page: ${JSON.stringify([was, dragged])}`);
+  await page.evaluate(() => utbUndo.undo());
+  await press(1);
+  const clicked = await now();
+  if (clicked.x !== was.x || clicked.line !== was.line) throw new Error(`the click moved a bar half out of view: ${JSON.stringify([was, clicked])}`);
+  if (!clicked.whole) throw new Error('a bar half out of view was not brought into it');
+  note.push('one half out of view follows the pointer, not the page');
   // Exercise the host's actual HarfBuzz space measurement. Tahoma Bold's
   // space differs from regular by more than a pen-exact bar allows.
   await page.evaluate(async () => {

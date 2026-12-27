@@ -20,11 +20,12 @@ if (!fs.existsSync(path.join(root, 'api.js'))) { console.log('# skip: redaction_
 
 // ── Viewer globals (api.js touches these at load) ──────────
 globalThis.window = globalThis;
+const listeners = {};                  // what the page's own events reach, by type
 globalThis.document = {
   getElementById: () => null,          // no panel: every render bails out
   querySelector: () => null,
   querySelectorAll: () => [],
-  addEventListener() {},
+  addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
   fonts: { ready: Promise.resolve() },
 };
 globalThis.state = {};
@@ -865,11 +866,15 @@ test('picking a pair reading labels both bars; the partner follows a pair pick',
   // A pick on one bar alone (no pick on the other) still couples them.
   B.matchPick = 'pair:Nadia|Marcinkova';
   assert.equal(shownMatch(A, getBoxMatchInfo(A).entries).name, 'Nadia');
-  // Cycling steps through the readings by key.
+  // Cycling steps through the readings by key, from the best where the bar shows none.
   A.matchPick = null; B.matchPick = null;
-  const first = shownMatch(A, getBoxMatchInfo(A).entries).name;
+  labelBar(A);
+  assert.equal(A.labelText, '');
+  const [first, second] = getBoxMatches(A);
   cycleBoxMatch(1, 'A');
-  assert.notEqual(shownMatch(A, getBoxMatchInfo(A).entries).name, first);
+  assert.equal(A.labelText, first);
+  cycleBoxMatch(1, 'A');
+  assert.equal(A.labelText, second);
   assert.equal(A.matchPick, B.matchPick);
   A.widths['Sarah Kellen'] = A.w + 2.5;
   assert.ok(getBoxMatchInfo(A).near.some(e => e.key === 'Sarah Kellen'));
@@ -1615,9 +1620,12 @@ test('another document stops a measurement still running: the old bar gets no wi
 
 test('a bar whose ink runs to the text column\'s edge bounds no narrower name', () => {
   useNames(WIDTH_PEOPLE);
-  const margin = right => ({ exact: false, source: 'ocr', left: { kind: 'word' }, right: null, margin: { left: false, right } });
+  const margin = right => ({ exact: false, source: 'ocr', x: 319.5, w: 140, left: { kind: 'word' }, right: null, margin: { left: false, right } });
   const box = bar({ w: 140, refineInfo: margin(true) });
   assert.equal(fitRange(box).under, Infinity);
+  assert.equal(fitRange(box).over, 2, 'the black covers the name, at the margin as elsewhere');
+  assert.equal(fitRange({ ...box, tolerance: 8 }).over, 2, 'whatever the field says');
+  assert.equal(fitRange({ ...box, refineInfo: { ...margin(true), left: null } }).over, 3, 'no pen on either side: the field');
   assert.ok(getBoxMatches(box).includes('Woody Allen'), 'a name 23 px short may end anywhere before the margin');
   assert.ok(!getBoxMatches(bar({ w: 140, refineInfo: margin(false) })).includes('Woody Allen'));
 });
@@ -2098,6 +2106,227 @@ test('how a bar\'s width is found: the grade, each edge in words, and where it c
   assert.match(html, /class="rm-grade is-exact"[^>]*>Exact</);
   assert.ok(html.includes('Left edge') && html.includes('Right edge') && html.includes('Fits'));
   assert.ok(!html.includes('<b>') && html.includes('&lt;b&gt;'));
+});
+
+// ── What somebody does to a bar ────────────────────────────
+
+test('a bar somebody moved or resized is as wide as they made it, whatever stood beside it before', () => {
+  useNames(WIDTH_PEOPLE);
+  const word = { kind: 'word', token: 'seen', space: 4 };
+  for (const change of [b => { b.w += 0.5; }, b => { b.x += 1; }]) {
+    for (const [what, ri] of Object.entries({
+      'the margin': { left: word, right: null, margin: { left: false, right: true } },
+      'its own black': { left: word, right: null, margin: {} },
+      'a tab': { left: { ...word, kind: 'ink', gap: 40 }, right: word, margin: {} },
+    })) {
+      const box = bar();
+      box.refineInfo = { source: 'ocr', exact: false, x: box.x, w: box.w, blocked: {}, ...ri };
+      utbState.boxes = [box];
+      labelBar(box);
+      assert.equal(box.labelText, '', `${what}: no width, no name`);
+      change(box);
+      assert.deepEqual(fitRange(box), { over: 3, under: 3 }, what);
+      assert.ok(!getBoxMatches(box).includes('Woody Allen'), `${what}: 3.5 px short is too narrow now`);
+      assert.match(rmRangeText(box), /^A name fits within ±3 px/, what);
+      assert.doesNotMatch(rmTolChip(box), /margin|ink/, what);
+      assert.equal(rmGrade(box), 'raster');
+    }
+  }
+  utbState.boxes = [];
+});
+
+test('a bar drawn by hand on a page nobody read takes no stranger\'s name', () => {
+  const line = type => ({ id: `l${type}`, type, page: 1, x: 0, y: 300, w: 200, h: 16, text: 'a line' });
+  const label = (lines, yours = []) => {
+    useNames(WIDTH_PEOPLE, yours);
+    const box = bar();
+    utbState.boxes = [box, ...lines];
+    labelBar(box);
+    return box.labelText;
+  };
+  assert.equal(label([line('embedded')]), '', 'a digital page');
+  assert.equal(label([line('embedded')], ['Nicki Haskell']), 'Nicki Haskell', 'the user\'s own name is written, and goes first');
+  assert.equal(label([line('embedded'), { ...line('ocr'), page: 2 }]), '', 'a reader read another page');
+  assert.equal(label([line('embedded'), line('ocr')]), 'Justin Nelson', 'a page a reader has read: as ever');
+  assert.equal(label([]), 'Justin Nelson', 'a page without any text: as ever');
+  utbState.boxes = [];
+});
+
+test('] writes the best name on a bar that shows none, [ the last, and one name alone can be reached', () => {
+  const digital = widths => {
+    useNames(WIDTH_PEOPLE);
+    const box = bar({ widths });
+    box.refineInfo = { ...exactInfo(box), source: 'embedded' };
+    utbState.boxes = [box];
+    labelBar(box);
+    assert.equal(box.labelText, '');
+    return box;
+  };
+  const step = (box, by) => { cycleBoxMatch(by, box.id); return box.labelText; };
+  const three = digital({ 'Sarah Kellen': 120.5, 'Justin Nelson': 120.6, 'Nicki Haskell': 120.7 });
+  assert.deepEqual([1, 1, 1, 1].map(by => step(three, by)), ['Sarah Kellen', 'Justin Nelson', 'Nicki Haskell', 'Sarah Kellen']);
+  setBoxMatch(three.id, null);
+  assert.equal(step(three, -1), 'Nicki Haskell');
+  for (const by of [1, -1]) assert.equal(step(digital({ 'Sarah Kellen': 120.5 }), by), 'Sarah Kellen');
+  // a bar that shows the best one goes on from there, as ever
+  useNames(WIDTH_PEOPLE);
+  const shown = bar();
+  utbState.boxes = [shown];
+  labelBar(shown);
+  assert.equal(shown.labelText, 'Justin Nelson');
+  assert.equal(step(shown, 1), 'Sarah Kellen');
+  utbState.boxes = [];
+});
+
+test('deleting one half of a pinned pair releases the other; the deleted bar brings the pair back', () => {
+  for (const kind of ['row', 'line']) for (const gone of ['A', 'B']) {
+    const { A, B } = pairFixture(kind), all = [A, B], left = gone === 'A' ? B : A;
+    setBoxMatch('A', 'pair:Nadia|Marcinkova');
+    assert.deepEqual([A.labelText, B.labelText], ['Nadia', 'Marcinkova']);
+    utbState.boxes = [left];             // text_tool's utbDeleteBox: the box goes, then the lists are drawn
+    renderCandidates();
+    assert.deepEqual([left.matchPick, left.labelText], [null, ''], `${kind}, ${gone} deleted`);
+    utbState.boxes = all;                // … and its Undo
+    renderCandidates();
+    updateAllMatchesView();
+    assert.deepEqual([A.labelText, B.labelText], ['Nadia', 'Marcinkova'], `${kind}, ${gone} back`);
+    setBoxMatch(left.id, null);
+    assert.deepEqual([A.labelText, B.labelText], ['', ''], 'and unpinned as one');
+    utbState.boxes = [];
+  }
+});
+
+test('names a reader cannot lay into the line are counted; those it can draw where the font file cannot are not', async () => {
+  useNames([person(null, 'Ada'), person(null, 'Bob')], ['Zoë', '王小明']);
+  const box = bar({ w: 40, widths: {} }), host = {}, get = document.getElementById, real = Shaping.widths;
+  utbState.boxes = [box];
+  utbState.selectedId = box.id;
+  document.getElementById = id => (id === 'rm-bar' ? host : null);
+  Shaping.widths = async body => ({ results: body.strings.map(s => ({ width: HB[s] ?? 35, missing: s === '王小明' ? [...s] : [] })) });
+  const says = async r => { globalThis.ocrMeasureWidths = async (b, strings) => r && { face: 'times16', ...r, widths: strings.map(r.of) }; await calculateWidthsForRedaction(box.id); return box.unshaped; };
+  try {
+    assert.equal(await says(null), 1);
+    assert.match(host.innerHTML, /1 name has characters the face cannot draw: not compared/);
+    // laid into the line: the page's letters hold no ë and no 王
+    assert.equal(await says({ rule: 'links', of: s => (/^[A-z]+$/.test(s) ? 40 : null) }), 2);
+    assert.deepEqual(Object.keys(box.widths).sort(), ['Ada', 'Bob']);
+    assert.match(host.innerHTML, /2 names could not be laid into this line with the page's own letters: not compared/);
+    // plain advances: what the page's letters lack keeps the font file's width, and the other way round
+    assert.equal(await says({ of: s => (s === 'Zoë' ? null : 40) }), 0);
+    assert.equal(Object.keys(box.widths).length, 4);
+    assert.doesNotMatch(host.innerHTML, /not compared/);
+  } finally {
+    document.getElementById = get;
+    Shaping.widths = real;
+    delete globalThis.ocrMeasureWidths;
+    utbState.selectedId = null;
+    utbState.boxes = [];
+  }
+});
+
+test('the font\'s own space, once somebody chose it, is not settled again', async () => {
+  const span = { id: 's1', type: 'embedded', lineId: 'L1', fontFamily: 'Verdana', sizePt: 12, baseCharPositions: [{ c: ' ', w: 8.625 }] };
+  const box = bar({ lineId: 'L1', fontFamily: 'Verdana', sizePt: 12, kerning: false, defaultSpaceWidth: true, spaceWidth: null });
+  utbState.boxes = [span, box];
+  globalThis.getNaturalSpaceWidth = async () => 5.625;
+  const now = () => [box.defaultSpaceWidth, box.spaceWidth];
+  try {
+    await settleSpaceWidth(box);
+    assert.deepEqual(now(), [false, 8.625], 'a justified line: its own space, to begin with');
+    Object.assign(box, { defaultSpaceWidth: true, spaceWidth: null });     // the Text panel's "Font's"
+    await settleSpaceWidth(box);
+    assert.deepEqual(now(), [true, null]);
+    box.bold = true;
+    await settleSpaceWidth(box);
+    assert.deepEqual(now(), [true, null], 'in another face too');
+    Object.assign(box, { bold: false, defaultSpaceWidth: false, spaceWidth: 8.625 });     // its Undo
+    await settleSpaceWidth(box);
+    assert.deepEqual(now(), [false, 8.625]);
+    box.sizePt = 14;
+    await settleSpaceWidth(box);
+    assert.notEqual(box.spaceWidth, null, 'the line\'s space follows the bar again');
+  } finally {
+    delete globalThis.getNaturalSpaceWidth;
+    utbState.boxes = [];
+  }
+});
+
+test('the document\'s text is read for its surnames once, and again when anything it says so by changes', () => {
+  useNames([person('Ada', 'Quinn')]);
+  const [line, ...bars] = lineWithBars('saw Quinn and Quinn with ■, ask Quinn too');
+  utbState.boxes = [line, ...bars, bar({ y: 400 })];
+  const real = globalThis.readSurnames;
+  let reads = 0;
+  globalThis.readSurnames = () => { reads++; return real(); };
+  const read = change => { const was = reads; change?.(); surnameHabit(); surnameHabit(); return reads - was; };
+  try {
+    read();
+    assert.equal(read(), 0, 'nothing changed');
+    assert.equal(surnameHabit().alone, true);
+    assert.equal(read(() => { bars[0].x -= 60; }), 1, 'a bar moved: other letters show');
+    assert.equal(read(() => { line.text = line.text.replaceAll('Quinn', 'quinn'); }), 1, 'the line was read again');
+    assert.equal(read(() => { utbState.boxes = utbState.boxes.filter(b => b !== line); }), 1);
+    assert.equal(read(() => { nameList('businesses').on = true; }), 1, 'another list is on');
+    assert.equal(read(() => { nameList('businesses').on = false; }), 1);
+  } finally {
+    globalThis.readSurnames = real;
+    utbState.boxes = [];
+  }
+});
+
+test('a bar pressed half out of view is scrolled to on the release, never under the held button', async () => {
+  useNames([person(null, 'Ada')]);
+  const box = bar({ y: 500 }), scrolled = [], query = document.querySelector;
+  utbState.boxes = [box];
+  const rect = (top, bottom) => ({ getBoundingClientRect: () => ({ top, bottom, left: 0, right: 100 }) });
+  document.querySelector = () => rect(590, 610);
+  els.viewerContainer = { ...rect(0, 600), scrollTop: 0, scrollLeft: 0, scrollTo: to => scrolled.push(to.top) };
+  const target = { closest: () => ({ dataset: { id: box.id } }), classList: { contains: () => false } };
+  const mouse = type => { for (const fn of listeners[type]) fn({ target, button: 0 }); };
+  try {
+    mouse('mousedown');
+    selectRedaction(box.id);              // text_tool selects on the press, and drags from there
+    await tick();
+    assert.deepEqual(scrolled, [], 'the page stays still under the pointer');
+    mouse('mouseup');
+    await tick();
+    assert.deepEqual(scrolled, [300]);
+    mouse('mousedown');
+    selectRedaction(box.id);
+    box.x += 30;
+    mouse('mouseup');
+    await tick();
+    assert.equal(scrolled.length, 1, 'a bar that was dragged stays where it was put');
+    await selectRedaction(box.id);        // from a list: at once
+    assert.equal(scrolled.length, 2);
+  } finally {
+    document.querySelector = query;
+    delete els.viewerContainer;
+    utbState.selectedId = null;
+    utbState.boxes = [];
+  }
+});
+
+test('an open format counts its names as the bar writes them, like the line above it', () => {
+  useNames([person('Ada', 'Quinn'), person('Bo', 'Park')], ['ADA QUINN']);
+  const box = bar();
+  utbState.boxes = [box];
+  const counts = () => {
+    const s = getActiveNameSettings(), f = s.formats[0];
+    return [rmScopeText(), rmFormatEg(f, parseNamePattern(f.pattern), s)].map(t => /([\d,]+) names?\b/.exec(t)?.[1]);
+  };
+  try {
+    assert.deepEqual(counts(), ['3', '3'], 'the defaults for new bars');
+    utbState.selectedId = box.id;
+    assert.deepEqual(counts(), ['3', '3'], 'two spellings, as typed');
+    box.uppercase = true;
+    assert.deepEqual(counts(), ['2', '2'], 'one name in capitals');
+    box.uppercase = 'last';
+    assert.deepEqual(counts(), ['2', '2'], 'the host\'s letter case, whichever it is');
+  } finally {
+    utbState.selectedId = null;
+    utbState.boxes = [];
+  }
 });
 
 // (last: a test below it would never run)

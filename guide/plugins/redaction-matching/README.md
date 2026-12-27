@@ -211,7 +211,8 @@ The matcher reads the text boxes on the bar's row, preferring a reader's text
 to the PDF's own. Both `barLine` and the document's surname counts exclude
 letters whose centres fall under a bar. A covered stretch separates the words
 on either side. When a span overlaps a bar and has no letter positions, the
-matcher leaves the whole span out of those counts.
+matcher leaves the whole span out of those counts. The document's text is read
+for its surnames once, and again when a list, a line or a bar changes.
 The place is asked again before each measurement (`settleField`), as a line may be
 read after its bar was found. The Format section says where the formats come from.
 A format somebody sets — on the bar, on the defaults, or with *Apply to all bars* —
@@ -246,8 +247,9 @@ optional (its **?** makes it required again):
   `{First}[ {M.}] {Last}` — so the format still writes everyone else.
 - Under it: up to three **examples** (the first person each variant can
   write, the richest first) and **how many names** the format makes for the
-  bar, through its filter; past 20,000 the count warns that measuring will
-  take a while. The Format section's head line gives the bar's total.
+  bar, through its filter and in its letter case; past 20,000 the count warns
+  that measuring will take a while. The Format section's head line gives the
+  bar's total.
 
 *Type a pattern* is the same format as text. Typing redraws the pills at each
 keystroke that leaves the pattern readable (an error says what is wrong and
@@ -281,6 +283,18 @@ Each bar also has a **filter**, its own (*Apply to all bars* leaves it be):
 Typing a pattern or letter filter starts a short delay before measurement.
 Each bar and the defaults have their own timer, so switching bars while
 typing leaves the edit with the bar it belongs to.
+
+What somebody does to a bar here — its formats and spellings, its filter, a
+pinned name — is a step on `text_tool`'s undo stack (`rmStep`), as a change in
+the Text panel is. The Undo of a drag puts back every field a bar had, so a
+format set after it would otherwise go with it, and Redo would not return it.
+The panel's own steps hold the settings or the pin alone: a bar can be pinned
+before its page is read, and keeps the edges, the face and the letters found
+since when the pin is undone. Typing in one field is one step, and so is
+stepping through the names with `[` and `]`. *Apply to all bars* is one step
+too: Undo gives every bar its own formats back and leaves the defaults for new
+bars. The defaults, the lists and the hidden names belong to no bar and are not
+on the stack.
 
 ## Widths
 
@@ -333,8 +347,10 @@ one half gives priority to that single reading alone.
 report (`report: true`): the face it measured with, and the characters each
 name has no glyph for. A name it gave no width, or one with a character the
 face lacks (`王小明` in Times "fitted" at its placeholder glyph's 37.34 px), is
-not compared — the panel says how many. A face that stands in for the bar's
-(`Garamond` is not installed, `Nimbus Mono PS` has no bold) gets a warning
+not compared — the panel says how many. It counts the names a reader could not
+lay into the bar's line the same way (its glyph set may hold no *é*). A face
+that stands in for the bar's (`Garamond` is not installed, `Nimbus Mono PS` has
+no bold) gets a warning
 chip, `≈ Times New Roman`, and the width's tooltip says why; the page's own
 face, where a reader measured, needs none. When nothing could be measured at
 all — a font that failed to load — the panel says so with the reason
@@ -349,7 +365,8 @@ with its bold and italic settings and adds any stretch from justification
 to the bar's space. On a regular Verdana line with no stretch, a bold bar
 uses the bold face's 5.469 px space. The matcher repeats this calculation
 when the bar's face, size, line or kerning changes. A space set by hand
-in the Text panel stays.
+in the Text panel stays, and so does *Font's*, ticked on a bar whose space had
+been settled.
 
 ## Which names fit
 
@@ -399,7 +416,7 @@ A name fits when its measured width lies within the bar's **fit range**:
   than the bar by 2 px at most, whatever the field says (`INK_OVER_PX`): the
   bar is measured from that pen to the black's edge, and the black covers the
   name (on 490 such bars with a known text the right one was at most 0.53 px
-  wider).
+  wider). A side that runs to the margin is the black's like any other.
   **Letters on one side only** can be as good as two: where the reader's
   `ocrMeasureWidths` returns `far`, the bar's paragraph gave the line's other end
   (a justified line is filled up to its edge, a line starts where its paragraph's
@@ -428,6 +445,11 @@ A name fits when its measured width lies within the bar's **fit range**:
   the name may have begun on the row above. The chip names what bounds the bar
   where no pen does (`· ink right`, `· right margin`), and its tooltip says why.
 
+**A bar somebody moved or resized** is as wide as they made it. What the refiner
+said was about another rectangle, so the range is the tolerance both ways,
+whatever bounded the bar before: a bar at the margin whose right edge is put in
+place by hand no longer lets every narrower name in.
+
 **A width needs two fixed points**: letters on both sides, a line's start, an end the
 paragraph gives, or an edge somebody set by hand. A bar with one of them, or none, has
 no width that is known (`rmWidthKnown`): the hidden text ends somewhere under the black.
@@ -447,7 +469,8 @@ scored them (below), then a pair reading before a single one, then a fit
 before a near miss, then closeness. In Times many names tie to the font unit
 (`SARAH KELLEN` 15416/2048 em, `JUSTIN NELSON` 15417), so this is a list, not
 a winner: click a name to pin it on the bar (click it again to unpin), or
-press `[` / `]` with the bar selected.
+press `[` / `]` with the bar selected. On a bar that shows no name the first
+`]` writes the best one, the first `[` the last.
 
 **Near misses.** Names the pen lattice excludes but the pixel tolerance admits
 are not thrown away. With a hypothesis tester present they are scored too, and
@@ -483,7 +506,9 @@ single remaining candidate on a Word grid. The same applies when the page shows
 printer spacing but Recto cannot reproduce the line (`widthLoosePens` without
 a `widthRule`). Width alone can leave one wrong name when the true text is
 missing from the list. Manual selection remains available. On digital pages
-automatic labels are limited to the user's own entries. A contradicted
+automatic labels are limited to the user's own entries. A bar drawn by hand
+has no refiner's word on its page yet; where the page has text of its own and no
+line of a reader's, it is held to the same. A contradicted
 entry stays in the panel and appears in red if pinned (`isWritten`).
 It is not taken off the list, because the test also contradicts
 right names: 16 of 304 painted bars whose edges showed anything (151 before the
@@ -547,7 +572,8 @@ contradicted anywhere is contradicted, consistent on both is consistent,
 otherwise no evidence. A bar without a refiner verdict is never linked.
 Changing the formats, spellings, letter case or filters on either bar
 refreshes the candidate halves on both. Moving or resizing a bar out of
-the pair releases the pair pin and refreshes both labels.
+the pair releases the pair pin and refreshes both labels. So does deleting one
+of the two; the deleted bar keeps its pin, and Undo brings the pair back.
 (`[Bledsoe] [is a]` on the reference page links too — and yields no pair,
 because no person's last name is 22 px wide.)
 
@@ -648,8 +674,10 @@ kept.
 
 A bar pressed on the page shows the panel with its names, from whichever panel was
 open. On the release: opened on the press, the panel would move the page under the
-pointer and the bar would be dragged along. A bar chosen in another panel's list
-leaves that panel in place, and with a tool in hand the press is the tool's.
+pointer and the bar would be dragged along. For the same reason a bar partly out of
+view is scrolled to on the release, and one that was dragged stays where it was put.
+A bar chosen in another panel's list leaves that panel in place, and with a tool in
+hand the press is the tool's.
 
 ## How it attaches
 
@@ -672,8 +700,11 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
   `utbState` is never labelled.
 - Listens to **`document:source`** (what laid the document's lines): the overview
   is drawn again.
-- Listens to **`utbUndo.onChange`** when available to catch drags that move
-  a bar or a whole line without calling `updateAllMatchesView`.
+- Records what the panel changes on a bar with **`utbUndo.capture`** /
+  **`utbUndo.commit`**, and listens to **`utbUndo.onChange`**, when available: to
+  catch drags that move a bar or a whole line without calling
+  `updateAllMatchesView`, and to draw the Format and Filter sections again when a
+  step put other settings on the bar.
 - Reads **`box.refineInfo`** (`exact`, `left` / `right`, `blocked`) when a
   refiner wrote it; without one every bar is a raster bar with detector edges.
 - Calls **`window.pdfMeasureWidths`**, **`window.ocrTestHypothesis`**, **`window.ocrMeasureWidths`** and
@@ -693,7 +724,7 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
 
 ## Tests
 
-`node --test "tests/**/*.test.mjs"` runs three suites in
+`node --test "tests/**/*.test.mjs"` runs four suites in
 `tests/plugins/redaction_matching/`.
 
 - `page.test.mjs` — on the generated page: the panel's controls, and what
@@ -716,12 +747,17 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
   the gender filter, and the ℹ card (cut-off addresses kept out of the
   formats, an entry's full name, other spellings and links, how a reading fits, every entry behind a name, a pair's one person, a list's text
   never markup).
+- `undo.test.mjs` runs the plugin on Recto's own `undo.js` and box model: a
+  format, a filter and a pin set after a drag are steps of their own, a pair is
+  pinned and unpinned as one, and the panel edits what Undo put on the bar.
 - `widths.test.mjs` compares tabled glyphs and advances with HarfBuzz for
   both local name lists in every installed face. Recto supplies the fonts
   and shaper in both checkouts.
 
 The browser harness runs `smoke.mjs` separately. On the startup document
-it checks bar selection, the space in a bold line against HarfBuzz,
+it checks bar selection (a click leaves the bar exactly where it was; one half
+out of view, dragged, follows the pointer and not the page), the space in a bold
+line against HarfBuzz,
 pinning a folded near miss, dragging a part to a caret and editing a
 separator through an empty field. Run just that document
 with `npm run smoke -- --only startup` in the plugin repository or
@@ -731,6 +767,7 @@ with `npm run smoke -- --only startup` in the plugin repository or
 
 ```
 redaction_matching ──utbState / renderBox / Shaping / getNaturalSpaceWidth──> text_tool ──> core (web/core/)
+                   ──utbUndo (optional)────────────────────────────────────> text_tool
                    ──GEO, state, els, PDFHooks, assetURL───────────────────> core
                    ──'redaction:refined', box.refineInfo (optional)────────> a refiner
                    ──ocrTestHypothesis, ocrMeasureWidths, ocrDocumentType─> a reader (ocr_tool, optional)

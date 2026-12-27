@@ -22,13 +22,16 @@
   const listeners = [];
 
   // A box's fields are the change; what a plugin derived from them — its
-  // candidate widths, verdicts, the refiner's findings, the pixel raster — is
-  // derived again after a restore, not kept.
-  const DERIVED = new Set(['_pixel', '_pixelIds', '_keepBaseline', '_refine', '_candidateOwners', 'candidates', 'widths', 'widthFace',
-    'verdicts', 'refineInfo', 'refined', 'labelColor', 'labelAlign', 'picked']);
-  function snapshot(box) {
+  // candidate widths and how they were measured, verdicts, the refiner's
+  // findings, the pixel raster — is derived again after a restore, not kept.
+  // (Widths are read by the rule, limit and edges they were measured with: a
+  // restore that put back those alone had them judged by another measure.)
+  const DERIVED = new Set(['_pixel', '_pixelIds', '_keepBaseline', '_refine', '_candidateOwners', 'candidates',
+    'widths', 'widthFace', 'widthRule', 'widthHow', 'widthLoosePens', 'widthOpen', 'widthOpenSide', 'widthPitch', 'widthError',
+    'shapedFace', 'unshaped', 'verdicts', 'refineInfo', 'refined', 'labelColor', 'labelAlign', 'picked']);
+  function snapshot(box, only = null) {
     const out = {};
-    for (const k of Object.keys(box)) if (!DERIVED.has(k)) out[k] = clone(box[k]);
+    for (const k of only || Object.keys(box)) if (!DERIVED.has(k)) out[k] = clone(box[k]);
     return out;
   }
   function clone(v) {
@@ -110,11 +113,14 @@
   }
 
   const api = {
-    // the fields of these boxes now — commit() records what changed since
-    capture(boxes) {
+    // the fields of these boxes now — commit() records what changed since.
+    // `only`: the names of the fields the step is about, when it is about no
+    // others (a plugin's own). Its Undo leaves the rest of a box as it is by
+    // then: edges or a face that were found meanwhile are not the user's doing.
+    capture(boxes, only = null) {
       const snaps = {};
-      for (const b of boxes) if (b) snaps[b.id] = snapshot(b);
-      return { snaps };
+      for (const b of boxes) if (b) snaps[b.id] = snapshot(b, only);
+      return { snaps, only };
     },
     commit(token, label, key = null) {
       if (!token) return;
@@ -122,7 +128,7 @@
       for (const id of Object.keys(token.snaps)) {
         const box = utbState.getBox(id);
         if (!box) continue;
-        const now = snapshot(box);
+        const now = snapshot(box, token.only);
         if (same(token.snaps[id], now)) continue;
         before[id] = token.snaps[id];
         after[id] = now;

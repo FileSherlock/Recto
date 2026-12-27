@@ -255,7 +255,7 @@ The text layer supports three mutually exclusive interaction modes on a selected
 
 Entering one mode automatically exits the other. Escape exits whichever mode is active.
 
-Drag and resize are SVG-native (`drag-resize.js`): one delegated `mousedown` listener on the document, deltas computed in SVG space through `getScreenCTM().inverse()` — no zoom division. Dragging moves the box horizontally and its whole line vertically; the edge handles of a `redaction` box resize it.
+Drag and resize are SVG-native (`drag-resize.js`): one delegated `mousedown` listener on the document, deltas computed in SVG space through `getScreenCTM().inverse()` — no zoom division. Dragging moves the box horizontally and its whole line vertically; the edge handles of a `redaction` box resize it. A press on a box that moves less than 4 px on the screen (`DRAG_START_PX`, at any zoom) is a click: it selects the box, moves nothing and leaves no undo step. The edge handles have no such threshold — they follow the pointer from the first pixel.
 
 ---
 
