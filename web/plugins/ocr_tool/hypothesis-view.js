@@ -641,7 +641,7 @@ async function hvPrinterHole(box, nb, set, texts, prefix = false) {
     return face && { page: info.page, mask: info.mask, face, FT: FTRaster, E: BlindOCR };
   };
   const got = await window.WordSource.fitBar(box, all.flatMap(t => readings.map(c => stands(t, c))),
-    { left: nb.left?.span ?? null, right: nb.right?.span ?? null, ...(prefix ? { raster } : {}), run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
+    { left: nb.left?.span ?? null, right: nb.right?.span ?? null, ...(nb.remnants?.length ? { shows: nb.reach } : {}), ...(prefix ? { raster } : {}), run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
   if (!got) return null;
   if (!got.offs) return { why: got.why, side: got.side ?? (got.why === 'short' ? bare : null) };
   const best = new Map(all.map((t, i) => {

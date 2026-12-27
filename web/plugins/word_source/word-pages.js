@@ -187,11 +187,23 @@
   // the boxes beside it, whole, with no other bar in it (what hides under a
   // second one would move the letters of the first as well). left or right may
   // be null: a bar that opens or closes its line, with nothing read beyond it.
+  // shows: { left, right }, px, null where nothing does: how far out the hidden
+  // text shows past the black (the S of a name its bar began too late for). The
+  // reader read those letters, but they are the name's: with them left in the
+  // line, a name was laid behind its own first letter and none could fit.
   //   → { row, at, index } (at: the first glyph behind the bar) or null
-  function rowAround({ rows, refs }, bar, left, right, allowIncomplete = false) {
-    const has = box => parts => !box || parts.some(p => p.box === box), index = left || right ? refs.findIndex(parts => has(left)(parts) && has(right)(parts)) : -1, row = rows[index];
+  function rowAround({ rows, refs }, bar, left, right, allowIncomplete = false, shows = null) {
+    const has = box => parts => !box || parts.some(p => p.box === box), index = left || right ? refs.findIndex(parts => has(left)(parts) && has(right)(parts)) : -1;
+    let row = rows[index];
     if (!row || (!allowIncomplete && row.whole === false) || row.bars.length !== 1) return null;
-    const middle = (bar.x + bar.w / 2) * PT, behind = row.glyphs.findIndex(g => g.x > middle), at = behind < 0 ? row.glyphs.length : behind;
+    const middle = (bar.x + bar.w / 2) * PT;
+    if (shows && (shows.left != null || shows.right != null)) {
+      const from = (shows.left ?? Infinity) * PT, to = (shows.right ?? -Infinity) * PT, [[x0, x1]] = row.bars;
+      const gone = new Set(row.glyphs.filter(g => (g.x <= middle ? g.x >= from - .1 : g.x < to - .1)).map(g => g.i));
+      // (what covers the hidden text is the black and those letters together: else they would leave a gap, as a tab does)
+      row = { ...row, glyphs: row.glyphs.filter(g => !gone.has(g.i)), text: row.text.split('').map((c, i) => (gone.has(i) ? ' ' : c)).join(''), bars: [[Math.min(x0, from), Math.max(x1, to)]] };
+    }
+    const behind = row.glyphs.findIndex(g => g.x > middle), at = behind < 0 ? row.glyphs.length : behind;
     return (at > 0) === !!left && (at < row.glyphs.length) === !!right && row.bars[0][0] < middle && row.bars[0][1] > middle ? { row, at, index } : null;
   }
 

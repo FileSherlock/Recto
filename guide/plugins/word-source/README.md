@@ -83,7 +83,7 @@ typing into each the saved Word file was laid by Word as the frame showed it (re
 
 ## For whoever measures a bar
 
-`WordSource.fitBar(bar, texts, { left, right, run })` says which texts may stand
+`WordSource.fitBar(bar, texts, { left, right, run, shows })` says which texts may stand
 under a redaction bar on such a page: the bar's line is laid again with each,
 and a text fits if every letter beside the bar stays where it is. `left` and
 `right` are the read boxes beside the bar, `run` the hidden text's face; a text
@@ -93,6 +93,12 @@ is a fit up to the slack. Or null: no writer found, a second bar or an unread
 letter in the line, or a line the writer's rule does not hold for. That is asked
 first: is there room for a text that leaves every letter where it is? It is calculated, with no made-up texts. The OCR tool
 asks it where a page has no browser's rule (`ocrMeasureWidths`).
+
+`shows` says how far out the hidden text itself is visible past the black: a bar
+that starts one letter too late leaves the S of a name standing. The reader read
+that letter, but it belongs to the text, so it is taken out of the line and
+counted as covered (`rowAround`). Left in, every name was laid behind its own
+first letter, and the right one was missing from the list.
 
 In a document that was edited, Word starts a new piece of text at each edit and the letters
 behind it move a little. Such a seam may lie under the bar, where nobody sees it, so each

@@ -118,7 +118,8 @@
   // Which of these texts may stand in a bar's place, blanks and all? Asked by
   // laying the bar's line again with each. left, right: the read boxes beside
   // it, null where the bar opens or closes its line; run: { family, bold,
-  // italic, sizePt } of the hidden text.
+  // italic, sizePt } of the hidden text; shows: { left, right }, where the hidden
+  // text itself shows past the black (rowAround).
   //   → { writer, filled, far, slack, offs, strict, loose } — per text by how much the letter
   //     furthest off is off, page px, + where the text is too wide; it fits up
   //     to the slack. With strict, rounding is already included in it; with loose
@@ -129,10 +130,10 @@
   //     the letters beside the bar, even in the middle of a line (desk.mjs)
   //   → null where that is no line to ask (no writer known, another bar in it, a
   //     letter not read, a line the writer's rule does not hold for)
-  async function fitBar(bar, texts, { left, right, run, raster }) {
+  async function fitBar(bar, texts, { left, right, run, raster, shows }) {
     await ws.looking;
     const seq = ws.seq, read = ws.found?.writer ? await rowsFor(bar.page) : null;
-    const where = read && WP.rowAround(read, bar, left, right, !!raster);
+    const where = read && WP.rowAround(read, bar, left, right, !!raster, shows);
     if (raster && (where?.row.whole !== false || ws.found?.writer !== 'word' || ws.found.margins?.place || read.w !== 816 || read.h !== 1056)) return null;
     const at = raster ? await WP.completeCaps(where, raster) : where;
     if (!at || !live(seq)) return null;

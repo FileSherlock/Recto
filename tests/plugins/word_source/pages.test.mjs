@@ -255,6 +255,37 @@ test('which texts fit a bar is asked of its line: the hidden words do, longer on
   assert.equal(WP.rowAround(read, { x: 0, w: 1 }, box, box), null);
 });
 
+test('a letter of the hidden text the bar left showing is the text\'s, not the line\'s', { skip }, () => {
+  const doc = structuredClone(documents[0]), tally = { left: 0, right: 0 };
+  doc.pages[0].forEach((row, k) => {
+    const at = [...row.text.matchAll(/(?<= )[A-Za-z]{3,} [A-Za-z]{3,}(?= )/g)][1];
+    if (!at || row.bars?.length || /\.{5}/.test(row.text) || new Set(row.runs.map(r => r[1])).size > 1) return;
+    for (const side of ['left', 'right']) {
+      // the black starts one letter too late, or ends one too early: that letter is read
+      const page = structuredClone(doc.pages[0]), own = page[k], first = own.at.indexOf(at.index), last = own.at.indexOf(at.index + at[0].length - 1), next = last + 1;
+      if (first < 0 || last < 0) continue;
+      const from = side === 'left' ? first + 1 : first, to = side === 'left' ? next : last, [family, size] = own.runs[0][1].split('|');
+      const shows = { left: side === 'left' ? own.x[first] / PT : null, right: side === 'right' ? (own.x[next] - 3) / PT : null };
+      own.bars = [[own.x[from] - (side === 'left' ? 0 : 1), own.x[to] - (side === 'left' ? 4 : 0)]];
+      own.at.splice(from, to - from); own.x.splice(from, to - from);
+      const boxes = readPage(page), read = WP.rowsOf(boxes), answer = desk(), found = answer({ type: 'look', pages: [{ w: read.w, h: read.h, rows: read.rows }] });
+      if (!found.writer) continue;
+      const bar = boxes.find(b => b.type === 'redaction' && b.y < own.y / PT && b.y + b.h > own.y / PT && Math.abs(b.ink.x0 - own.bars[0][0] / PT) < .01), beside = boxes.filter(b => b.lineId === `p1l${k}`);
+      const left = beside.findLast(b => b.x < bar.x), right = beside.find(b => b.x > bar.x), run = { family: WP.familyOf(family), bold: false, italic: false, sizePt: +size };
+      const ask = there => answer({ type: 'try', index: there.index, row: there.row, at: there.at, texts: [at[0], `${at[0]}ly`].map(t => ` ${t} `), run });
+      const was = JSON.stringify(read.rows[k]), there = WP.rowAround(read, bar, left, right, false, shows);
+      assert.equal(there.row.glyphs.length, read.rows[k].glyphs.length - 1);
+      assert.equal(JSON.stringify(read.rows[k]), was, 'the page keeps the letter');
+      const got = ask(there), without = ask(WP.rowAround(read, bar, left, right));
+      if (!got?.offs) continue;
+      tally[side] += Math.abs(got.offs[0]) <= got.slack + .04;
+      assert.ok(got.offs[1] > got.slack, 'too wide');
+      assert.ok(!without?.offs || Math.abs(without.offs[0]) > without.slack, 'laid beside its own letter it cannot fit');
+    }
+  });
+  assert.ok(tally.left >= 6 && tally.right >= 6, JSON.stringify(tally));
+});
+
 test('a small-cap prefix needs an exact open raster before its line can be measured', { skip }, async t => {
   const font = path.join(ROOT, 'web/assets/fonts/times.ttf');
   if (!fs.existsSync(font) || !fs.existsSync(path.join(HOME, '../ocr_tool/plugin.json'))) return t.skip('reader or face unavailable');
