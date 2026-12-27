@@ -482,12 +482,16 @@ function nameTreeStep(tree, path, dir) {
   return [...path.slice(0, -1), j];
 }
 
-/** Move a node of a run to a place between two others (0 … length);
- *  returns where it went. */
+/** Move to a caret (0 … length). As with the arrows, parts and groups
+ *  pass over the separators. Dragging text itself moves it literally. */
 function nameTreeMove(seq, from, to) {
-  const [x] = seq.splice(from, 1);
-  const i = to > from ? to - 1 : to;
-  seq.splice(i, 0, x);
+  const text = seq[from].t === 'text', dir = to > from ? 1 : -1;
+  let i = from;
+  for (let j = from + dir; dir > 0 ? j < to : j >= to; j += dir) {
+    if (!text && seq[j].t === 'text') continue;
+    [seq[i], seq[j]] = [seq[j], seq[i]];
+    i = j;
+  }
   return i;
 }
 
@@ -536,7 +540,7 @@ function defaultNameSettings() {
     aliases: { first: true, last: true },
     startsWith: '', endsWith: '',
     gender: { f: true, m: true, x: true },
-    field: null, own: false,
+    field: null, capitals: false, own: false,
   };
 }
 
@@ -553,7 +557,7 @@ function completeNameSettings(s) {
 }
 
 // A copy of the formats and spellings — not the filter, which is the bar's own.
-const nameFormatCopy = s => ({ formats: s.formats.map(f => ({ ...f })), aliases: { ...s.aliases }, field: s.field || null, ...(s.capitals ? { capitals: true } : {}), own: !!s.own });
+const nameFormatCopy = s => ({ formats: s.formats.map(f => ({ ...f })), aliases: { ...s.aliases }, field: s.field || null, capitals: !!s.capitals, own: !!s.own });
 
 /** A bar's settings, a copy of the template's on first use. */
 function ensureBoxNameSettings(box) {
@@ -606,7 +610,7 @@ function barLine(box) {
   // (a box over several lines stands in none of them)
   if (box.h > 2.2 * emPx(box)) return { before: '', after: '' };
   const type = ['ocr', 'embedded'].find(t => near.some(b => b.type === t && b.baseCharPositions?.length)), middle = box.x + box.w / 2;
-  const marks = bars.map(b => ({ x: b.x + b.w / 2, end: b.x + b.w, c: BAR_MARK }));
+  const marks = bars.map(b => ({ x: b.x, end: b.x + b.w, c: BAR_MARK }));
   for (const b of near) if (b.type === type) for (const p of b.baseCharPositions || []) {
     const x = b.x + p.x, at = x + (p.w || 0) / 2;
     if (p.c?.trim() && ![box, ...bars].some(r => at > r.x && at < r.x + r.w)) marks.push({ x, end: x + (p.w || 0), c: p.c });
@@ -746,6 +750,7 @@ function settleField(box, pass = {}) {
 function ownFormats(s = getActiveNameSettings()) {
   s.own = true;
   s.field = null;
+  s.capitals = false;
 }
 
 /** The settings the panel edits: the selected bar's, else the template. */
@@ -1922,14 +1927,17 @@ async function scoreMatches(box, { keep = false } = {}) {
 
 const asEntry = e => (typeof e === 'string' ? { key: e, kind: 'single', name: e, full: e } : e);
 
-/** The reading a bar labels itself with: the one the user pinned (by
- *  clicking it or cycling with [ / ]) while it still fits; else the partner
- *  bar's pin when that is a pair reading — one entry, both halves; else the
- *  best-ranked. */
-function shownMatch(box, entries) {
+/** A pin wins while it is on either list. A folded near miss has no index
+ *  in the fits and never changes their count or rank. Otherwise follow the
+ *  partner's pair pin, then the best-ranked reading. */
+function shownMatch(box, entries, near) {
   const list = entries.map(asEntry);
   if (!list.length) return { name: null, index: -1, entry: null };
   let i = box.matchPick ? list.findIndex(e => e.key === box.matchPick) : -1;
+  if (i < 0 && box.matchPick) {
+    const entry = (near ?? getBoxMatchInfo(box).near).find(e => e.key === box.matchPick);
+    if (entry) return { name: entry.name, index: -1, entry };
+  }
   if (i < 0) {
     const pick = linkFor(box)?.other.matchPick;
     if (pick && pick.startsWith('pair:')) i = list.findIndex(e => e.key === pick);
@@ -1948,8 +1956,8 @@ function setBoxMatch(boxId, key) {
   const entry = key ? getBoxMatchInfo(box).entries.find(e => e.key === key) : null;
   let other = entry?.kind === 'pair' ? utbState.getBox(entry.partnerId) : null;
   if (other) other.matchPick = key;
-  else if (!key) {
-    // a pair pinned on either bar comes off both
+  else {
+    // Unpinning a pair or replacing it with a single name releases both halves.
     const o = linkFor(box)?.other;
     const pick = was || o?.matchPick;
     if (o && pick?.startsWith('pair:') && o.matchPick === pick) { o.matchPick = null; other = o; }
@@ -1963,10 +1971,11 @@ function setBoxMatch(boxId, key) {
 function cycleBoxMatch(delta, boxId = typeof utbState !== 'undefined' ? utbState.selectedId : null) {
   const box = boxId ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction') return;
-  const { entries } = getBoxMatchInfo(box);
-  if (entries.length < 2) return;
-  const { index } = shownMatch(box, entries);
-  setBoxMatch(boxId, entries[(index + delta + entries.length) % entries.length].key);
+  const { entries, near } = getBoxMatchInfo(box);
+  const { index } = shownMatch(box, entries, near);
+  if (!entries.length || (entries.length === 1 && index === 0)) return;
+  const start = index < 0 && delta < 0 ? 0 : index;
+  setBoxMatch(boxId, entries[(start + delta + entries.length) % entries.length].key);
 }
 
 // [ / ] cycle the selected bar's label — never while typing in a field or
@@ -2022,15 +2031,15 @@ const standing = (box, entries) => entries.filter(e => entryVerdict(box, e) !== 
  *  ending at the bar's right edge (text_tool's labelAlign). */
 function labelBar(box) {
   if (!rmLive(box)) return;
-  const { entries, loose } = getBoxMatchInfo(box);
-  const { name: shown, index, entry } = shownMatch(box, entries);
+  const { entries, near, loose } = getBoxMatchInfo(box);
+  const { name: shown, entry } = shownMatch(box, entries, near);
   const label = shown && isWritten(box, entry, loose, entries) ? caseName(box, shown) : '';
   box.text = label;
   box.labelText = label;
-  let v = label && index >= 0 && entries[index] ? entryVerdict(box, entries[index]) : null;
+  let v = label ? entryVerdict(box, entry) : null;
   // green says "this one": while the page leaves another name standing, the
   // label is one of several and stays amber
-  if (v === 'consistent' && standing(box, entries) > 1) v = 'no-evidence';
+  if (v === 'consistent' && entries.some(e => e !== entry && entryVerdict(box, e) !== 'contradicted')) v = 'no-evidence';
   box.labelColor = (v && VERDICT_COLOR[v]) || (label && typeof ocrTestHypothesis === 'function' ? UNJUDGED_COLOR : null);
   const pen = side => rmAnchor(box, side) && box.refineInfo[side].kind !== 'margin';
   box.labelAlign = pen('right') && !pen('left') ? 'right' : 'left';
@@ -2461,13 +2470,15 @@ function rmInfoFitHtml(box, e, loose) {
   }
   if (w != null) lines.push(`${e.kind === 'pair' ? `${escAttr(e.name)}: ` : ''}${w.toFixed(2)} px, <b>${rmSigned(w - rmBarWidth(box))}</b> against the bar`);
   if (verdict) lines.push(`Page: ${escAttr(verdict)}`);
-  if (e.near && !loose) lines.push('Outside the pen lattice, kept because the page does not contradict it');
+  if (e.near && !loose) lines.push(!laidIn(box) && entryVerdict(box, e) === 'consistent'
+    ? 'Outside the pen lattice, kept because the page does not contradict it'
+    : 'Outside the pen lattice, within the pixel tolerance');
   return lines.length ? `<div class="rm-info-fit">${lines.map(l => `<div>${l}</div>`).join('')}</div>` : '';
 }
 
-function rmFitRow(box, e, { shown, pickable, tagged, loose }) {
+function rmFitRow(box, e, { shown, tagged }) {
   const v = entryVerdict(box, e);
-  const pinned = pickable && (box.matchPick === e.key || (e.kind === 'pair' && utbState.getBox(e.partnerId)?.matchPick === e.key));
+  const pinned = box.matchPick === e.key || (e.kind === 'pair' && utbState.getBox(e.partnerId)?.matchPick === e.key);
   const w = box.widths?.[e.name];
   const name = escAttr(caseName(box, e.name));
   const partner = e.kind === 'pair' ? escAttr(caseName(box, e.partnerName)) : '';
@@ -2476,7 +2487,7 @@ function rmFitRow(box, e, { shown, pickable, tagged, loose }) {
     : `<span class="rm-partner">${partner} </span>${name}`;
   const origin = tagged ? rmOrigin(box, e) : null;
   const cls = ['rm-fit', shown && 'is-shown', pinned && 'is-pinned', v && `v-${v}`, e.kind === 'pair' && 'is-pair',
-    e.near && 'is-near', pickable && 'is-pickable'].filter(Boolean).join(' ');
+    e.near && 'is-near', 'is-pickable'].filter(Boolean).join(' ');
   // the ℹ: everything about the reading is in its card
   const about = `<button type="button" class="rm-info" data-act="info" aria-label="About ${escAttr(e.full)}" aria-controls="rm-info-card" aria-expanded="${rmUi.info.key === e.key}">${rmIcon('info')}</button>`;
   return `<li class="${cls}" data-key="${escAttr(e.key)}">
@@ -2502,7 +2513,7 @@ function rmRenderBar() {
     return;
   }
   const { entries, near, tol, loose, link } = getBoxMatchInfo(box);
-  const { index, entry: first } = shownMatch(box, entries), written = !!first && isWritten(box, first, loose, entries);
+  const { entry: first } = shownMatch(box, entries, near), written = !!first && isWritten(box, first, loose, entries);
   const names = barNames(box), known = rmWidthKnown(box);
   const head = `<div class="rm-bar-head">
       <span class="rm-bar-w" title="${escAttr(`${known ? '' : `${rmGradeWhat(box, rmGrade(box))} `}${rmBarTitle(box)}`)}">${known ? `${box.w.toFixed(2)} px` : RM_GRADES.side[0]}</span>
@@ -2529,7 +2540,7 @@ function rmRenderBar() {
     const tagged = new Set(entries.map(e => rmOrigin(box, e)?.list?.id)).size > 1;
     const all = rmUi.allFits || entries.length <= RM_FITS_SHOWN + 2;
     const rows = (all ? entries : entries.slice(0, RM_FITS_SHOWN))
-      .map((e, i) => rmFitRow(box, e, { shown: written && i === index, pickable: true, tagged, loose })).join('');
+      .map(e => rmFitRow(box, e, { shown: written && e === first, tagged })).join('');
     const warning = known ? `No name fits the pen-exact width (±${+effectiveTolerance(box).toFixed(2)} px). The nearest within ±${+tol.toFixed(2)} px:`
       : `The hidden width is unknown. These names fall outside the estimated range and are shown within the ${+tol.toFixed(2)} px tolerance.`;
     body = `${loose ? `<p class="rm-note is-warn">${warning}</p>` : ''}
@@ -2543,7 +2554,7 @@ function rmRenderBar() {
   const misses = loose ? [] : near.filter(e => !shownKeys.has(e.key));
   const nearHtml = misses.length ? `<details class="rm-near"${rmUi.nearOpen ? ' open' : ''} data-ui="nearOpen">
       <summary>${misses.length} near ${misses.length === 1 ? 'miss' : 'misses'}</summary>
-      <ol class="rm-fits">${misses.map(e => rmFitRow(box, e, { shown: false, pickable: false, tagged: false, loose })).join('')}</ol>
+      <ol class="rm-fits">${misses.map(e => rmFitRow(box, e, { shown: written && e === first, tagged: false })).join('')}</ol>
     </details>` : '';
   const lacking = box.unshaped ? `<p class="rm-note">${rmNumber(box.unshaped)} ${box.unshaped === 1 ? 'name has' : 'names have'} characters ${escAttr(box.shapedFace?.family || 'the face')} cannot draw: not compared.</p>` : '';
   host.innerHTML = `${head}${rmHowHtml(box)}${linkNote}${body}${lacking}${nearHtml}`;
@@ -3048,17 +3059,23 @@ function rmTypePattern(input) {
   nameSettingsChangedSoon();
 }
 
-// Typing a text pill's characters: the pattern follows each keystroke, the
-// field keeps the focus. Emptied, the text goes when the field is left.
+// Keep the input's original tree path usable even after deleting the last
+// character. The pattern and track lose the pill immediately, but typing
+// again in the same field can still put text back in exactly that spot.
 function rmTypeText(input) {
   const f = rmFormatOf(input);
   const li = input.closest('[data-fid]');
-  const tree = f && parseNamePattern(f.pattern).tree;
-  if (!input.value || !tree || !li) return;
-  const copy = structuredClone(tree);
-  const x = nameTreeAt(copy, rmPath(input.closest('.rm-pop')?.dataset.path ?? ''))?.node;
+  const p = input.closest('.rm-pop')?.dataset.path;
+  if (!f || !li || p == null) return;
+  input.dataset.originalPattern ??= f.pattern;
+  const copy = structuredClone(parseNamePattern(input.dataset.originalPattern).tree);
+  if (!copy) return;
+  const path = rmPath(p);
+  const x = nameTreeAt(copy, path)?.node;
   if (x?.t !== 'text') return;
-  x.s = input.value;
+  if (input.value) x.s = input.value;
+  else nameTreeRemove(copy, path);
+  rmUi.pill = input.value ? p : null;
   f.pattern = patternOfNameTree(copy);
   ownFormats();
   rmRefreshFormat(li, f);
@@ -3453,8 +3470,8 @@ function rmOnChange(e) {
         return [...group.slice(0, -1), group[group.length - 1] + path[path.length - 1]];
       });
       break;
-    case 'text-input':   // left empty: the text goes
-      if (!t.value) rmEditPill(t, (x, tree, path) => { nameTreeRemove(tree, path); return null; });
+    case 'text-input':   // the input event already removed an empty pill
+      if (!t.value) rmRenderFormat();
       break;
     case 'gender': {
       const box = getSelectedRedaction();
@@ -3565,8 +3582,8 @@ function rmWirePanel() {
       e.stopPropagation();
       return;
     }
-    if (rmUi.pill == null || !e.target.closest?.('.rm-editor')) return;
-    const p = rmUi.pill;
+    const p = rmUi.pill ?? e.target.closest?.('.rm-pop')?.dataset.path;
+    if (p == null || !e.target.closest?.('.rm-editor')) return;
     rmUi.pill = null;
     rmRenderFormat();
     panel.querySelector(`.rm-pill[data-path="${p}"]`)?.focus();

@@ -5,9 +5,8 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import { build, WEB } from '../../../tools/build.mjs';
+import { build } from '../../../tools/build.mjs';
 
 const { html, plugins } = build({ write: false });
 const skip = !plugins.some(p => p.name === 'redaction_matching') && 'plugin not installed';
@@ -26,7 +25,7 @@ test('the panel is on the page', { skip }, () => {
 });
 
 test('redaction_matching: api.js keeps its seams and measures plain advances', { skip }, () => {
-  const src = fs.readFileSync(path.join(WEB, 'plugins', 'redaction_matching', 'api.js'), 'utf8');
+  const src = fs.readFileSync(new URL('../../../web/plugins/redaction_matching/api.js', import.meta.url), 'utf8');
   // (handleManualAddBox is text_tool's: the copy here was replaced by it at load and never ran)
   for (const gone of ['firstLetter', 'lastLetter', 'fontFamilyToTtf', 'handleManualAddBox']) assert.ok(!src.includes(gone), `${gone} is back in api.js`);
   assert.ok(src.includes('ligatures: false'), 'candidate widths are plain advances');

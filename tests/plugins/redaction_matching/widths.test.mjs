@@ -1,5 +1,5 @@
 // Every name of the lists, in every face: as wide by the shaper's table as
-// HarfBuzz sets it. Runs where the faces are (Recto), skipped elsewhere.
+// HarfBuzz sets it. Use Recto's shaper and faces with this checkout's lists.
 //
 //   node --test tests/plugins/redaction_matching/widths.test.mjs
 
@@ -17,7 +17,8 @@ test('every name of the lists is as wide by the table as HarfBuzz sets it, in ev
   const hb = await import(pathToFileURL(at('vendor', 'harfbuzz', 'index.mjs')).href);
   await import(pathToFileURL(at('plugins', 'text_tool', 'shaping.js')).href);
   const catalogue = JSON.parse(generated['fonts.json']), shaper = globalThis.ShapingCore.createShaper({ hb, catalogue, loadFont: async f => fs.readFileSync(at('assets', 'fonts', f)) });
-  const list = f => { const l = JSON.parse(fs.readFileSync(at('plugins', 'redaction_matching', f), 'utf8')); return Array.isArray(l) ? l : Object.values(l).find(Array.isArray); }, all = v => [v ?? []].flat();
+  const plugin = new URL('../../../web/plugins/redaction_matching/', import.meta.url);
+  const list = f => { const l = JSON.parse(fs.readFileSync(new URL(f, plugin), 'utf8')); return Array.isArray(l) ? l : Object.values(l).find(Array.isArray); }, all = v => [v ?? []].flat();
   const names = [...new Set(['names.json', 'contacts-businesses.json'].flatMap(list).flatMap(p => (typeof p === 'string' ? [p] : [...all(p.last), ...all(p.first).flatMap(f => all(p.last).map(l => `${f} ${l}`)), ...all(p.email)])).filter(Boolean))];
   assert.ok(names.length > 3000, `${names.length} names`);
   const files = [...new Set(catalogue.families.flatMap(f => Object.keys(f.files).filter(k => f.present[k]).map(k => f.files[k])))], how = { kern: true, ligatures: false };

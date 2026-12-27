@@ -200,6 +200,45 @@ test('a near miss the page vouches for joins a pen-exact list', async () => {
   delete globalThis.ocrTestHypothesis;
 });
 
+test('a folded near miss can be pinned without changing a contradicted fit or its tolerance', () => {
+  useNames(WIDTH_PEOPLE);
+  const box = bar({ widthFace: 'times16', widthRule: 'links', widths: { 'Justin Nelson': 120.45, 'Nicki Haskell': 121.32 } });
+  box.refineInfo = { ...exactInfo(box), slack: 0.05 };
+  box.verdicts = { 'Justin Nelson': { verdict: 'contradicted' }, 'Nicki Haskell': { verdict: 'no-evidence' } };
+  utbState.boxes = [box];
+  utbState.selectedId = box.id;
+  _measuredKey.set(box, barNames(box).key);
+  const host = {}, get = document.getElementById;
+  document.getElementById = id => id === 'rm-bar' ? host : null;
+  try {
+    labelBar(box);
+    rmRenderBar();
+    assert.equal(box.labelText, '');
+    assert.match(host.innerHTML, /rm-near[^]*is-pickable[^>]*data-key="Nicki Haskell"/);
+    setBoxMatch(box.id, 'Nicki Haskell');
+    assert.equal(box.labelText, 'Nicki Haskell');
+    assert.equal(box.labelColor, VERDICT_COLOR['no-evidence']);
+    assert.match(host.innerHTML, /rm-near[^]*is-shown is-pinned[^>]*data-key="Nicki Haskell"/);
+    assert.deepEqual(getBoxMatches(box), ['Justin Nelson']);
+    assert.deepEqual(rmFitCount(box), { n: 1, left: 0, open: false });
+    assert.equal(getBoxMatchInfo(box).tol, 0.1);
+    assert.equal(getBoxMatchInfo(box).loose, false);
+    cycleBoxMatch(-1, box.id);
+    assert.equal(box.matchPick, 'Justin Nelson', 'cycling from the folded pin returns to the fits');
+    setBoxMatch(box.id, 'Nicki Haskell');
+    setBoxMatch(box.id, null);
+    assert.equal(box.labelText, '');
+    setBoxMatch(box.id, 'Nicki Haskell');
+    box.tolerance = 0.5;
+    labelBar(box);
+    assert.equal(box.labelText, '', 'the pin no longer lies within the field');
+  } finally {
+    document.getElementById = get;
+    utbState.selectedId = null;
+    utbState.boxes = [];
+  }
+});
+
 test('a detector edge admits names narrower than the bar by the redactor\'s padding', () => {
   // "[Bledsoe] [is a]": the right edge is the black box's, 4.4 px past the name.
   useNames([person(null, 'Bledsoe'), person(null, 'Wide'), person(null, 'Far')]);
@@ -778,6 +817,11 @@ test('picking a pair reading labels both bars; the partner follows a pair pick',
   cycleBoxMatch(1, 'A');
   assert.notEqual(shownMatch(A, getBoxMatchInfo(A).entries).name, first);
   assert.equal(A.matchPick, B.matchPick);
+  A.widths['Sarah Kellen'] = A.w + 2.5;
+  assert.ok(getBoxMatchInfo(A).near.some(e => e.key === 'Sarah Kellen'));
+  setBoxMatch('A', 'Sarah Kellen');
+  assert.equal(A.labelText, 'Sarah Kellen');
+  assert.equal(B.matchPick, null, 'a folded single replaces both halves of a pair pin');
 });
 
 test('a pair is judged on both bars: contradicted anywhere is contradicted', async () => {
@@ -878,6 +922,28 @@ test('the pills write a pattern back as it was', () => {
   assert.equal(patternOfNameTree(parseNamePattern('{ Last }').tree), '{Last}', 'spaces in braces are not kept');
 });
 
+test('an empty text input can restore a separator inside an optional group until blur', () => {
+  const s = state.nameSettings, f = s.formats[0];
+  const row = { dataset: { fid: f.id }, querySelector: () => null };
+  const pop = { dataset: { path: '1.0' } };
+  const input = { dataset: { act: 'text-input' }, closest: sel => sel === '.rm-pop' ? pop : row };
+  const type = value => { input.value = value; rmOnInput({ target: input }); return f.pattern; };
+  const saved = structuredClone(s);
+  try {
+    f.pattern = '{First}[, {M}.] {Last}';
+    assert.equal(type(','), '{First}[,{M}.] {Last}');
+    assert.equal(type(''), '{First}[{M}.] {Last}');
+    assert.equal(type(' '), '{First}[ {M}.] {Last}');
+    assert.equal(type(''), '{First}[{M}.] {Last}');
+    rmOnChange({ target: input });
+    assert.equal(f.pattern, '{First}[{M}.] {Last}', 'blur leaves the adjacent part alone');
+  } finally {
+    clearTimeout(rmUi.timers.settings);
+    rmUi.pill = null;
+    state.nameSettings = saved;
+  }
+});
+
 test('what the pills do to a tree: optional, required, remove, move, add', () => {
   const edit = (pattern, fn) => {
     const tree = structuredClone(parseNamePattern(pattern).tree);
@@ -895,11 +961,16 @@ test('what the pills do to a tree: optional, required, remove, move, add', () =>
   assert.equal(edit('{Last}, {First}', t => nameTreeRemove(t, [2]))[0], '{Last}');
   assert.equal(edit('{Title} {First} {Last}', t => nameTreeRemove(t, [0]))[0], '{First} {Last}');
   assert.equal(edit('{First}[ {M}.] {Last}', t => nameTreeRemove(t, [1, 1]))[0], '{First} {Last}');
-  // a part steps over text to the next part; text steps one place; a drag moves one node
+  // Steps and caret drops leave the separators in place unless moving text itself.
   assert.deepEqual(edit('{Last}, {First}', t => nameTreeStep(t, [2], -1)), ['{First}, {Last}', [0]]);
   assert.deepEqual(edit('{First} {Last}', t => nameTreeStep(t, [1], 1)), ['{First}{Last} ', [2]]);
   assert.deepEqual(edit('{First} {Last}', t => nameTreeStep(t, [0], -1)), ['{First} {Last}', [0]], 'nowhere to go');
-  assert.equal(edit('{First} {Last}', t => nameTreeMove(t, 2, 0))[0], '{Last}{First} ');
+  assert.deepEqual(edit('{First} {Last}', t => nameTreeMove(t, 2, 0)), ['{Last} {First}', 0]);
+  assert.deepEqual(edit('{Last}, {First}', t => nameTreeMove(t, 0, 3)), ['{First}, {Last}', 2]);
+  assert.deepEqual(edit('{First} {Middle}-{Last}', t => nameTreeMove(t, 4, 0)), ['{Last} {First}-{Middle}', 0]);
+  assert.deepEqual(edit('{First} {Middle}-{Last}', t => nameTreeMove(t, 0, 4)), ['{Middle} {First}-{Last}', 2]);
+  assert.deepEqual(edit('{First}{Last}', t => nameTreeMove(t, 0, 2)), ['{Last}{First}', 1]);
+  assert.deepEqual(edit('{First} {Last}', t => nameTreeMove(t, 1, 3)), ['{First}{Last} ', 2]);
   // the palette: where a part usually goes, optional when only some entries have it
   assert.deepEqual(edit('{First} {Last}', t => nameTreeAdd(t, 'middleInitial')), ['{First}[ {M.}] {Last}', [1, 1]]);
   assert.equal(edit('{First} {Last}', t => nameTreeAdd(t, 'prefix'))[0], '[{Title} ]{First} {Last}');
@@ -1086,13 +1157,22 @@ test('each bar has its own settings, copied from the defaults; Apply to all bars
   ensureBoxNameSettings(A).formats[0].pattern = '{LAST}, {First}';
   assert.equal(ensureBoxNameSettings(B).formats[0].pattern, '{First} {Last}', 'B keeps its own');
   assert.ok(getBoxCandidates(A).includes('KELLEN, Sarah'));
-  utbState.selectedId = 'pA';
-  applyNameFormatToAll();
-  utbState.selectedId = null;
-  assert.equal(B.nameSettings.formats[0].pattern, '{LAST}, {First}');
-  assert.equal(state.nameSettings.formats[0].pattern, '{LAST}, {First}', 'and new bars');
-  state.nameSettings = defaultNameSettings();
-  utbState.boxes = [];
+  for (const s of [A.nameSettings, B.nameSettings]) Object.assign(s, { field: 'surname', capitals: true });
+  try {
+    utbState.selectedId = 'pA';
+    applyNameFormatToAll();
+    assert.equal(B.nameSettings.formats[0].pattern, '{LAST}, {First}');
+    assert.equal(state.nameSettings.formats[0].pattern, '{LAST}, {First}', 'and new bars');
+    for (const s of [A.nameSettings, B.nameSettings, state.nameSettings]) {
+      assert.equal(s.own, true);
+      assert.equal(s.field, null);
+      assert.equal(s.capitals, false, 'no inferred capitals left after Apply to all bars');
+    }
+  } finally {
+    utbState.selectedId = null;
+    state.nameSettings = defaultNameSettings();
+    utbState.boxes = [];
+  }
 });
 
 test('every spelling counts by default', () => {
@@ -1548,6 +1628,14 @@ function lineWithBars(text, { y = 100, type = 'ocr', page = 1 } = {}) {
   }
   return [{ id: `line${++n}`, type, page, x: 0, y, w: x, h: 16, sizePt: 12, text, baseCharPositions: chars }, ...bars];
 }
+
+test('a sibling bar starts at its left edge when measuring gaps beside punctuation', () => {
+  const [line, name, address] = lineWithBars('To: "■" <■>');
+  utbState.boxes = [line, name, address];
+  assert.deepEqual(barLine(name), { before: 'To: "', after: '" <■>' });
+  assert.deepEqual(barLine(address), { before: 'To: "■" <', after: '>' });
+  utbState.boxes = [];
+});
 
 test('what stands beside a bar says what it hides, and sets its formats until somebody does', () => {
   const field = text => { const [line, ...bars] = lineWithBars(text); utbState.boxes = [line, ...bars]; return bars.map(b => barField(barLine(b))); };

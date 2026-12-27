@@ -28,4 +28,99 @@ export async function exercise(page, doc, note) {
     if (Math.abs(is.x - was.x) > 2 || is.w !== was.w || Math.abs(is.y - was.y) > 2) throw new Error(`${from}: the bar moved: ${JSON.stringify([was, is])}`);
   }
   note.push('a bar pressed opens its names');
+  // A separate bar with one contradicted fit and one folded alternative,
+  // independent of the startup document's filters and linked bars.
+  await page.evaluate(() => {
+    const selected = utbState.selectedId;
+    const b = utbState.addBox({ type: 'redaction', page: 1, x: 20, y: 20, w: 100, h: 20, nameSettings: defaultNameSettings() });
+    utbState.selectedId = b.id;
+    try {
+      const { key, list: [fit, miss] } = barNames(b);
+      _measuredKey.set(b, key);
+      b.refineInfo = { exact: true, x: b.x, w: b.w, left: {}, right: {} };
+      b.widths = { [fit]: b.w, [miss]: b.w + 1 };
+      b.verdicts = { [fit]: { verdict: 'contradicted' }, [miss]: { verdict: 'no-evidence' } };
+      rmRenderBar();
+      const row = () => document.querySelector('#rm-bar .rm-near .rm-fit');
+      document.querySelector('#rm-bar .rm-near > summary').click();
+      row().click();
+      if (!row().classList.contains('is-pinned') || b.labelText !== caseName(b, miss)) throw Error('near miss did not pin');
+      row().click();
+      if (b.matchPick || b.labelText) throw Error('near miss did not unpin');
+    } finally {
+      utbState.removeBox(b.id);
+      document.querySelector(`.utb-group[data-id="${b.id}"]`)?.remove();
+      utbState.selectedId = selected;
+      rmRenderBar();
+    }
+  });
+  note.push('near miss pinned and unpinned');
+  await exercisePills(page);
+  note.push('caret drop and empty separator');
+}
+
+async function exercisePills(page) {
+  // Edit the defaults so measurements on a selected bar cannot move the track.
+  const saved = await page.evaluate(() => {
+    const saved = { settings: state.nameSettings, selected: utbState.selectedId };
+    utbState.selectedId = null;
+    state.nameSettings = defaultNameSettings();
+    rmUi.openFormat = 'f1';
+    document.getElementById('rm-format-sec').open = true;
+    rmRenderPanel();
+    return saved;
+  });
+  const check = async expected => {
+    const actual = await page.evaluate(() => [
+      getActiveNameSettings().formats[0].pattern,
+      document.querySelector('[data-act="ed-pattern"]').value,
+      [...document.querySelectorAll('.rm-pills .rm-pill')].map(p => p.classList.contains('is-text')
+        ? p.textContent.replaceAll('␣', ' ') : `{${p.textContent}}`).join(''),
+    ]);
+    if (actual.some(p => p !== expected)) throw Error(`expected ${expected} in format, input and track, got ${JSON.stringify(actual)}`);
+  };
+  try {
+    const [first, , last] = await page.$$eval('.rm-pills .rm-pill', pills => {
+      pills[0].scrollIntoView({ block: 'center' });
+      return pills.map(p => {
+        const r = p.getBoundingClientRect();
+        return { left: r.left, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      });
+    });
+    await page.mouse.move(last.x, last.y);
+    await page.mouse.down();
+    await page.mouse.move(first.left + 1, first.y, { steps: 5 });
+    if (!await page.$('.rm-caret:not([hidden])')) throw Error('missing insertion caret');
+    await page.mouse.up();
+    await check('{Last} {First}');
+    await page.click('.rm-pill.is-text');
+    await page.focus('[data-act="text-input"]');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');
+    await check('{Last}{First}');
+    await page.keyboard.type(', ');
+    await check('{Last}, {First}');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    await check('{Last}{First}');
+    if (await page.$('.rm-pop')) throw Error('Escape left the text editor open');
+    // A blur after clearing a trailing text pill must not remove another part.
+    await page.click('[data-act="pal-add"][data-add="text"]');
+    await page.focus('[data-act="text-input"]');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Tab');
+    await check('{Last}{First}');
+  } finally {
+    await page.evaluate(saved => {
+      clearTimeout(rmUi.timers.settings);
+      state.nameSettings = saved.settings;
+      utbState.selectedId = saved.selected;
+      rebuildTemplateUnion();
+      rmUi.openFormat = rmUi.pill = null;
+      document.getElementById('rm-format-sec').open = false;
+      rmRenderPanel();
+    }, saved);
+  }
 }

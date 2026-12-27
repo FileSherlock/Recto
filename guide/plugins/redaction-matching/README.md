@@ -17,8 +17,8 @@ beside Recto — the arrangement tol0's engine has). Recto's
 folders at the same paths, synced in by its `npm run sync:recto`: change them
 there, never in Recto — the sync refuses to overwrite a copy that was changed
 in Recto. In `redaction-matching`, `npm run serve` is this site with the
-working copy in place of Recto's (`tools/serve.mjs --plugin <folder>`), and
-`npm test` runs the suites below against it.
+working copy in place of Recto's (`tools/serve.mjs --plugin <folder>`).
+Both `npm test` and `npm run smoke` use that checkout's code, lists and tests.
 
 ## Lists — what names there are
 
@@ -225,14 +225,16 @@ optional (its **?** makes it required again):
   part, its case (**Aa** as written, **AA** capitals, **aa** lowercase; an
   initial **A** or **a**), a full stop after it — and *+ or another part* adds a choice (after
   First comes Nickname, after Mr comes Ms). Text has one click for the usual
-  separators (␣ `,␣` `,` `.` `.␣` `_` `-` `@`) and a field for anything else;
-  emptied, the text goes when the field is left. Both have *Optional*, ← →
+  separators (␣ `,␣` `,` `.` `.␣` `_` `-` `@`) and a field for anything else.
+  Clearing the field immediately removes the text from the pattern. Type a
+  replacement in the same field or press Escape to leave it empty.
+  Both have *Optional*, ← →
   (a part changes places with the next part, the text between staying where it
   is), and remove (a part goes with the text after it, or — last — the text
   before it, so what stood around it still reads). Escape closes them.
-- **Drag** a pill, or an optional group as a whole, to a place between two
-  others (a caret shows where), or onto the middle of another part to swap
-  the two. Pointer events: a finger drags too.
+- **Drag** a part or optional group to the caret to reorder the parts, or
+  onto the middle of another part to swap the two. Both keep the separators
+  in place. Drag a text pill to move the separator itself. Touch works too.
 - **The palette** under the track adds First, Middle, Last, Title, Suffix,
   Mr / Ms, E-mail or Text — at a click where it usually goes (a title first,
   the middle initial after the first name, the rest last), or dragged to
@@ -440,15 +442,18 @@ are not thrown away. With a hypothesis tester present they are scored too, and
 one the page **could not contradict** joins the list (its offset underlined
 with dots; its ℹ card says so) — width ranks, the page decides. That is what
 kept *Richard Barnett* in view while HarfBuzz still formed the `tt` ligature
-that put it 0.51 px short of its pen-exact bar. Where each name was laid into
-  the bar's line (`box.widthRule`) none is taken in: of 1,643 hidden texts on such
-  bars the page vouched for none that missed. The others wait folded under
-*n near misses*. Without a tester they are the fallback when nothing fits at
-all, shown under a red *No name fits the pen-exact width* note as near
-misses, never as fits — and nothing is written on the bar from such a list
-unless the user pins one of its names. A tolerance changed in the Text panel
-lets other names in without a new measurement: those the page has not
-judged are judged then, and the bar labelled again.
+that put it 0.51 px short of its pen-exact bar. When the reader lays each
+name into the bar's line (`box.widthRule`), a near miss stays outside the
+fit list. In a sample of 1,643 hidden texts on such bars the page vouched
+for none that missed.
+
+Expand *n near misses* to pin or unpin any of the remaining names, even
+when the pixels contradict the only exact fit. A manual pin leaves the fit
+count, ranking and tolerance unchanged. If the list has no fits, the panel
+shows the near misses directly under *No name fits the pen-exact width*.
+These names appear on the bar only when pinned. Changing Tolerance in the
+Text panel reuses the measured widths, checks newly admitted names against
+the pixels and refreshes the label.
 
 ## Page-pixel verdicts
 
@@ -643,7 +648,7 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
 - Reads `utbState.boxes` (text_tool) and writes `box.text` / `box.labelText`,
   `box.labelColor`, `box.labelAlign`, `box.widths`, `box.widthFace`, `box.widthRule`,
   `box.widthError`, `box.shapedFace`, `box.unshaped`, `box.verdicts`,
-  `box.widthHow`, `box.widthOpen`, `box.widthOpenSide`, `box.widthPitch`,
+  `box.widthHow`, `box.widthLoosePens`, `box.widthOpen`, `box.widthOpenSide`, `box.widthPitch`,
   `box.matchPick`, `box.nameSettings`, `box.candidates`.
 - Listens to **`redaction:refined`** (remnant letters → letter filter) and
   **`document:opening`**: a measurement or scoring still running for the old
@@ -656,7 +661,7 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
   a bar or a whole line without calling `updateAllMatchesView`.
 - Reads **`box.refineInfo`** (`exact`, `left` / `right`, `blocked`) when a
   refiner wrote it; without one every bar is a raster bar with detector edges.
-- Calls **`window.ocrTestHypothesis`**, **`window.ocrMeasureWidths`** and
+- Calls **`window.pdfMeasureWidths`**, **`window.ocrTestHypothesis`**, **`window.ocrMeasureWidths`** and
   **`window.ocrDocumentType`** when defined; **`Shaping.widths`**, **`getNaturalSpaceWidth`**,
   **`renderBox`**, **`GEO`**, **`selectBoxInSVG`** / **`syncToolbarToBox`**
   through guards.
@@ -673,8 +678,8 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
 
 ## Tests
 
-`node --test "tests/**/*.test.mjs"` runs both suites in
-`tests/plugins/redaction_matching/`:
+`node --test "tests/**/*.test.mjs"` runs three suites in
+`tests/plugins/redaction_matching/`.
 
 - `page.test.mjs` — on the generated page: the panel's controls, and what
   `api.js` must (and must not) contain. Skipped when the plugin is not
@@ -696,6 +701,15 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
   the gender filter, and the ℹ card (cut-off addresses kept out of the
   formats, an entry's full name, other spellings and links, how a reading fits, every entry behind a name, a pair's one person, a list's text
   never markup).
+- `widths.test.mjs` compares tabled glyphs and advances with HarfBuzz for
+  both local name lists in every installed face. Recto supplies the fonts
+  and shaper in both checkouts.
+
+The browser harness runs `smoke.mjs` separately. On the startup document
+it checks bar selection, pinning a folded near miss, dragging a part to a
+caret and editing a separator through an empty field. Run just that document
+with `npm run smoke -- --only startup` in the plugin repository or
+`node tests/smoke/smoke.mjs --only startup` in Recto.
 
 ## Dependencies
 
@@ -703,7 +717,8 @@ leaves that panel in place, and with a tool in hand the press is the tool's.
 redaction_matching ──utbState / renderBox / Shaping / getNaturalSpaceWidth──> text_tool ──> core (web/core/)
                    ──GEO, state, els, PDFHooks, assetURL───────────────────> core
                    ──'redaction:refined', box.refineInfo (optional)────────> a refiner
-                   ──window.ocrTestHypothesis, ocrMeasureWidths (optional)─> a reader (ocr_tool)
+                   ──ocrTestHypothesis, ocrMeasureWidths, ocrDocumentType─> a reader (ocr_tool, optional)
+                   ──pdfMeasureWidths (optional)──────────────────────────> vector_redactions
 ```
 
 Removing it: delete `web/plugins/redaction_matching/`,

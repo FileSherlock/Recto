@@ -15,7 +15,8 @@
 //   quiesce(page)      stop background work before the next document
 // --plugin <folder> (repeatable) is passed on to tools/serve.mjs: the site runs
 // with that plugin folder in place of web/plugins/<its name>/ — a plugin
-// developed in a repository of its own, checked before it is synced in.
+// developed in a repository of its own, checked before it is synced in. For a
+// web/plugins/<name> overlay, take tests/plugins/<name> from that checkout too.
 // Not part of `node --test`: it needs Chrome and takes a minute.
 //
 // puppeteer-core is not a dependency of this repository (it has none); the
@@ -32,7 +33,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const args = process.argv.slice(2);
 const option = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
 // every --plugin <folder>, made absolute: the server runs in this repository's root
-const overlays = args.flatMap((a, i) => (a === '--plugin' && args[i + 1] ? ['--plugin', path.resolve(args[i + 1])] : []));
+const overlays = args.flatMap((a, i) => (a === '--plugin' && args[i + 1] ? [path.resolve(args[i + 1])] : []));
 
 const CHROME = option('--chrome') || process.env.CHROME || [
   '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
@@ -60,9 +61,18 @@ const SWITCHES = ['tt-studio-btn', 'fabric-bold', 'fabric-italic', 'fabric-under
 async function pluginSteps() {
   const steps = [];
   const dir = path.join(ROOT, 'web', 'plugins');
+  const roots = new Map();
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-    const file = path.join(ROOT, 'tests', 'plugins', name, 'smoke.mjs');
-    if (fs.existsSync(path.join(dir, name, 'plugin.json')) && fs.existsSync(file)) steps.push({ name, ...(await import(pathToFileURL(file).href)) });
+    if (fs.existsSync(path.join(dir, name, 'plugin.json'))) roots.set(name, ROOT);
+  }
+  for (const folder of overlays) {
+    const root = path.resolve(folder, '../../..');
+    const { name } = JSON.parse(fs.readFileSync(path.join(folder, 'plugin.json'), 'utf8'));
+    if (name === path.basename(folder) && folder === path.join(root, 'web', 'plugins', name)) roots.set(name, root);
+  }
+  for (const [name, root] of roots) {
+    const file = path.join(root, 'tests', 'plugins', name, 'smoke.mjs');
+    if (fs.existsSync(file)) steps.push({ name, ...(await import(pathToFileURL(file).href)) });
   }
   return steps;
 }
@@ -75,8 +85,9 @@ const freePort = () => new Promise((resolve, reject) => {
 
 async function main() {
   const port = await freePort(), base = `http://127.0.0.1:${port}`;
-  const server = spawn(process.execPath, [path.join('tools', 'serve.mjs'), String(port), ...overlays], { cwd: ROOT, stdio: 'ignore' });
   const steps = await pluginSteps();
+  const serverArgs = [path.join('tools', 'serve.mjs'), String(port), ...overlays.flatMap(folder => ['--plugin', folder])];
+  const server = spawn(process.execPath, serverArgs, { cwd: ROOT, stdio: 'ignore' });
   let browser, failures = 0;
   try {
     for (let i = 0; ; i++) {
