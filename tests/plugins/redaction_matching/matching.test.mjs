@@ -42,9 +42,13 @@ globalThis.GEO = { docScale: () => 100 * 96 / 72, docPxPerPt: () => 96 / 72, doc
 const HB = { Ada: 30.0, Bob: 40.0, 'Cy Dee': 50.0 };
 globalThis.assetURL = (p) => p;
 globalThis.Shaping = { widths: async (body) => ({ results: body.strings.map((s) => ({ width: HB[s] ?? 0 })) }) };
-globalThis.fetch = async () => ({ ok: false, status: 404 });
+// The engine (engine.wasm, beside api.js) is fetched as the page fetches it; no list is.
+globalThis.fetch = async (url) => (/\.wasm$/.test(url)
+  ? { ok: true, arrayBuffer: async () => fs.readFileSync(path.join(root, path.basename(String(url)))) }
+  : { ok: false, status: 404 });
 
 vm.runInThisContext(fs.readFileSync(path.join(root, 'api.js'), 'utf8'));
+assert.ok(await rmEngineReady, 'the matching engine loads');
 for (const fn of ['getBoxMatchInfo', 'getBoxMatches', 'effectiveTolerance', 'scoreMatches', 'shownMatch', 'matchesLetterFilter',
                   'linkFor', 'halfStrings', 'setBoxMatch', 'cycleBoxMatch', 'fitRange', 'seenPadding', 'rmGrade', 'rmEdgeText', 'rmMeasureText', 'rmHowHtml', 'parseNamePattern', 'nameFromPattern',
                   'namesOfPattern', 'patternOfNameTree', 'makeNames', 'setNameList', 'calculateWidthsForRedaction']) {

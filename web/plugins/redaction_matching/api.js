@@ -15,6 +15,547 @@
    syncNameSettingsUI): keep those names and signatures. Every other plugin's
    globals share the page, hence the distinctive names (`rm…` for the panel). */
 
+// ── The engine ──────────────────────────────────────────────
+//
+// The matcher itself is Rust, compiled to WebAssembly: engine.wasm in this
+// folder, built from engine/ by tools/build-engine.mjs. It holds the name
+// lists and every rule — which names a format writes, whose edges a bar has,
+// what fits it, how the readings rank, what a bar is labelled with. This
+// script is its host: it owns the page (text_tool's boxes, the panel, the
+// measuring and the pixel tests, which are other plugins' and asynchronous)
+// and asks the engine by name, `rm('fit_range', …)`.
+//
+// The boxes are the host's objects, changed by every other plugin without a
+// word, so the engine keeps none of them. A question is about one bar, whose
+// view goes with it (rmBarView: what the matcher reads of a box, no more);
+// whatever else the answer needs — the other bars of its page, the letters on
+// its row, the document's bars — the engine *pulls* while it works (rmPull),
+// and only what it needs. So every answer is about the page as it is now.
+// Many questions asked in one go, with nothing between them that could change
+// the page, are one look at it (rmLook): what is pulled is pulled once.
+//
+// The wire: a request is JSON, `{ f, a, ppp, look, me }` (the look it belongs
+// to, and the bar's place on its page where that is known); beside it go the doubles that
+// would be too many to spell (a bar's widths, one per candidate name), which
+// the arguments name by [offset, length]. An answer is JSON. A number that
+// JSON cannot say crosses as 'NaN', 'Infinity', '-Infinity' or '-0' (rmNum /
+// rmNumOf): `JSON.stringify(NaN)` is null, and null is "not there".
+// engine/src/abi.rs is the other end.
+//
+// The engine is fetched like the lists (assetURL: its URL carries its hash)
+// and is there a moment after this script ran. Until then nothing is asked:
+// the panel is drawn and the lists' names are read once it is
+// (rmEngineReady), and what Recto calls before that waits for it or does what
+// needs no matcher (a bar is selected; a list's file is kept for the plugins
+// that read it). Should it fall over, a new one is started (rmEngineRestart).
+const rmEngine = { x: null, error: null, defs: null, module: null, restarts: 0, coming: null };
+const rmText = { enc: typeof TextEncoder === 'function' ? new TextEncoder() : null, dec: typeof TextDecoder === 'function' ? new TextDecoder() : null };
+
+// Half a surrogate pair in a string — a letter a PDF's font map names by one
+// half, a reader's letter cut out of a pair, a name pasted broken — is written
+// by JSON.stringify as an escape (\ud83d) that a reader of Unicode strings
+// refuses, and with it the whole question. It crosses as U+FFFD, which is what
+// every UTF-8 the page writes makes of it (TextEncoder): no letter, no digit,
+// no space, one unit long, as the half was. (`\\` first: a backslash the text
+// itself holds is not the start of such an escape.)
+const rmWire = text => (text.includes('\\ud') || text.includes('\\uD')
+  ? text.replace(/\\(?:\\|u[dD][89a-fA-F][0-9a-fA-F]{2})/g, m => (m.length === 2 ? m : '\\ufffd')) : text);
+
+/** Ask the engine. `nums`: the doubles beside the request, as one array or
+ *  as the pieces of one (`rmPieces`). (An address is read with `>>> 0`: past 2 GiB the engine hands it over
+ *  negative. And 0 is no address: the engine has no room left, and a new one
+ *  is started.) */
+function rm(f, a, nums = null) {
+  const x = rmEngine.x;
+  if (!x) throw new Error(`[redaction_matching] the matching engine is not loaded${rmEngine.error ? ` (${rmEngine.error})` : ' yet'}`);
+  const { look, box } = rmCtx, me = look.id && box ? look.placeOf(box) : undefined;
+  const text = rmWire(JSON.stringify({ f, a: a ?? null, ppp: rmNum(+rmPxPerPt()), look: look.id || undefined, me }));
+  const cap = text.length * 3;                     // UTF-8 of a UTF-16 unit is three bytes at most
+  const n = nums ? nums.length : 0;
+  const req = x.rm_alloc(cap) >>> 0, at = n ? x.rm_alloc(n * 8) >>> 0 : 0;
+  if (!req || (n && !at)) {
+    rmEngineRestart();
+    throw new Error(`[redaction_matching] ${f}: the engine has no room left for the question`);
+  }
+  const { written } = rmText.enc.encodeInto(text, new Uint8Array(x.memory.buffer, req, cap));
+  if (n) {
+    const room = new Float64Array(x.memory.buffer, at, n);
+    if (nums.parts) for (const [part, from] of nums.parts) room.set(part, from);
+    else room.set(nums);
+  }
+  rmPull.failed = null;
+  let out;
+  try {
+    out = x.rm_call(req, written, at, n) >>> 0;
+  } catch (e) {
+    // A trap: the engine says why if it can, and is then started afresh —
+    // a trap gives back neither the stack it stood on nor what it had taken.
+    let why = '';
+    try {
+      const p = x.rm_panic() >>> 0, len = p ? new DataView(x.memory.buffer).getUint32(p, true) : 0;
+      why = rmText.dec.decode(new Uint8Array(x.memory.buffer, p + 4, len));
+    } catch { /* it cannot say */ }
+    rmPull.failed = null;
+    rmEngineRestart();
+    throw new Error(`[redaction_matching] ${f} failed in the engine: ${why || e.message}`);
+  }
+  // What the page could not tell the engine while it worked: the answer is
+  // made of half a page, and is none. The question fails as it would have
+  // where the page is read directly — with the page's own error.
+  const failed = rmPull.failed;
+  rmPull.failed = null;
+  if (failed || !out) rmLookAgain();               // (nothing of a page that could not be read is kept for the next question)
+  if (!out || failed?.restart) {
+    rmEngineRestart();
+    throw failed?.error || new Error(`[redaction_matching] ${f}: the engine has no room left to answer`);
+  }
+  x.rm_free(req, cap);
+  if (n) x.rm_free(at, n * 8);
+  const len = new DataView(x.memory.buffer).getUint32(out, true);
+  const answer = failed ? null : JSON.parse(rmText.dec.decode(new Uint8Array(x.memory.buffer, out + 4, len)));
+  x.rm_free(out, len + 4);
+  if (failed) throw failed.error;
+  if (answer.err !== undefined) {
+    rmLookAgain();
+    throw new Error(`[redaction_matching] ${f}: ${answer.err}`);
+  }
+  return answer.ok;
+}
+
+// A number for the wire, and back: what JSON cannot say goes as a word — no
+// number, the infinities, and the zero that is negative (JSON.stringify
+// writes it 0, and `(-0).toFixed(2)` is "-0.00").
+const rmNum = v => (Number.isFinite(v) ? (v === 0 && 1 / v < 0 ? '-0' : v) : Number.isNaN(v) ? 'NaN' : v > 0 ? 'Infinity' : '-Infinity');
+const rmNumOf = v => (typeof v === 'string' ? Number(v) : v);
+// … of what a box holds: `undefined` where it holds nothing (left off the wire).
+const rmOpt = v => (v == null ? undefined : rmNum(+v));
+
+/** Doubles to go beside a request: `d.f[i] = v` for a value, `d.miss(i)`
+ *  where the host has none — a NaN no arithmetic makes (num::ABSENT_BITS), so
+ *  the engine tells "not measured" from a width that is not a number. */
+function rmDoubles(n) {
+  const f = new Float64Array(n), u = new Uint32Array(f.buffer);
+  return { f, miss(i) { u[2 * i] = 0x0a55; u[2 * i + 1] = 0x7ff80000; } };
+}
+
+/** Doubles that lie in several arrays, to go beside a request as one:
+ *  `add(part)` → where it begins, as the arguments name it ([offset, length]). */
+function rmPieces() {
+  const all = { length: 0, parts: [], add(part) { const at = [all.length, part.length]; all.parts.push([part, all.length]); all.length += part.length; return at; } };
+  return all;
+}
+/** A double as it is from one array to another — by its bits where it is no
+ *  number: a copy by value may lose which NaN it was, and "not there" is one. */
+function rmCopyDouble(from, i, to, j) {
+  const v = from[i];
+  if (v === v) { to[j] = v; return; }
+  const a = new Uint32Array(from.buffer, from.byteOffset + i * 8, 2), b = new Uint32Array(to.buffer, to.byteOffset + j * 8, 2);
+  b[0] = a[0]; b[1] = a[1];
+}
+const RM_MISS = (() => { const d = rmDoubles(1); d.miss(0); return new Uint32Array(d.f.buffer); })();
+/** Has a slot of such an array no value? */
+const rmMissing = (f, i) => {
+  if (f[i] === f[i]) return false;
+  const u = new Uint32Array(f.buffer, f.byteOffset + i * 8, 2);
+  return u[0] === RM_MISS[0] && u[1] === RM_MISS[1];
+};
+
+const rmPxPerPt = () => ((typeof GEO !== 'undefined' && typeof GEO.docPxPerPt === 'function') ? GEO.docPxPerPt() : 96 / 72);
+
+// What text_tool's Letter case does to a name, as the engine names it: '' |
+// 'all' | 'first' | 'last' (utbApplyCase: anything truthy that is not "all" or
+// "first" capitalises the last word; without text_tool, all of it).
+const rmCaseOf = box => {
+  const m = box?.uppercase;
+  if (!m) return '';
+  if (typeof utbApplyCase !== 'function') return 'all';
+  return m === true || m === 'all' ? 'all' : m === 'first' ? 'first' : 'last';
+};
+
+// A page is told to the engine as a token; the host alone compares pages. The
+// tokens are a document's own, so that a bar's view can be kept as written
+// (rmBarJson): they are forgotten with the document, and where pages are named
+// without end.
+const rmPages = { of: new Map(), values: [], epoch: 0 };
+function rmPageToken(page) {
+  // (a page that is no number is no page twice: `page === page` is what the host compares)
+  if (page !== page) return rmPages.values.push(page) - 1;
+  let k = rmPages.of.get(page);
+  if (k === undefined) { k = rmPages.values.push(page) - 1; rmPages.of.set(page, k); }
+  return k;
+}
+function rmForgetPages() {
+  rmPages.of = new Map(); rmPages.values = []; rmPages.epoch++;
+  rmBarsKept.clear();
+}
+
+/** What a bar's view is made of, read off the box. Nothing else of a bar
+ *  reaches the engine, and the view is made of these alone (rmBarView) — so a
+ *  bar that reads the same here is written the same. */
+function rmBarRaw(b) {
+  const i = b.refineInfo, how = b.widthHow, ink = b.ink, l = i?.left, r = i?.right;
+  return [b.id, b.page, b.x, b.y, b.w, b.h, b.sizePt, !!b.uppercase, b.tolerance, !!b.widthRule, how?.far, how?.lineLimit, !!b.widthFace, !!b.widthLoosePens, b.widthOpenSide,
+    !!ink, ink?.x0, ink?.x1,
+    !!i, !!i?.exact, i?.x, i?.w, i?.source, i?.tolerance, i?.slack, !!i?.margin?.left, !!i?.margin?.right, !!i?.blocked?.left, !!i?.blocked?.right,
+    !!l, l?.kind, !!l?.partial, l?.space, !!r, r?.kind, !!r?.partial, r?.space,
+    // (a bar's names are counted only where the answer can turn on it)
+    b.nameSettings?.field, !!b.widthError, !!b.widthError && !rmHasWidths(b)];
+}
+
+/** A bar as the engine reads it (host::Bar). `me`: the bar a question is about. */
+function rmBarView(b, me = false, raw = rmBarRaw(b)) {
+  const [id, page, x, y, w, h, sizePt, upper, tolerance, rule, far, lineLimit, face, loose, open, ink, x0, x1,
+    refined, exact, rx, rw, source, rtol, slack, ml, mr, bl, br, left, lkind, lpartial, lspace, right, rkind, rpartial, rspace, field, err, bare] = raw;
+  const side = (there, kind, partial, space) => (there ? { kind: typeof kind === 'string' ? kind : undefined, partial: partial || undefined, space: rmOpt(space) } : undefined);
+  return {
+    id: String(id), me: me || undefined, page: rmPageToken(page),
+    x: rmNum(+x), y: rmNum(+y), w: rmNum(+w), h: rmNum(+h),
+    size: sizePt ? rmNum(+sizePt) : undefined,
+    upper: upper || undefined,
+    tol: rmOpt(tolerance),
+    rule: rule || undefined,
+    far: far ? String(far) : undefined,
+    limit: rmOpt(lineLimit),
+    face: face || undefined, loose: loose || undefined,
+    open: open ? String(open) : undefined,
+    ink: ink ? { x0: rmNum(+x0), x1: rmNum(+x1) } : undefined,
+    ri: refined ? {
+      exact: exact || undefined,
+      x: typeof rx === 'number' ? rmNum(rx) : undefined, w: typeof rw === 'number' ? rmNum(rw) : undefined,
+      source: source ? String(source) : undefined,
+      tol: rmOpt(rtol), slack: slack == null ? undefined : rmNum(typeof slack === 'number' ? slack : NaN),
+      ml: ml || undefined, mr: mr || undefined, bl: bl || undefined, br: br || undefined,
+      left: side(left, lkind, lpartial, lspace), right: side(right, rkind, rpartial, rspace),
+    } : undefined,
+    field: field ? String(field) : undefined,
+    err: err || undefined, bare: bare || undefined,
+  };
+}
+
+// A page's bars are pulled with nearly every look at one of them: on a page of
+// 300 bars, 300 views several times a bar in one pass. So a bar's view is
+// written once and kept while the bar reads the same (rmBarRaw, value for
+// value), and a list's bytes while each of its bars does. Which of them the
+// question is about goes beside the bytes, not in them.
+const rmBarJsons = new WeakMap();      // bar → { raw, json, epoch }
+function rmBarJson(b) {
+  const raw = rmBarRaw(b), kept = rmBarJsons.get(b);
+  if (raw[1] !== raw[1]) return rmWire(JSON.stringify(rmBarView(b, false, raw)));      // (… and has a token of its own each time)
+  if (kept && kept.epoch === rmPages.epoch) {
+    let same = kept.raw.length === raw.length;
+    // (the same value — a zero by its sign too — or both no number)
+    for (let k = 0; same && k < raw.length; k++) { const was = kept.raw[k], is = raw[k]; same = was === is ? was !== 0 || 1 / was === 1 / is : was !== was && is !== is; }
+    if (same) return kept.json;
+  }
+  const json = rmWire(JSON.stringify(rmBarView(b, false, raw)));
+  rmBarJsons.set(b, { raw, json, epoch: rmPages.epoch });
+  return json;
+}
+const rmBarsKept = new Map();          // what was pulled → { jsons, bytes }
+/** A list of bars as a pull's answer: its bytes, and the place of the bar the question is about (+ 1; 0: not among them). */
+function rmBarsPulled(what, list, me) {
+  const jsons = list.map(rmBarJson);
+  let kept = rmBarsKept.get(what), same = !!kept && kept.jsons.length === jsons.length;
+  for (let k = 0; same && k < jsons.length; k++) same = kept.jsons[k] === jsons[k];
+  if (!same) rmBarsKept.set(what, kept = { jsons, bytes: rmText.enc.encode(`[${jsons.join(',')}]`) });
+  return { bytes: kept.bytes, beside: me ? list.indexOf(me) + 1 : 0 };
+}
+
+/** Text boxes as a pull's answer (host::TextWire): a reader's lines or the
+ *  PDF's own spans, each with its letters where `letters(box)` says so — their
+ *  characters in the JSON, as one string where each is one UTF-16 unit (half a
+ *  surrogate pair is told by itself), their places as doubles behind it, `x`
+ *  and `w` a letter: a document's letters are a million, and spelling two
+ *  numbers for each was most of the time a whole document took. */
+function rmTextsPulled(boxes, letters, text = false) {
+  const views = [], from = [];
+  let n = 0;
+  for (const t of boxes) {
+    const chars = letters(t) ? t.baseCharPositions : null;
+    const view = { ocr: t.type === 'ocr', page: rmPageToken(t.page), x: rmNum(+t.x), y: rmNum(+t.y), w: rmNum(+t.w), h: rmNum(+t.h), text: text && t.text ? String(t.text) : undefined };
+    if (chars?.length) {
+      let cs = '';
+      for (let k = 0; k < chars.length; k++) {
+        const c = chars[k].c, code = typeof c === 'string' && c.length === 1 ? c.charCodeAt(0) : 0xd800;
+        if (code >= 0xd800 && code <= 0xdfff) { cs = null; break; }
+        cs += c;
+      }
+      if (cs === null) view.cl = Array.from(chars, p => (p.c == null ? null : String(p.c)));
+      else view.cs = cs;
+      from.push(chars);
+      n += chars.length;
+    }
+    views.push(view);
+  }
+  const json = rmText.enc.encode(rmWire(JSON.stringify(views))), head = Math.ceil(json.length / 8) * 8;
+  const bytes = new Uint8Array(head + n * 16), d = { f: new Float64Array(bytes.buffer, head, 2 * n), u: new Uint32Array(bytes.buffer, head, 4 * n) };
+  bytes.set(json);
+  let k = 0;
+  for (const chars of from)
+    for (let i = 0; i < chars.length; i++, k += 2) {
+      const p = chars[i];
+      d.f[k] = +p.x;
+      if (p.w == null) { d.u[2 * k + 2] = RM_MISS[0]; d.u[2 * k + 3] = RM_MISS[1]; } else d.f[k + 1] = +p.w;
+    }
+  return { bytes, beside: json.length };
+}
+
+// May two boxes share a row? Never narrower than the engine's own test
+// (link::same_row): the host hands over what could matter, the engine decides.
+const rmMayShareRow = (a, b) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) >= Math.min(0, 0.5 * Math.min(a.h, b.h));
+const rmIsText = b => b.type === 'ocr' || b.type === 'embedded';
+
+/** A look at the page: the boxes the engine may ask for — `boxes` where the
+ *  caller named some (linkFor, barLine), else text_tool's — grouped by page
+ *  once, and what was asked about the bars in it. It is good for as long as
+ *  nothing but this script runs and this script changes nothing a bar's view is
+ *  made of (rmBarRaw): for one question, or for a run of them (rmLook). Under
+ *  its number (`id`) the engine keeps what it pulled for it (abi.rs, "A look"). */
+let rmLooks = 0;
+function rmLookAt(boxes = null, { id = (rmLooks = (rmLooks + 1) % 0xffffffff) + 1, whole = false, pages = new Map() } = {}) {
+  const all = typeof utbState !== 'undefined' ? utbState.boxes : [];
+  if (rmPages.values.length > 4096 && !pages.size) rmForgetPages();      // (pages that are kept are kept by their tokens)
+  const look = {
+    id, whole, pages, boxes: boxes || all, all, byPage: null, bars: null,
+    facts: new Map(), relations: new Map(), names: new Map(), labels: new Map(), drawn: [],
+    // the boxes of a page (by its token), and its bars, in the host's order
+    page(token) {
+      let p = id ? pages.get(token) : null;
+      if (!p) {
+        const page = rmPages.values[token];
+        if (look.whole && !look.byPage) {
+          look.byPage = new Map();
+          for (const b of look.boxes) { const here = look.byPage.get(b.page); if (here) here.push(b); else look.byPage.set(b.page, [b]); }
+        }
+        // (a page that is no number is no box's page)
+        const here = page !== page ? [] : look.whole ? look.byPage.get(page) || [] : look.boxes.filter(b => b.page === page);
+        pages.set(token, p = { boxes: here, bars: here.filter(b => b.type === 'redaction'), places: null, related: false });
+      }
+      return p;
+    },
+    // a bar's place among the bars of its page, where the page was looked at already (else the engine asks for the page, and is told then)
+    placeOf(box) {
+      const p = pages.get(rmPages.of.get(box.page));
+      if (!p) return undefined;
+      let at;
+      if (look.whole) {
+        if (!p.places) { p.places = new Map(); p.bars.forEach((b, i) => { if (!p.places.has(b)) p.places.set(b, i); }); }
+        at = p.places.get(box) ?? -1;
+      } else at = p.bars.indexOf(box);
+      return at < 0 ? undefined : at;
+    },
+  };
+  return look;
+}
+let rmOpen = null;                    // the look a run of questions shares (rmLook)
+/** Ask a run of questions about the page as it stands: `fn` runs at once and
+ *  calls nothing but this script. What it draws (rmDraw) is drawn when the run
+ *  is over — another plugin's function may change a box. `whole`: the run is
+ *  about the bars of the whole document, so that what can be asked of a page or
+ *  of all of them at once is. A run inside a run is part of it. */
+function rmLook(fn, whole = false) {
+  if (rmOpen) { rmOpen.whole ||= whole; return fn(); }
+  const drawn = [];
+  rmOpen = rmLookAt(null, { whole });
+  rmOpen.drawn = drawn;
+  try { return fn(); } finally {
+    rmOpen = null;
+    if (typeof renderBox === 'function') for (const box of drawn) renderBox(box);
+  }
+}
+/** Something a bar's view is made of is another now: the run goes on with a new
+ *  look. (Which boxes there are and on which pages they stand this script does
+ *  not change: that need not be gone through again.) */
+function rmLookAgain() {
+  if (!rmOpen) return;
+  const { whole, drawn, pages } = rmOpen;
+  for (const p of pages.values()) p.related = false;
+  rmOpen = rmLookAt(null, { whole, pages });
+  rmOpen.drawn = drawn;
+}
+function rmDraw(box) {
+  if (rmOpen) rmOpen.drawn.push(box);
+  else if (typeof renderBox === 'function') renderBox(box);
+}
+/** The box with an id, as `utbState.getBox` finds it — by looking first where it
+ *  was found the last time: a document has a box for every line of text, and
+ *  each bar is looked for several times while it is measured. */
+const rmWhere = new Map();             // id → its place in utbState.boxes
+function rmBox(id) {
+  if (typeof utbState === 'undefined') return null;
+  const at = rmWhere.get(id), there = at === undefined ? null : utbState.boxes[at];
+  if (there && there.id === id) return there;
+  const box = utbState.getBox(id);
+  if (box) rmWhere.set(id, utbState.boxes.indexOf(box));
+  return box;
+}
+
+// The bar the question being asked is about, and the look it is asked in. (A
+// question that is about no page belongs to none: nothing is kept for it.)
+let rmCtx = { box: null, look: rmLookAt(null, { id: 0 }) };
+// … and the last question about a bar: an answer names another bar by its
+// place among the bars of that page (rmBarOf).
+let rmAsked = rmCtx;
+const rmBarOf = (box, ref) => (ref ? rmAsked.look.page(rmPageToken(box.page)).bars[ref.i] ?? null : null);
+
+/** Ask the engine about a bar: its view goes with the question, and the page
+ *  it stands on answers what the engine pulls. */
+function rmAsk(f, box, a = null, { boxes = null, nums = null } = {}) {
+  const was = rmCtx;
+  rmCtx = rmAsked = { box, look: boxes ? rmLookAt(boxes) : rmOpen || rmLookAt() };
+  try {
+    return rm(f, box ? { ...a, bar: rmBarView(box, true) } : a, nums);
+  } finally {
+    rmCtx = was;
+  }
+}
+
+// What the engine pulls (abi.rs: PULL_…), answered from the page as it is.
+const RM_PULL = { PAGE_BARS: 1, ALL_BARS: 2, PADS: 3, ROW_TEXTS: 4, PAGE_KINDS: 5, DOC_TEXTS: 6, PAGE_TEXTS: 7 };
+const RM_PAD = { NUMS: 10, INK: 1, RI: 2, EXACT: 4, OPEN: 8, LEFT: 16, LEFT_COLUMN: 32, RIGHT: 64 };
+function rmPulled(kind, a, b) {
+  const { look, box } = rmCtx, bars = () => (look.id && look.bars) || (look.bars = getRedactionBoxes());
+  switch (kind) {
+    case RM_PULL.PAGE_BARS:
+      return rmBarsPulled(a, look.page(a).bars, box);
+    case RM_PULL.ALL_BARS:
+      return rmBarsPulled('all', bars(), null);
+    case RM_PULL.PADS: {
+      // the document's bars as the padding census reads them (host::PadRow), ten
+      // doubles a bar — those it could count: a refiner is sure of both edges and the black is known
+      const list = bars().filter(x => x.ink && x.refineInfo?.exact), d = rmDoubles(list.length * RM_PAD.NUMS), { f } = d;
+      const num = (j, v) => { if (typeof v === 'number') f[j] = v; else if (v == null) d.miss(j); else f[j] = +v; };
+      let o = 0;
+      for (const x of list) {
+        const i = x.refineInfo, { left, right } = i;
+        f[o] = +x.x; f[o + 1] = +x.w; f[o + 2] = +x.ink.x0; f[o + 3] = +x.ink.x1;
+        // (`i.x === b.x`: only a number is the bar's own)
+        num(o + 4, typeof i.x === 'number' ? i.x : null); num(o + 5, typeof i.w === 'number' ? i.w : null); num(o + 7, left?.space); num(o + 8, right?.space);
+        f[o + 6] = RM_PAD.INK | RM_PAD.RI | RM_PAD.EXACT | (x.widthOpenSide ? RM_PAD.OPEN : 0)
+          | (left ? RM_PAD.LEFT : 0) | (left?.kind === 'column' ? RM_PAD.LEFT_COLUMN : 0) | (right ? RM_PAD.RIGHT : 0);
+        o += RM_PAD.NUMS;
+      }
+      return new Uint8Array(d.f.buffer);
+    }
+    case RM_PULL.ROW_TEXTS: {
+      // the text boxes that may stand on a bar's row: bar `b` of page `a`, or (−1) the bar asked about
+      const page = look.page(a), bar = b < 0 ? box : page.bars[b];
+      return rmTextsPulled(bar ? page.boxes.filter(t => rmIsText(t) && rmMayShareRow(t, bar)) : [], () => true);
+    }
+    case RM_PULL.PAGE_KINDS:
+      return rmPageKinds(a);
+    case RM_PULL.DOC_TEXTS: {
+      // every box that shows text, with its letters where a bar of its page may share its row
+      const all = typeof utbState !== 'undefined' ? utbState.boxes : [], byPage = new Map();
+      for (const x of all) if (x.type === 'redaction') { if (!byPage.has(x.page)) byPage.set(x.page, []); byPage.get(x.page).push(x); }
+      return rmTextsPulled(all.filter(t => rmIsText(t) && t.text), t => !!byPage.get(t.page)?.some(x => rmMayShareRow(t, x)), true);
+    }
+    case RM_PULL.PAGE_TEXTS: {
+      // … of one page
+      const page = look.page(a);
+      return rmTextsPulled(page.boxes.filter(t => rmIsText(t) && t.text), t => page.bars.some(x => rmMayShareRow(t, x)), true);
+    }
+  }
+  return null;
+}
+// Which kinds of text a page has (host::PageKinds), by its token.
+function rmPageKinds(token) {
+  const { look } = rmCtx, page = rmPages.values[token];
+  let embedded = false, ocr = false;
+  for (const x of look.boxes === look.all ? look.page(token).boxes : look.all) if (x.page === page) { if (x.type === 'embedded') embedded = true; else if (x.type === 'ocr') ocr = true; }
+  return { embedded, ocr };
+}
+/** The import the engine calls: the answer written into its memory as
+ *  [len: u32][beside: u32][bytes] — JSON, or the census's doubles, or both
+ *  (rmTextsPulled); beside a list of bars, the place of the one the question is
+ *  about (+ 1) — or 0.
+ *  Where the page cannot be read (a box that throws when it is looked at) or
+ *  the engine has no room for the answer, the engine is told "nothing" and
+ *  works on — and the question that made it ask fails when it returns
+ *  (rmPull.failed, read by rm): "nothing there" and "could not look" are not
+ *  the same, and a pin must not be dropped for the second. */
+function rmPull(kind, a, b) {
+  const x = rmEngine.x;
+  let bytes, beside = 0;
+  try {
+    const v = rmPulled(kind, a, b);
+    if (v == null) bytes = null;
+    else if (ArrayBuffer.isView(v)) bytes = v;
+    else if (ArrayBuffer.isView(v.bytes)) ({ bytes, beside } = v);
+    else bytes = rmText.enc.encode(rmWire(JSON.stringify(v)));
+  } catch (e) {
+    rmPull.failed ??= { error: e };
+    return 0;
+  }
+  if (!bytes) return 0;
+  const at = x.rm_alloc(bytes.length + 8) >>> 0;
+  if (!at) {
+    rmPull.failed ??= { error: new Error('[redaction_matching] the engine has no room left for what the page answers'), restart: true };
+    return 0;
+  }
+  const head = new DataView(x.memory.buffer);
+  head.setUint32(at, bytes.length, true);
+  head.setUint32(at + 4, beside, true);
+  new Uint8Array(x.memory.buffer, at + 8, bytes.length).set(bytes);
+  return at;
+}
+rmPull.failed = null;
+
+/** After a trap: a new engine from the module the first was made of — its
+ *  memory and stack its own, nothing of the fallen one's left in it. What the
+ *  engine held is the lists, and those are sent again when next asked for
+ *  (rmLists). Where a browser will not start one at once, the fallen engine
+ *  goes on as far as it can (rm_reset). */
+function rmEngineRestart() {
+  const fallen = rmEngine.x;
+  rmEngine.restarts++;
+  try {
+    rmEngine.x = new WebAssembly.Instance(rmEngine.module, RM_IMPORTS).exports;
+    rmListsSent.clear();
+    rmListsEpoch++;
+  } catch (e) {
+    // (a browser may refuse to start one at once on the main thread: the fallen
+    // engine goes on, the call it stood in forgotten, until one started in the
+    // browser's own time takes its place — every fall costs it stack it never gets back)
+    console.warn('[redaction_matching] the engine could not be started again at once', e);
+    try { fallen.rm_reset(); } catch { /* nothing to forget */ }
+    rmEngine.coming ||= WebAssembly.instantiate(rmEngine.module, RM_IMPORTS).then(instance => {
+      rmEngine.x = instance.exports;
+      rmListsSent.clear();
+      rmListsEpoch++;
+    }, late => console.warn('[redaction_matching] the engine could not be started again', late)).finally(() => { rmEngine.coming = null; });
+  }
+}
+
+/** The engine, fetched and started: resolves true once it answers — false,
+ *  with the reason said on the page, if it cannot be had. */
+const RM_IMPORTS = { rm: { pull: rmPull } };
+const rmEngineReady = (async () => {
+  const file = 'engine.wasm';
+  try {
+    if (typeof WebAssembly !== 'object' || !rmText.enc) throw new Error('this browser has no WebAssembly');
+    const resp = await fetch(assetURL(`plugins/redaction_matching/${file}`));
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText || ''}`.trim());
+    const { module, instance } = await WebAssembly.instantiate(await resp.arrayBuffer(), RM_IMPORTS);
+    rmEngine.module = module;
+    rmEngine.x = instance.exports;
+    const defs = rmEngine.defs = rm('defs');
+    NAME_PART_DEFS = Object.fromEntries(defs.parts.map(p => [p.field, p]));
+    NAME_FIELDS = Object.fromEntries(defs.fields.map(f => [f.key, f]));
+    NAME_WIKI_LIST = defs.links.wiki;
+    NAME_ADDRESS_BOOK = defs.links.book;
+    // (names typed before it was there)
+    if (state.customCandidates?.length) rmFillYours();
+    return true;
+  } catch (e) {
+    rmEngine.x = null;
+    rmEngine.error = e.message;
+    console.error(`[redaction_matching] ${file} failed to load:`, e);
+    if (typeof document !== 'undefined' && document.body) showNamesLoadError(`${file}: ${e.message}`, 'The name matcher');
+    return false;
+  }
+})();
+
 // ── Name lists ──────────────────────────────────────────────
 //
 // A shipped list is a JSON file in this folder, fetched through assetURL (its
@@ -54,35 +595,12 @@ const YOUR_NAMES = 'yours';
 // its names are all of theirs. Each bar has its own; with no bar selected the
 // panel edits the formats a new bar starts with.
 
-// Every part: the word it is written with (in braces, in any case), what it
-// writes for one spelling of an entry, and how the editor offers it. `own`:
-// a part only some entries have; `from`: the field it is taken from.
-const NAME_PART_DEFS = {
-  first:         { word: 'First',  label: 'First name',     kind: 'name',  value: v => v.first },
-  firstInitial:  { word: 'F',      label: 'First initial',  kind: 'name',  value: v => nameInitial(v.first), from: 'first' },
-  middle:        { word: 'Middle', label: 'Middle name',    kind: 'name',  value: v => v.middle, own: true },
-  middleInitial: { word: 'M',      label: 'Middle initial', kind: 'name',  value: v => nameInitial(v.middle), own: true, from: 'middle' },
-  last:          { word: 'Last',   label: 'Last name',      kind: 'name',  value: v => v.last },
-  lastInitial:   { word: 'L',      label: 'Last initial',   kind: 'name',  value: v => nameInitial(v.last), from: 'last' },
-  nickname:      { word: 'Nick',   label: 'Nickname',       kind: 'name',  value: v => v.nickname, own: true },
-  prefix:        { word: 'Title',  label: 'Title',          kind: 'title', value: v => v.prefix, own: true },
-  suffix:        { word: 'Suffix', label: 'Suffix',         kind: 'title', value: v => v.suffix, own: true },
-  mr:            { word: 'Mr',     label: 'Mr — a man',     kind: 'title', value: v => (v.gender === 'm' ? 'Mr' : ''), own: true, from: 'gender' },
-  ms:            { word: 'Ms',     label: 'Ms — a woman',   kind: 'title', value: v => (v.gender === 'f' ? 'Ms' : ''), own: true, from: 'gender' },
-  mrs:           { word: 'Mrs',    label: 'Mrs — a woman',  kind: 'title', value: v => (v.gender === 'f' ? 'Mrs' : ''), own: true, from: 'gender' },
-  miss:          { word: 'Miss',   label: 'Miss — a woman', kind: 'title', value: v => (v.gender === 'f' ? 'Miss' : ''), own: true, from: 'gender' },
-  email:         { word: 'Email',  label: 'E-mail address', kind: 'email', value: v => v.email, own: true },
-  emailUser:     { word: 'User',   label: 'E-mail, before the @', kind: 'email', value: v => emailSide(v.email, 0), own: true, from: 'email' },
-  emailDomain:   { word: 'Domain', label: 'E-mail, after the @',  kind: 'email', value: v => emailSide(v.email, 1), own: true, from: 'email' },
-};
-// The words a part answers to, lowercased → its field.
-const NAME_PARTS = {
-  ...Object.fromEntries(Object.entries(NAME_PART_DEFS).map(([field, d]) => [d.word.toLowerCase(), field])),
-  prefix: 'prefix', nickname: 'nickname',
-};
-const NAME_PART_OPTIONAL = new Set(Object.keys(NAME_PART_DEFS).filter(f => NAME_PART_DEFS[f].own));
-const NAME_PART_FIRST = new Set(['first', 'firstInitial']);
-const NAME_PART_LAST = new Set(['last', 'lastInitial']);
+// Every part — the word it is written with (in braces, in any case), how the
+// editor offers it, whether only some entries have it — is the engine's to say
+// (pattern.rs, PART_DEFS): field → { word, label, kind, own, from }, in the
+// order the editor lists them. Filled when the engine is there.
+let NAME_PART_DEFS = {};
+// (the engine's own default: the state below needs it before the engine is there)
 const DEFAULT_NAME_FORMAT = '{First} {Last}';
 const NAME_FORMAT_PRESETS = [
   '{First} {Last}', '{Last} {First}', '{Last}, {First}', '{LAST}, {First}', '{First} {LAST}',
@@ -169,208 +687,56 @@ function _median(nums) {
 // groups — and the tree is spelt out into its variants: plain runs of parts
 // and the text between them, each of which writes one name per spelling.
 // `{First}[ {M}.] {Last}` is `{First} {Last}` and `{First} {M}. {Last}`.
-// The editor's pills are the tree, and patternOfNameTree writes it back.
-
-// A pattern that spells out into more variants than this is refused: every
-// name is measured, and a few choices multiply quickly.
-const NAME_PATTERN_MAX_VARIANTS = 32;
-
-/** A pattern as a tree — [{ t: 'text', s } | { t: 'part', alts: [{ pre,
- *  word, post, field, kase }] } | { t: 'opt', body: [...] }] — or { error }
- *  in words. */
-function parseNameTree(src) {
-  let i = 0;
-  const run = inGroup => {
-    const nodes = [];
-    const text = s => {
-      const last = nodes[nodes.length - 1];
-      if (last?.t === 'text') last.s += s;
-      else nodes.push({ t: 'text', s });
-    };
-    while (i < src.length) {
-      const c = src[i];
-      if (c === '\\') {
-        if (i + 1 >= src.length) throw new Error('A \\ at the end stands before nothing');
-        text(src[i + 1]);
-        i += 2;
-      } else if (c === '{') {
-        const end = src.indexOf('}', i + 1);
-        const next = src.indexOf('{', i + 1);
-        if (end < 0 || (next >= 0 && next < end)) throw new Error('A { is missing its partner');
-        nodes.push({ t: 'part', alts: src.slice(i + 1, end).split('|').map(nameAlt) });
-        i = end + 1;
-      } else if (c === '[') {
-        i++;
-        const body = run(true);
-        if (src[i] !== ']') throw new Error('A [ is missing its partner');
-        i++;
-        if (body.length) nodes.push({ t: 'opt', body });
-      } else if (c === ']') {
-        if (inGroup) return nodes;
-        throw new Error('A ] is missing its partner');
-      } else if (c === '}') {
-        throw new Error('A } is missing its partner');
-      } else if (c === '|') {
-        throw new Error('A | goes between two parts in braces: {First|Nick}');
-      } else {
-        text(c);
-        i++;
-      }
-    }
-    return nodes;
-  };
-  try {
-    return { tree: run(false) };
-  } catch (e) {
-    return { error: e.message };
-  }
-}
-
-// One choice in braces: a part's word, and any text that goes with it alone
-// — {F.} is the initial and its full stop, {(Nick)} the nickname in brackets.
-function nameAlt(src) {
-  const s = src.trim();
-  if (!s) throw new Error('{} names no part');
-  const m = /^([^\p{L}\p{N}]*)(\p{L}+)([^\p{L}\p{N}]*)$/u.exec(s);
-  const field = m && NAME_PARTS[m[2].toLowerCase()];
-  if (!field) throw new Error(`{${s}} is not a part of a name`);
-  return { pre: m[1], word: m[2], post: m[3], field, kase: namePartCase(m[2]) };
-}
-
-// How many variants a tree spells out, counted before any is made.
-function nameTreeCount(nodes) {
-  return nodes.reduce((n, x) => n * (x.t === 'part' ? x.alts.length : x.t === 'opt' ? 1 + nameTreeCount(x.body) : 1), 1);
-}
-
-// The runs a tree spells out: text, and parts as { field, kase }.
-function nameTreeRuns(nodes) {
-  let runs = [[]];
-  for (const x of nodes) {
-    const ways = x.t === 'text' ? [[x.s]]
-      : x.t === 'part' ? x.alts.map(a => [a.pre, { field: a.field, kase: a.kase }, a.post])
-      : [[], ...nameTreeRuns(x.body)];
-    runs = runs.flatMap(r => ways.map(w => [...r, ...w]));
-  }
-  return runs;
-}
-
-// A run as a variant — { parts, lits }, lits[i] standing before parts[i] and
-// the last one after the last part — or null when it holds no part.
-function nameVariantOf(run) {
-  const parts = [], lits = [''];
-  for (const x of run) {
-    if (typeof x === 'string') lits[lits.length - 1] += x;
-    else { parts.push(x); lits.push(''); }
-  }
-  return parts.length ? { parts, lits } : null;
-}
+// The editor's pills are the tree, and patternOfNameTree writes it back. The
+// reading, the spelling out and every edit are the engine's (pattern.rs).
 
 const _namePatterns = new Map();
 /** A pattern read: { tree, variants: [{ parts: [{ field, kase }], lits }] },
  *  with { error } in words when it writes nothing — and no tree when it
- *  cannot be read at all. Cached: the tree is shared, so an edit works on a
- *  copy. */
+ *  cannot be read at all, or nests its groups deeper than a tree is kept
+ *  (pattern.rs, NAME_TREE_MAX_DEPTH: 60). A node of the tree is { t: 'text', s } | { t:
+ *  'part', alts: [{ pre, word, post, field, kase }] } | { t: 'opt', body }.
+ *  Kept: the tree is shared, so an edit works on a copy. */
 function parseNamePattern(pattern) {
   const src = String(pattern ?? '');
   let parsed = _namePatterns.get(src);
-  if (parsed) return parsed;
-  const { tree, error } = parseNameTree(src);
-  const n = tree ? nameTreeCount(tree) : 0;
-  if (!tree) {
-    parsed = { error };
-  } else if (n > NAME_PATTERN_MAX_VARIANTS) {
-    parsed = { tree, variants: [], error: `It makes ${n} variants, at most ${NAME_PATTERN_MAX_VARIANTS}: make it two formats` };
-  } else {
-    const seen = new Set();
-    const variants = nameTreeRuns(tree).map(nameVariantOf).filter(v => {
-      const key = v && JSON.stringify(v);
-      if (!v || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    parsed = variants.length ? { tree, variants } : { tree, variants, error: 'Add a part, like {Last}' };
-  }
-  _namePatterns.set(src, parsed);
+  if (!parsed) _namePatterns.set(src, parsed = rm('parse_pattern', { src }));
   return parsed;
 }
 
 /** A tree written as a pattern — what the pills write back. */
 function patternOfNameTree(nodes) {
-  return nodes.map(x => (x.t === 'text' ? x.s.replace(/[\\{}[\]|]/g, '\\$&')
-    : x.t === 'part' ? `{${x.alts.map(a => `${a.pre}${a.word}${a.post}`).join('|')}}`
-    : `[${patternOfNameTree(x.body)}]`)).join('');
-}
-
-// {LAST} in capitals, {last} in lowercase, {Last} as spelt; an initial is a
-// capital unless it is written {f}.
-function namePartCase(word) {
-  if (word.length === 1) return word === word.toLowerCase() ? 'lower' : 'upper';
-  if (word === word.toUpperCase()) return 'upper';
-  if (word === word.toLowerCase()) return 'lower';
-  return 'as';
-}
-
-const nameInitial = s => (s ? (/[\p{L}\p{N}]/u.exec(s)?.[0] ?? '') : '');
-
-// An address's user (0) or domain (1): either side of its last @.
-function emailSide(s, side) {
-  const at = s ? s.lastIndexOf('@') : -1;
-  if (at < 0) return '';
-  return side ? s.slice(at + 1) : s.slice(0, at);
-}
-
-function namePartValue(part, v) {
-  const s = NAME_PART_DEFS[part.field].value(v);
-  if (!s) return '';
-  return part.kase === 'upper' ? s.toUpperCase() : part.kase === 'lower' ? s.toLowerCase() : s;
+  return rm('pattern_of_tree', { tree: nodes });
 }
 
 /** One spelling of an entry — { first, middle, last, prefix, suffix,
  *  nickname, email, gender }, strings or null — written in one variant of a
  *  pattern; null when the variant has nothing to write for it. */
 function nameFromPattern(p, v) {
-  if (!p?.parts) return null;
-  const { parts, lits } = p;
-  const vals = parts.map(x => namePartValue(x, v));
-  if (parts.some((x, i) => NAME_PART_OPTIONAL.has(x.field) && !vals[i])) return null;
-  const names = parts.map((x, i) => (NAME_PART_FIRST.has(x.field) || NAME_PART_LAST.has(x.field) ? i : -1)).filter(i => i >= 0);
-  const shown = names.filter(i => vals[i]);
-  if (names.length && !shown.length) return null;
-  // one name of two left, and that one an initial: "Abby" under {F}. {Last}
-  if (shown.length < names.length && shown.every(i => parts[i].field.endsWith('Initial'))) return null;
-  const at = vals.map((s, i) => (s ? i : -1)).filter(i => i >= 0);
-  if (!at.length) return null;
-  // the text before a part goes with it; the text before the first part and
-  // after the last only while those parts are there
-  let s = at[0] === 0 ? lits[0] : '';
-  at.forEach((i, k) => { s += (k ? lits[i] : '') + vals[i]; });
-  if (at[at.length - 1] === parts.length - 1) s += lits[parts.length];
-  return s.trim() || null;
+  return p?.parts ? rm('name_from_pattern', { variant: p, v }) : null;
 }
 
 /** Every name a pattern writes for one spelling of an entry: one for each
  *  variant that writes something. */
 function namesOfPattern(parsed, v) {
-  const out = [];
-  for (const p of parsed?.variants || []) {
-    const s = nameFromPattern(p, v);
-    if (s && !out.includes(s)) out.push(s);
-  }
-  return out;
+  return rm('names_of_pattern', { variants: parsed?.variants || [], v });
 }
 
-// The fields a pattern's variants read ({M} reads `middle`, {Mr} `gender`).
-const nameUses = variants => new Set(variants.flatMap(p => p.parts.map(x => NAME_PART_DEFS[x.field].from || x.field)));
-
+const _formatLabels = new Map();
 /** A format as the panel names it: its pattern without the braces ("LAST, First"). */
 function nameFormatLabel(pattern) {
-  return String(pattern).replace(/\{([^{}]*)\}/g, '$1').trim() || String(pattern);
+  const src = String(pattern);
+  let label = _formatLabels.get(src);
+  if (label === undefined) _formatLabels.set(src, label = rm('format_label', { src }));
+  return label;
 }
 
 // ── Formats: editing the tree ───────────────────────────────
 // What the pills do to a format, on a copy of its tree. A path is a list of
-// indices: [2, 1] is the second node of the group that is the third. The
-// panel writes the result back as the pattern (patternOfNameTree).
+// indices: [2, 1] is the second node of the group that is the third. Each
+// edit is the engine's (pattern.rs); what it makes of the tree is put back
+// into the very array the pills hold, and the panel writes that back as the
+// pattern (patternOfNameTree).
 
 /** The node at a path and the run that holds it — { seq, i, node } — or null. */
 function nameTreeAt(tree, path) {
@@ -383,59 +749,35 @@ function nameTreeAt(tree, path) {
   return seq[i] ? { seq, i, node: seq[i] } : null;
 }
 
+// An edited run, put into the array it was read from.
+const rmInto = (seq, now) => { seq.splice(0, seq.length, ...now); };
+
 /** One choice of a part: its word written for a field in a case. */
 function nameAltOf(field, kase = 'as', pre = '', post = '') {
-  const w = NAME_PART_DEFS[field].word;
-  const word = kase === 'upper' ? w.toUpperCase() : kase === 'lower' ? w.toLowerCase() : w;
-  return { pre, word, post, field, kase: namePartCase(word) };
+  return rm('alt_of', { field, kase, pre, post });
 }
 
 // A choice's case as the editor offers it: an initial in capitals is as written.
-const nameAltKase = a => (a.word.length === 1 && a.kase === 'upper' ? 'as' : a.kase);
+const nameAltKase = a => rm('alt_kase', { alt: a });
 
 // What "or" offers beside a part's last choice.
-const NAME_ALT_NEXT = {
-  first: 'nickname', nickname: 'firstInitial', firstInitial: 'first', middle: 'middleInitial', middleInitial: 'middle',
-  last: 'lastInitial', lastInitial: 'last', prefix: 'mr', suffix: 'prefix', mr: 'ms', ms: 'mrs', mrs: 'miss', miss: 'mr',
-  email: 'emailUser', emailUser: 'emailDomain', emailDomain: 'email',
-};
 function nameAltNext(node) {
-  const have = new Set(node.alts.map(a => a.field));
-  let f = node.alts[node.alts.length - 1].field;
-  for (let n = 0; n < 4; n++) {
-    f = NAME_ALT_NEXT[f];
-    if (!have.has(f)) return f;
-  }
-  return Object.keys(NAME_PART_DEFS).find(x => !have.has(x));
+  return rm('alt_next', { alts: node.alts }) ?? undefined;
 }
 
 /** Put a node into a run at i, a space between it and a part beside it;
  *  returns where it went. */
 function nameTreeInsert(seq, i, node) {
-  const add = [node];
-  if (node.t !== 'text') {
-    if (seq[i - 1] && seq[i - 1].t !== 'text') add.unshift({ t: 'text', s: ' ' });
-    if (seq[i] && seq[i].t !== 'text') add.push({ t: 'text', s: ' ' });
-  }
-  seq.splice(i, 0, ...add);
-  return i + add.indexOf(node);
+  const r = rm('tree_insert', { seq, i, node });
+  rmInto(seq, r.seq);
+  return r.at;
 }
 
 /** Take a node out. A part goes with the text after it — or, last in its
  *  run, the text before it — so what stood around it still reads; a group
  *  left without a part goes too. */
 function nameTreeRemove(tree, path) {
-  const at = nameTreeAt(tree, path);
-  if (!at) return;
-  const { seq, i, node } = at;
-  if (node.t === 'text') seq.splice(i, 1);
-  else if (seq[i + 1]?.t === 'text') seq.splice(i, 2);
-  else if (seq[i - 1]?.t === 'text') seq.splice(i - 1, 2);
-  else seq.splice(i, 1);
-  if (path.length > 1 && !seq.some(x => x.t !== 'text')) {
-    const group = path.slice(0, -1);
-    nameTreeAt(tree, group).seq.splice(group[group.length - 1], 1);
-  }
+  rmInto(tree, rm('tree_remove', { tree, path }).tree);
 }
 
 /** Make a node optional: a group around it and the text that goes with it.
@@ -443,57 +785,31 @@ function nameTreeRemove(tree, path) {
  *  end (`{First} {M}. {Last}` → `{First}[ {M}.] {Last}`) — or, first in its
  *  run, the text after it (`[{Title} ]{First} {Last}`). Returns its path. */
 function nameTreeWrap(tree, path) {
-  const at = nameTreeAt(tree, path);
-  if (!at) return path;
-  const { seq, i, node } = at;
-  let from = i, to = i + 1;
-  const next = seq[i + 1];
-  if (node.t !== 'text' && seq[i - 1]?.t === 'text') {
-    from = i - 1;
-    const cling = next?.t === 'text' ? /^[^\s\p{L}\p{N}]+(?=\s|$)/u.exec(next.s)?.[0] : null;
-    if (cling && cling.length < next.s.length) {
-      next.s = next.s.slice(cling.length);
-      seq.splice(i + 1, 0, { t: 'text', s: cling });
-    }
-    if (cling) to = i + 2;
-  } else if (node.t !== 'text' && next?.t === 'text') {
-    to = i + 2;
-  }
-  seq.splice(from, to - from, { t: 'opt', body: seq.slice(from, to) });
-  return [...path.slice(0, -1), from, i - from];
+  const r = rm('tree_wrap', { tree, path });
+  rmInto(tree, r.tree);
+  return r.path;
 }
 
 /** Make a group required again: its nodes take its place. */
 function nameTreeUnwrap(tree, path) {
-  const at = nameTreeAt(tree, path);
-  if (at?.node.t === 'opt') at.seq.splice(at.i, 1, ...at.node.body);
+  rmInto(tree, rm('tree_unwrap', { tree, path }).tree);
 }
 
 /** Move a node one place along its run: a part changes places with the
  *  nearest part that way (the text between stays), text with its
  *  neighbour. Returns its new path. */
 function nameTreeStep(tree, path, dir) {
-  const at = nameTreeAt(tree, path);
-  if (!at) return path;
-  const { seq, i, node } = at;
-  let j = i + dir;
-  if (node.t !== 'text') while (seq[j]?.t === 'text') j += dir;
-  if (!seq[j]) return path;
-  [seq[i], seq[j]] = [seq[j], seq[i]];
-  return [...path.slice(0, -1), j];
+  const r = rm('tree_step', { tree, path, dir });
+  rmInto(tree, r.tree);
+  return r.path;
 }
 
 /** Move to a caret (0 … length). As with the arrows, parts and groups
  *  pass over the separators. Dragging text itself moves it literally. */
 function nameTreeMove(seq, from, to) {
-  const text = seq[from].t === 'text', dir = to > from ? 1 : -1;
-  let i = from;
-  for (let j = from + dir; dir > 0 ? j < to : j >= to; j += dir) {
-    if (!text && seq[j].t === 'text') continue;
-    [seq[i], seq[j]] = [seq[j], seq[i]];
-    i = j;
-  }
-  return i;
+  const r = rm('tree_move', { seq, from, to });
+  rmInto(seq, r.seq);
+  return r.at;
 }
 
 /** Add what a palette button stands for — a part (`first`), a choice of
@@ -502,22 +818,9 @@ function nameTreeMove(seq, from, to) {
  *  rest last. A part only some entries have comes optional, with its
  *  separator, so the format still writes everyone else. Returns its path. */
 function nameTreeAdd(tree, key, at = null) {
-  if (key === 'text') {
-    if (at == null && tree[tree.length - 1]?.t === 'text') return [tree.length - 1];
-    return [nameTreeInsert(tree, at ?? tree.length, { t: 'text', s: ' ' })];
-  }
-  const fields = key.split('|');
-  const node = { t: 'part', alts: fields.map(f => nameAltOf(f, 'as', '', f === 'middleInitial' ? '.' : '')) };
-  if (at == null) {
-    const given = tree.findIndex(x => x.t === 'part' && x.alts.some(a => NAME_PART_FIRST.has(a.field) || a.field === 'nickname'));
-    const head = fields[0];
-    at = NAME_PART_DEFS[head].kind === 'title' && head !== 'suffix' ? 0
-      : head === 'middleInitial' && given >= 0 ? given + 1
-      : tree.length;
-  }
-  const i = nameTreeInsert(tree, at, node);
-  const own = fields.every(f => NAME_PART_OPTIONAL.has(f));
-  return own && tree.some((x, j) => j !== i && x.t !== 'text') ? nameTreeWrap(tree, [i]) : [i];
+  const r = rm('tree_add', { tree, key, at });
+  rmInto(tree, r.tree);
+  return r.path;
 }
 
 // ── Name settings: one set per bar ──────────────────────────
@@ -574,224 +877,116 @@ function ensureBoxNameSettings(box) {
 }
 
 // ── The place a bar stands in ───────────────────────────────
-// The formats of a place, the usual one first; the last ones are listed and
-// off. Counted on the open text of 15,000 documents of the archive (2026-12-22):
-//   between < and >       89 % an address, 8 % a user name alone
-//   in quotes, after To:  First Last 21 %, an address 9 %, Last, First 7 %
-//   in quotes, From, where To is "a@b" <a@b>:  an address 4 of 16, a name 5;
-//                         where To is "a name" <a@b>:  an address 0 of 101
-//   To: … up to < or [    First Last 73 %, Last, First under 2 %
-//   To: … to the end, ;   First Last 46 %, Last, First 12 %
-//   after Mr., Ms., Dr.   93 % one word, 6 % First Last
-//   after Dear, Hi        69 % one word, 4 % First Last
-//   in a line whose other words are all capitals:  FIRST LAST 12 of 24,
-//                         First Last 10, First LAST 2
-const NAME_FIELDS = {
-  address: { label: 'an e-mail address', why: 'it stands where an address does', on: ['{Email}'], off: ['{User}'] },
-  quoted: { label: 'a display name', why: 'it stands in quotes in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}', '{First} {M}. {Last}'] },
-  twin: { label: 'an e-mail address', why: 'it is as wide as the address behind it, as where an address has no name of its own, so only what fits both bars fits', on: ['{Email}'], off: ['{First} {Last}', '{Last}, {First}[ {M}.]'] },
-  either: { label: 'a display name or an e-mail address', why: 'it stands in quotes, and the same header writes an address where a name would stand', on: ['{First} {Last}', '{Last}, {First}[ {M}.]', '{Email}'], off: ['{First} {M}. {Last}'] },
-  correspondent: { label: 'a correspondent', why: 'it stands before an address in an e-mail\'s header', on: ['{First} {Last}'], off: ['{Last}, {First}', '{Email}'] },
-  correspondents: { label: 'correspondents', why: 'it stands in an e-mail\'s header', on: ['{First} {Last}', '{Last}, {First}[ {M}.]'], off: ['{Email}'] },
-  titled: { label: 'a last name', why: 'it stands after a title', on: ['{Last}', '{First} {Last}'], off: [] },
-  surname: { label: 'a last name', why: 'this document writes people by their last name alone', on: ['{Last}', '{First} {Last}'], off: [] },
-  heading: { label: 'a name, perhaps in capitals', why: 'the rest of its line is written in capitals', on: ['{FIRST} {LAST}', '{First} {Last}'], off: ['{FIRST} {M}. {LAST}', '{LAST}'] },
-  narrow: { label: 'a single name', why: 'it is too narrow for a first and a last name', on: ['{Last}', '{First}', '{First} {Last}'], off: [] },
-  narrowBars: { label: 'a name, perhaps a last name alone', why: 'at least half the measured bars in running text are too narrow for a first and a last name', on: ['{Last}', '{First} {Last}'], off: ['{First}'] },
-  greeted: { label: 'a first name', why: 'it stands in a greeting', on: ['{First}', '{First} {Last}'], off: ['{Title} {Last}'] },
-};
-const FIELD_LABEL = /^\W{0,3}(from|to|cc|bcc|sent by|reply-to)\s*:/i;
-const OPEN_QUOTE = /["\u201c]$/, CLOSE_QUOTE = /^["\u201d]/, BAR_MARK = '\u25a0';
-const rmCoveredLetter = (span, p, bars) => {
-  const at = span.x + p.x + (p.w || 0) / 2;
-  return bars.some(r => at > r.x && at < r.x + r.w);
-};
+// What stands beside a bar says what it hides: between < and > an address, in
+// quotes a display name, after "Mr." a last name. The formats of each place
+// are the engine's table (place.rs, NAME_FIELDS — counted on the open text of
+// 15,000 documents): key → { label, why, on, off }, filled when the engine is
+// there. The engine reads the line too, and what the whole document says; the
+// host hands it the rows it asks for.
+let NAME_FIELDS = {};
 
 /** What the bar's line shows before and after it, another bar as ■. Read from
  *  the text boxes on its row, a reader's before the PDF's own; a letter under a
  *  bar is hidden text and is never looked at. */
-function barLine(box, boxes = utbState.boxes) {
-  const near = boxes.filter(b => b.page === box.page && b !== box && sameRow(b, box)), bars = near.filter(b => b.type === 'redaction');
-  // (a box over several lines stands in none of them)
-  if (box.h > 2.2 * emPx(box)) return { before: '', after: '' };
-  const type = ['ocr', 'embedded'].find(t => near.some(b => b.type === t && b.baseCharPositions?.length)), middle = box.x + box.w / 2;
-  const marks = bars.map(b => ({ x: b.x, end: b.x + b.w, c: BAR_MARK }));
-  bars.push(box);
-  for (const b of near) if (b.type === type) for (const p of b.baseCharPositions || []) {
-    const x = b.x + p.x;
-    if (p.c?.trim() && !rmCoveredLetter(b, p, bars)) marks.push({ x, end: x + (p.w || 0), c: p.c });
-  }
-  marks.sort((a, b) => a.x - b.x);
-  const text = list => list.map((m, k) => (k && m.x - list[k - 1].end > 0.12 * emPx(box) ? ' ' : '') + m.c).join('');
-  return { before: text(marks.filter(m => m.x < middle)), after: text(marks.filter(m => m.x >= middle)) };
+function barLine(box, boxes = null) {
+  return rmAsk('bar_line', box, null, { boxes });
 }
 
 /** The place a line gives a bar in it: a key of NAME_FIELDS, or null for
  *  running text and where nothing says. */
 function barField({ before, after }) {
-  if (/(<|\bmailto:)$/i.test(before) || /^>/.test(after) || /^@/.test(after)) return 'address';
-  if (FIELD_LABEL.test(before)) {
-    if (OPEN_QUOTE.test(before) && CLOSE_QUOTE.test(after)) return 'quoted';
-    return /^\W{0,2}[<[]/.test(after) ? 'correspondent' : 'correspondents';
-  }
-  if (/\b(Mr|Mrs|Ms|Miss|Dr|Prof)\.?$/.test(before)) return 'titled';
-  if (/^\W{0,3}(Dear|Hi|Hello|Hey)$/i.test(before)) return 'greeted';
-  // Count capitals across the whole heading ("PART I – ■"). A section
-  // number also distinguishes "ITEM 3 – ■" from a short initialism alone.
-  const line = `${before} ${after}`;
-  if (!/:$/.test(before) && !/\p{Ll}/u.test(line)) {
-    const capitals = line.match(/\p{Lu}/gu)?.length || 0;
-    if (capitals >= 5 || (capitals === 4 && /\p{Nd}/u.test(line))) return 'heading';
-  }
-  return null;
+  return rm('bar_field', { before, after });
 }
 
 /** Does the document write people by their last name alone, as a filing or a
- *  report does? Counted in the open text at hand: last names of the lists,
- *  capitals inside a sentence, with no first name or initial before them —
- *  one of them at least SURNAME_SEEN times, and at most half as many full
- *  names. A word the document also writes small is a word, not a name.
- *  And does it write last names in capitals after a first name that is not
- *  ("Jeffrey EPSTEIN"), as many reports do? As often, and against as many full
- *  names written the usual way. → { alone, capitals } */
-const SURNAME_SEEN = 3;
-
-// A layer can still carry the text under the black. Split the visible runs
-// there so a word before a bar cannot qualify a surname on the other side.
-// Without letter positions, omit a span that the bar could cover.
-function rmVisibleRuns(span, bars) {
-  const row = bars?.filter(b => sameRow(span, b));
-  if (!row?.length) return [span.text];
-  if (!span.baseCharPositions?.length)
-    return row.some(b => !(span.x + span.w <= b.x || span.x >= b.x + b.w)) ? [] : [span.text];
-  const runs = [''];
-  for (const p of span.baseCharPositions) {
-    if (rmCoveredLetter(span, p, row)) {
-      if (runs[runs.length - 1]) runs.push('');
-    } else runs[runs.length - 1] += p.c || '';
-  }
-  return runs;
-}
-
-// The text is read again only when something the answer comes from is another: a
-// list, a line or where it stands, or any bar, since moving one changes which
-// letters show. (Every bar measured on its own asks, and a reader that learned
-// something about a page has each of its bars measured so: reading a report of
-// 340 pages took 0.1 s each time.)
-let _surnames = { from: [], says: null };
+ *  report does? And does it write last names in capitals after a first name
+ *  that is not ("Jeffrey EPSTEIN")? → { alone, capitals } (place.rs,
+ *  read_surnames).
+ *  The text is read again only when something the answer comes from is another: a
+ *  list, a line or where it stands, or any bar, since moving one changes which
+ *  letters show — and then the pages where it is. (Every bar measured on its own
+ *  asks, and a reader that learned something about a page has each of its bars
+ *  measured so: reading a report of 340 pages took 0.1 s each time.) Each page is
+ *  told to the engine with a number for the state it is in, a new one whenever it
+ *  reads differently, and the engine keeps what it made of a page by it. */
+let _surnames = { lists: null, pages: new Map(), says: null };
+let rmStates = 0;
 function surnameHabit() {
-  const from = state.nameLists.map(l => (l.on ? l.entries : null));
+  const lists = state.nameLists.map(l => (l.on ? l.entries : null)), was = _surnames;
+  // (until the question is answered nothing is held: one that fails is asked again, of every page)
+  _surnames = { lists: null, pages: new Map(), says: null };
+  const whole = was.lists?.length === lists.length && lists.every((l, i) => l === was.lists[i]);
+  const pages = whole ? was.pages : new Map();
+  for (const p of pages.values()) { p.k = 0; p.shows = false; p.changed = false; }
+  let nowhere = false;
+  // (what a page reads as, value for value, over what it read as before)
+  const tell = (p, v) => { if (p.k >= p.from.length || p.from[p.k] !== v) { p.from[p.k] = v; p.changed = true; } p.k++; };
   for (const b of utbState.boxes) {
-    if (b.type === 'redaction') from.push(b.page, b.x, b.y, b.w, b.h);
-    else if ((b.type === 'ocr' || b.type === 'embedded') && b.text) from.push(b.type, b.page, b.text, b.baseCharPositions, b.x, b.y, b.w, b.h);
+    const bar = b.type === 'redaction';
+    if (!bar && !(rmIsText(b) && b.text)) continue;
+    if (b.page !== b.page) { nowhere = true; break; }
+    let p = pages.get(b.page);
+    if (!p) pages.set(b.page, p = { from: [], k: 0, state: 0, shows: false, changed: true });
+    tell(p, b.type); tell(p, b.x); tell(p, b.y); tell(p, b.w); tell(p, b.h);
+    if (!bar) { p.shows = true; tell(p, b.text); tell(p, b.baseCharPositions); }
   }
-  if (!_surnames.says || from.length !== _surnames.from.length || from.some((v, i) => v !== _surnames.from[i]))
-    _surnames = { from, says: readSurnames() };
-  return _surnames.says;
+  // (a box of a page that is no number is on no page twice: the document is read whole, and nothing kept)
+  if (nowhere) return readSurnames();
+  let same = whole && !!was.says;
+  for (const [page, p] of pages) {
+    if (!p.k) { pages.delete(page); same = false; continue; }
+    if (p.k !== p.from.length) { p.from.length = p.k; p.changed = true; }
+    if (p.changed) { p.state = rmStates = (rmStates + 1) % 0xffffffff; same = false; }
+  }
+  const says = same ? was.says : readSurnames([...pages].filter(([, p]) => p.shows).map(([page, p]) => [page, p.state]));
+  _surnames = { lists, pages, says };
+  return says;
 }
-function readSurnames() {
-  const shown = utbState.boxes.filter(b => (b.type === 'ocr' || b.type === 'embedded') && b.text);
-  const read = new Set(shown.filter(b => b.type === 'ocr').map(b => b.page));
-  const bars = new Map();
-  for (const b of getRedactionBoxes()) {
-    if (!bars.has(b.page)) bars.set(b.page, []);
-    bars.get(b.page).push(b);
-  }
-  const texts = shown.filter(b => b.type === 'ocr' || !read.has(b.page)).flatMap(b => rmVisibleRuns(b, bars.get(b.page)));
-  const first = new Set(), last = new Set(), upper = new Set(), small = new Set(), alone = new Map();
-  for (const l of state.nameLists) if (l.on) for (const e of l.entries) {
-    for (const n of e?.first || []) first.add(n);
-    for (const n of e?.last || []) if (n.length > 2) { last.add(n); if (n !== n.toUpperCase()) upper.add(n.toUpperCase()); }
-  }
-  let full = 0, shouted = 0;
-  for (const t of texts) {
-    let before = '', end = 0, middleInitial = false;
-    for (const m of t.matchAll(/\p{L}[\p{L}'’-]*/gu)) {
-      const w = m[0].replace(/['’]s$/, ''), gap = t.slice(end, m.index);
-      const afterFirst = gap === ' ' && first.has(before) && /\p{Ll}/u.test(before);
-      if (/^\p{Ll}/u.test(w)) small.add(w);
-      else if (upper.has(w) && (afterFirst || (middleInitial && /^\.? $/.test(gap)))) shouted++;
-      else if (last.has(w)) {
-        if (/^\.? $/.test(gap) && (first.has(before) || /^\p{Lu}$/u.test(before))) full++;
-        else if (before && !/[.!?:]/.test(gap)) alone.set(w, (alone.get(w) || 0) + 1);
-      }
-      middleInitial = afterFirst && /^\p{Lu}$/u.test(w);
-      before = m[0]; end = m.index + m[0].length;
-    }
-  }
-  const counts = [...alone].filter(([w]) => !small.has(w.toLowerCase())).map(([, n]) => n);
-  return { alone: Math.max(0, ...counts) >= SURNAME_SEEN && full * 2 <= counts.reduce((a, b) => a + b, 0),
-    capitals: shouted >= SURNAME_SEEN && full * 2 <= shouted };
+/** … of the whole document, or a page at a time: `pages` with the number of its state each. */
+function readSurnames(pages = null) {
+  const { lists } = rmLists();
+  return rmLook(() => rmAsk('read_surnames', null, pages ? { lists, pages: pages.map(([page, n]) => [rmPageToken(page), n]) } : { lists }), true);
 }
 
-/** Is a bar in quotes the same text as the address in the bar behind it, to a
- *  pen's width? "a@b.org" <a@b.org> is how a mailer writes an address without a
- *  name; two different texts are as wide as each other once in some hundreds. */
-const TWIN_PX = 0.3;
-const barBehind = box => getRedactionBoxes().filter(b => b.page === box.page && b !== box && b.x > box.x && sameRow(b, box)).sort((a, b) => a.x - b.x)[0] || null;
-function sameAsAddress(box) {
-  const next = barBehind(box);
-  return !!next && exactAnchors(box) && exactAnchors(next) && Math.abs(next.w - box.w) <= TWIN_PX && barField(barLine(next)) === 'address';
-}
-/** Does the header a bar stands in put an address where a name would stand — on
- *  another of its lines, in a bar as wide as the address behind it? */
-const HEADER_LINES = 4;
-const headerNamesByAddress = box => getRedactionBoxes().some(b => b.page === box.page && b !== box && !sameRow(b, box)
-  && Math.abs(b.y - box.y) <= HEADER_LINES * 1.5 * emPx(box) && barField(barLine(b)) === 'quoted' && sameAsAddress(b));
-/** The other bar that hides this bar's text once more, or null. Only a text
- *  that fits both fits either (fitsTwin). */
+/** The other bar that hides this bar's text once more — "a@b.org" <a@b.org>
+ *  is how a mailer writes an address without a name — or null. Only a text
+ *  that fits both fits either. */
 function twinBar(box) {
-  const field = b => b.nameSettings?.field;
-  if (field(box) === 'twin') return barBehind(box);
-  return field(box) !== 'address' ? null : getRedactionBoxes().find(b => b.page === box.page && field(b) === 'twin' && sameRow(b, box) && barBehind(b) === box) || null;
+  return rmOpen ? rmRelations(box).twin : rmBarOf(box, rmAsk('twin_bar', box));
 }
 
-/** Is a bar too narrow for a first and a last name? Said of a bar measured
- *  between two pens, in running text, that is no half of a name two bars hide.
- *  Of the 2,539 full names of the address book, set in Times, Arial or Calibri,
- *  at most 1 % are narrower than 3.5 em (in capitals at most 0.8 % than 4.5 em);
- *  its last names are 3 em in the median. */
-const NARROW_EM = 3.5, NARROW_CAPS_EM = 4.5;
-const isNarrow = box => box.w < (box.uppercase ? NARROW_CAPS_EM : NARROW_EM) * emPx(box);
-const narrowBar = box => exactAnchors(box) && isNarrow(box) && !linkFor(box);
-/** Count only independent bars in running text on both sides of the ratio.
- *  A greeting or half a name can be narrow for reasons of its own. */
+/** Are the document's bars too narrow for a first and a last name? Counted on
+ *  its independent bars in running text. */
 function narrowHabit() {
-  const exact = getRedactionBoxes().filter(exactAnchors);
-  if (exact.filter(isNarrow).length < SURNAME_SEEN) return false;
-  // (each bar looks among its own page's boxes: among all of a report's 16,000 it took 0.2 s)
-  const pages = new Map();
-  for (const b of utbState.boxes) {
-    if (!pages.has(b.page)) pages.set(b.page, []);
-    pages.get(b.page).push(b);
-  }
-  const running = exact.filter(b => !linkFor(b, pages.get(b.page)) && !barField(barLine(b, pages.get(b.page))));
-  const n = running.filter(isNarrow).length;
-  return n >= SURNAME_SEEN && n * 2 >= running.length;
+  return rmAsk('narrow_habit', null);
 }
 
 /** Give a bar the formats of its place, unless somebody set some. Asked before
- *  every measurement: a line may be read long after its bar was found. */
+ *  every measurement: a line may be read long after its bar was found. `pass`
+ *  keeps what the whole document says for one pass over its bars. */
 function settleField(box, pass = {}) {
   const s = ensureBoxNameSettings(box);
   if (s.own || typeof utbState === 'undefined') return false;
   // Reuse only within this pass. Moving a bar changes which letters show
   // even when the text boxes and their lengths have not changed.
   const { alone, capitals } = pass.surnames ??= surnameHabit();
-  let field = barField(barLine(box));
-  if (!field && alone) field = 'surname';
-  if (!field) {
-    pass.narrow ??= narrowHabit();
-    if (pass.narrow) field = 'narrowBars';
-    else if (narrowBar(box)) field = 'narrow';
-  }
-  if (field === 'quoted') field = sameAsAddress(box) ? 'twin' : headerNamesByAddress(box) ? 'either' : field;
-  if (field === s.field && capitals === !!s.capitals) return false;
-  const from = NAME_FIELDS[field], template = nameFormatCopy(completeNameSettings(state.nameSettings));
-  s.formats = from ? [...from.on.map(pattern => ({ pattern, on: true })), ...from.off.map(pattern => ({ pattern, on: false }))].map((f, k) => ({ id: `f${k + 1}`, ...f })) : template.formats;
-  if (capitals) for (const f of s.formats) f.pattern = f.pattern.replaceAll('{Last}', '{LAST}');
-  s.field = field;
-  s.capitals = capitals;
+  const template = nameFormatCopy(completeNameSettings(state.nameSettings)).formats;
+  const r = rmAsk('settle_field', box, {
+    // (a place that is no string is no place, and not `null` either: `field === s.field` was never true of it)
+    s: { field: typeof s.field === 'string' ? s.field : null, unset: s.field !== null && typeof s.field !== 'string', capitals: !!s.capitals, own: !!s.own },
+    alone, capitals, narrow: pass.narrow ?? null,
+    template: template.map(f => ({ id: f.id == null ? undefined : String(f.id), pattern: String(f.pattern ?? ''), on: !!f.on })),
+  });
+  if (r.narrow != null) pass.narrow = r.narrow;
+  if (!r.changed) return false;
+  // A place's formats are the engine's. Where the place has none they are the
+  // template's: the copies of its own objects, whatever they hold, with the
+  // pattern the engine wrote where the document writes last names in capitals.
+  s.formats = r.field != null && Object.hasOwn(NAME_FIELDS, r.field) ? r.formats.map(f => ({ id: f.id, pattern: f.pattern, on: f.on }))
+    : template.map((f, k) => (r.capitals ? Object.assign(f, { pattern: r.formats[k].pattern }) : f));
+  s.field = r.field ?? null;
+  s.capitals = r.capitals;
+  rmLookAgain();                          // (a bar's place is part of its view)
   return true;
 }
 
@@ -833,14 +1028,7 @@ function getActiveNameSettings() {
 // on the name as written — so for a format that leads with the last name the
 // start comes from the last name. Empty fields impose nothing.
 function matchesLetterFilter(str, settings) {
-  const pre = (settings?.startsWith || '').trim().toLowerCase();
-  const suf = (settings?.endsWith || '').trim().toLowerCase();
-  if (!pre && !suf) return true;
-  const s = (str || '').trim().toLowerCase();
-  if (!s) return false;
-  if (pre && !s.startsWith(pre)) return false;
-  if (suf && !s.endsWith(suf)) return false;
-  return true;
+  return rm('letter_filter', { s: String(str || ''), sw: String(settings?.startsWith || ''), ew: String(settings?.endsWith || '') });
 }
 
 // Gender filter: which entries a bar's names come from — those recorded as
@@ -848,148 +1036,124 @@ function matchesLetterFilter(str, settings) {
 // address, most of a list). All three on imposes nothing.
 function matchesGenderFilter(e, settings) {
   const g = settings?.gender;
-  if (!g) return true;
-  return !!g[e?.gender === 'f' || e?.gender === 'm' ? e.gender : 'x'];
+  return rm('gender_filter', { gender: e?.gender == null ? null : String(e.gender), g: g ? [!!g.f, !!g.m, !!g.x] : null });
 }
 
 // ── Name lists: entries ─────────────────────────────────────
+// What a list's entry is to the matcher, and what it says of its person, are
+// the engine's (entry.rs). An entry here is what the engine made of the
+// file's: { first: [...], middle: [...], last: [...], prefix, suffix,
+// nickname, email: [...], emailCut: [...], gender, note, links } — or
+// { text } for what every format writes as it stands.
 
 /** A list file's entry as the matcher reads it, or null for what is not a name. */
 function nameEntry(raw) {
-  if (typeof raw === 'string') return raw.trim() ? { text: raw.trim() } : null;
-  if (!raw || typeof raw !== 'object') return null;
-  // a heading of the book the list was read from ("BRAZIL", "MEDICAL")
-  if (/^section heading/i.test(raw.note || '')) return null;
-  const spellings = v => (Array.isArray(v) ? v : v ? [v] : []).map(s => String(s).trim()).filter(Boolean);
-  const e = {
-    first: spellings(raw.first), middle: spellings(raw.middle), last: spellings(raw.last),
-    prefix: raw.prefix || null, suffix: raw.suffix || null, nickname: raw.nickname || null,
-    email: spellings(raw.email).filter(nameEmailWhole), emailCut: spellings(raw.email).filter(a => !nameEmailWhole(a)),
-    gender: nameGender(raw.gender), note: raw.note || '',
-    links: nameLinks(raw.links),
-  };
-  return e.first.length || e.last.length || e.nickname || e.email.length ? e : null;
-}
-
-// A whole e-mail address: something, an @, a domain with a dot and an ending.
-// A list read off a page has addresses cut off at the edge (`jcayne@`,
-// `katieford@fordmanagement.`, `mzuckerman@bostonproperti`): those are kept
-// apart (`emailCut`), shown in the ℹ card, and written by no format — a cut
-// address would be measured short and could fit a bar the real one would not.
-const nameEmailWhole = a => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(a);
-
-// An entry's links as its file has them, string values only:
-// { "adress-book": "p75" } (sic) is the page of the address book it was read
-// from, { "wiki": "" } its section of Wikipedia's list (nameEntryLinks).
-function nameLinks(raw) {
-  const out = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [k, v] of Object.entries(raw)) if (typeof v === 'string' || typeof v === 'number') out[k] = String(v).trim();
-  return out;
+  return rm('name_entry', { raw });
 }
 
 // A recorded gender: 'f' (f, female, w, woman), 'm' (m, male, man), 'x'
 // for anything else recorded, null for none.
 function nameGender(g) {
-  const s = String(g ?? '').trim().toLowerCase();
-  if (!s) return null;
-  return /^(f|w)/.test(s) ? 'f' : /^m/.test(s) ? 'm' : 'x';
+  return rm('name_gender', { raw: g });
 }
 
 /** A typed name as an entry: the last word is the last name and the words
  *  before it the first ("Lex Wexner"); one word is a name of its own; an
  *  address with an @ is written as typed. */
 function typedNameEntry(s) {
-  const t = String(s).trim().replace(/\s+/g, ' ');
-  if (!t) return null;
-  if (t.includes('@')) return { text: t };
-  const m = /^(.+) (\S+)$/.exec(t);
-  return {
-    first: m ? [m[1]] : [], middle: [], last: [m ? m[2] : t], prefix: null, suffix: null, nickname: null,
-    email: [], emailCut: [], gender: null, note: '', links: {},
-  };
+  return rm('typed_entry', { s: String(s) });
 }
 
 // ── Name lists: what an entry says about its person ─────────
 // The ℹ card beside a fitting name shows these (rmInfoHtml).
 
-// Wikipedia's list: an entry with a `wiki` link has a section there, its id
-// the link's fragment or, when that is empty, the entry's last name.
-const NAME_WIKI_LIST = 'https://en.wikipedia.org/wiki/List_of_people_named_in_the_Epstein_files';
-// The address book an `adress-book` page is of, opened at that page (#page=N).
-const NAME_ADDRESS_BOOK = 'https://archive.unbarpdf.com/other/Jeffrey%20Epstein%27s%20Little%20Black%20Book.pdf';
+// Wikipedia's list, and the address book an `adress-book` page is of: the
+// engine's (entry.rs), told when it is there.
+let NAME_WIKI_LIST = '', NAME_ADDRESS_BOOK = '';
 
 /** An entry's name as its list records it — title, first, middle, last,
  *  suffix ("Dr Abdul Alianizi", "Jeffrey E. Epstein"); a plain string as it
  *  stands. */
 function nameEntryFull(e) {
-  if (!e) return '';
-  if (e.text != null) return e.text;
-  const first = e.first?.[0] || '';
-  const middle = e.middle?.[0] && !writesMiddle(first, e.middle[0]) ? e.middle[0] : '';
-  return [e.prefix, first, middle.length === 1 ? `${middle}.` : middle, e.last?.[0], e.suffix]
-    .filter(Boolean).join(' ') || e.nickname || e.email?.[0] || '';
+  return e ? rm('entry_full', { e }) : '';
 }
 
 /** The entry's other spellings — each other first name with its last name,
  *  the first name with each other last name — then its nickname, quoted. */
 function nameEntryAlso(e) {
-  if (!e || e.text != null) return [];
-  const first = e.first?.[0] || '', last = e.last?.[0] || '';
-  const same = new Set([nameEntryFull(e), [first, last].filter(Boolean).join(' ')]);
-  const out = [
-    ...(e.first || []).slice(1).map(f => [f, last].filter(Boolean).join(' ')),
-    ...(e.last || []).slice(1).map(l => [first, l].filter(Boolean).join(' ')),
-  ].filter(s => !same.has(s));
-  if (e.nickname && !e.first?.includes(e.nickname)) out.push(`“${e.nickname}”`);
-  return [...new Set(out)];
+  return e && e.text == null ? rm('entry_also', { e }) : [];
 }
 
 /** An entry's links to show: { kind, text, href? } — the address-book page
- *  (a link to that page of the book's PDF),
- *  the Wikipedia section, and any other link key: an http(s) address as a
- *  link, anything else as text. */
+ *  (a link to that page of the book's PDF), the Wikipedia section, and any
+ *  other link key: an http(s) address as a link, anything else as text. */
 function nameEntryLinks(e) {
-  const out = [];
-  for (const [key, v] of Object.entries(e?.links || {})) {
-    if (key === 'adress-book' || key === 'address-book') {
-      if (!v) continue;
-      const page = /^(?:p\.?\s*)?(\d+)$/i.exec(v)?.[1];
-      out.push(page
-        ? { kind: 'book', text: `Address book, page ${page}`, href: `${NAME_ADDRESS_BOOK}#page=${page}` }
-        : { kind: 'book', text: `Address book, ${v}` });
-    } else if (key === 'wiki') {
-      const fragment = (v || e.last?.[0] || '').trim().replace(/\s+/g, '_');
-      out.push({ kind: 'wiki', text: 'Wikipedia: named in the Epstein files', href: fragment ? `${NAME_WIKI_LIST}#${encodeURIComponent(fragment)}` : NAME_WIKI_LIST });
-    } else if (/^https?:\/\/\S+$/i.test(v)) {
-      out.push({ kind: 'web', text: key, href: v });
-    } else if (v) {
-      out.push({ kind: 'text', text: `${key}: ${v}` });
-    }
-  }
-  return out;
+  return e ? rm('entry_links', { e }) : [];
 }
 
 function nameList(id) {
   return state.nameLists.find(l => l.id === id) || null;
 }
 
+// The lists live in the engine, which makes the names; the host keeps what a
+// file held (`raw`) and the entries the engine read (`entries`) for the panel
+// and for other plugins. Which lists are on and which entries are hidden goes
+// with every question (rmLists) — and should somebody have put other entries
+// on a list than the engine gave, the engine is given those first.
+const rmListsSent = new Map();     // list id → the entries array the engine holds
+let rmListsEpoch = 0;              // … counted up whenever the engine is given a list (rmNamesMade)
+function rmLists() {
+  for (const l of state.nameLists)
+    if (rmListsSent.get(l.id) !== l.entries) {
+      rm('set_entries', { id: l.id, entries: l.entries });
+      rmListsSent.set(l.id, l.entries);
+      rmListsEpoch++;
+    }
+  // (only a string is a `list:index`)
+  return { lists: state.nameLists.map(l => [l.id, !!l.on]), hidden: [...state.hiddenEntries].filter(h => typeof h === 'string') };
+}
+// Your names, as typed, read by the engine.
+function rmFillYours() {
+  const list = nameList(YOUR_NAMES);
+  list.raw = state.customCandidates;
+  list.entries = rm('set_typed', { id: YOUR_NAMES, names: state.customCandidates.map(String) }).entries;
+  rmListsSent.set(YOUR_NAMES, list.entries);
+  rmListsEpoch++;
+}
+
 /** Fill a shipped list from its file's entries; Your names are filled from
  *  state.customCandidates. Entries keep their file positions (null where an
  *  entry is not a name), so `${list}:${index}` names one for good. */
+function rmKeepRaw(list, raw) {
+  // What a file held is kept as soon as it is read, engine or none: other
+  // plugins read it (state.namesData is a refiner's pool of whole words).
+  list.raw = Array.isArray(raw) ? raw : [];
+  state.namesData = state.nameLists.filter(l => l.id !== YOUR_NAMES)
+    .flatMap(l => l.raw.filter(e => e && typeof e === 'object'));
+}
 function setNameList(id, raw) {
   const list = nameList(id);
   if (!list) return;
+  if (!rmEngine.x) {
+    // Until the engine is there, and where it cannot be had: what was given
+    // is kept (the typed names are in state.customCandidates already) and
+    // read by the engine when it comes — nothing is half done, nothing thrown.
+    if (id !== YOUR_NAMES) {
+      rmKeepRaw(list, raw);
+      const kept = list.raw;
+      rmEngineReady.then(ok => { if (ok && list.raw === kept && rmListsSent.get(id) !== list.entries) setNameList(id, kept); });
+    }
+    return;
+  }
   if (id === YOUR_NAMES) {
-    list.raw = state.customCandidates;
-    list.entries = state.customCandidates.map(typedNameEntry);
+    rmFillYours();
   } else {
-    list.raw = Array.isArray(raw) ? raw : [];
-    list.entries = list.raw.map(nameEntry);
+    rmKeepRaw(list, raw);
+    list.entries = rm('set_list', { id, raw: list.raw }).entries;
+    rmListsSent.set(id, list.entries);
+    rmListsEpoch++;
     list.status = 'ready';
     list.error = '';
-    state.namesData = state.nameLists.filter(l => l.id !== YOUR_NAMES)
-      .flatMap(l => l.raw.filter(e => e && typeof e === 'object'));
   }
   if (list.on) namesChanged();
   else rmRenderNames();
@@ -1013,7 +1177,7 @@ function nameListCount(list) {
 
 // Names come one per line or comma-separated, typed or pasted: a comma is
 // always a separator, never part of a name.
-const splitNames = text => String(text).split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+const splitNames = text => rm('split_names', { s: String(text) });
 
 /** Add names to Your names (shared by every bar); returns how many were new. */
 function addCustomNames(names) {
@@ -1043,8 +1207,7 @@ function hideNameEntries(origins) {
   }
   if (typed.size) {
     state.customCandidates = state.customCandidates.filter((_, i) => !typed.has(i));
-    nameList(YOUR_NAMES).raw = state.customCandidates;
-    nameList(YOUR_NAMES).entries = state.customCandidates.map(typedNameEntry);
+    rmFillYours();
   }
   namesChanged();
 }
@@ -1090,7 +1253,7 @@ async function fetchNameList(file) {
 }
 
 /** A list that fails to load says so, loudly, rather than matching nothing. */
-function showNamesLoadError(msg) {
+function showNamesLoadError(msg, what = 'A name list') {
   let banner = document.getElementById('names-load-error');
   if (!banner) {
     banner = document.createElement('div');
@@ -1099,13 +1262,16 @@ function showNamesLoadError(msg) {
     banner.addEventListener('click', () => banner.remove());
     document.body.appendChild(banner);
   }
-  banner.textContent = `A name list failed to load — ${msg}`;
+  banner.textContent = `${what} failed to load — ${msg}`;
 }
 
 async function loadNameLists() {
   await Promise.all(NAME_LISTS.map(async ({ id, file }) => {
     try {
-      setNameList(id, await fetchNameList(file));
+      const raw = await fetchNameList(file);
+      rmKeepRaw(nameList(id), raw);
+      // (the names of a list are made by the engine: with it, or not at all)
+      if (await rmEngineReady) setNameList(id, raw);
     } catch (e) {
       const list = nameList(id);
       list.status = 'error';
@@ -1125,80 +1291,75 @@ async function loadNameLists() {
  *  read; null: all). A first-name spelling that writes the middle name
  *  already ("Jeffrey E." beside "Jeffrey", middle E) is not given it again. */
 function nameSpellings(e, aliases, uses = null) {
-  const each = (list, every = true) => (list?.length ? (every ? list : list.slice(0, 1)) : [null]);
-  const firsts = each(e.first, aliases.first), lasts = each(e.last, aliases.last);
-  const middles = uses && !uses.has('middle') ? [null] : each(e.middle);
-  const emails = uses && !uses.has('email') ? [null] : each(e.email);
-  const out = [];
-  for (const first of firsts) for (const middle of middles) for (const last of lasts) for (const email of emails) {
-    out.push({
-      first, middle: middle && !writesMiddle(first, middle) ? middle : null, last, email,
-      prefix: e.prefix, suffix: e.suffix, nickname: e.nickname, gender: e.gender,
-    });
-  }
-  return out;
+  return rm('spellings', { e, aliases: [rmEvery(aliases.first), rmEvery(aliases.last)], uses: uses ? [...uses] : null });
 }
+// (a spellings switch that is not there at all means every spelling, as a default parameter took it; null means the first only)
+const rmEvery = v => v === undefined || !!v;
 
-// Does a first-name spelling end with the middle name, or its initial?
-function writesMiddle(first, middle) {
-  const words = String(first || '').trim().split(/\s+/);
-  if (words.length < 2) return false;
-  const w = words.pop().replace(/\.$/, '').toLowerCase();
-  const m = String(middle).replace(/\.$/, '').toLowerCase();
-  return w === m || (w.length === 1 && w === nameInitial(m));
-}
+// A bar's settings as the engine reads them (names.rs, Settings).
+const rmSettings = s => ({
+  formats: s.formats.map(f => ({ pattern: String(f.pattern ?? ''), on: !!f.on })),
+  af: rmEvery(s.aliases.first), al: rmEvery(s.aliases.last),
+  sw: String(s.startsWith || ''), ew: String(s.endsWith || ''),
+  g: s.gender ? [!!s.gender.f, !!s.gender.m, !!s.gender.x] : null,
+});
+// Where a name came from, as the host says it: { list, index }.
+const rmOrigins = (origins, ids) => origins.map(([l, index]) => ({ list: ids[l], index }));
 
 /** Every name the settings make: each enabled list's entries (but the
  *  hidden, and those the gender filter leaves out) in each variant of each
  *  format that is on, through the letter filter → Map name → [{ list,
- *  index }], the entries that wrote it. */
+ *  index }], the entries that wrote it. Both a format and the Text panel may
+ *  set capitals: one spelling is kept per name as the bar writes it, with
+ *  every entry behind it. */
 function makeNames(settings, box = null) {
+  return new Map(rmMadeNames(settings, box).names);
+}
+/** … as every bar that asks for the same names shares them: { names: the Map,
+ *  list: its names in order, at, own }. Nobody writes on it. */
+function rmMadeNames(settings, box = null) {
   const s = completeNameSettings(settings);
-  const variants = s.formats.filter(f => f.on).flatMap(f => parseNamePattern(f.pattern).variants || []);
-  const names = new Map();
-  if (!variants.length) return names;
-  const uses = nameUses(variants);
-  // Both a format and the Text panel may set capitals. Measure one spelling
-  // per displayed name, keeping its original key and every contributing entry.
-  const displayed = box?.uppercase ? new Map() : null;
-  const add = (name, list, index) => {
-    if (!name) return;
-    const text = displayed ? caseName(box, name) : name;
-    if (!matchesLetterFilter(text, s)) return;
-    if (displayed) {
-      if (!displayed.has(text)) displayed.set(text, name);
-      name = displayed.get(text);
-    }
-    let who = names.get(name);
-    if (!who) names.set(name, who = []);
-    if (!who.some(o => o.list === list && o.index === index)) who.push({ list, index });
-  };
-  for (const list of state.nameLists) {
-    if (!list.on) continue;
-    list.entries.forEach((e, i) => {
-      if (!e || state.hiddenEntries.has(`${list.id}:${i}`) || !matchesGenderFilter(e, s)) return;
-      if (e.text != null) { add(e.text, list.id, i); return; }
-      for (const v of nameSpellings(e, s.aliases, uses)) for (const p of variants) add(nameFromPattern(p, v), list.id, i);
-    });
-  }
-  return names;
+  return rmKeptAnswer('make_names', { ...rmLists(), s: rmSettings(s), upper: !!box?.uppercase, case: rmCaseOf(box) }, r => {
+    const ids = state.nameLists.map(l => l.id), names = new Map();
+    r.names.forEach((name, k) => names.set(name, rmOrigins(r.origins[k], ids)));
+    return { names, list: Object.freeze([...names.keys()]), at: null, own: null };
+  });
+}
+// Most bars of a document ask the same question — the same lists, formats,
+// filters and letter case — and the engine's answer to it is the same until it
+// is given another list: what is made of the answer is kept by the question,
+// word for word.
+const rmNamesMade = { epoch: -1, by: new Map() };
+function rmKeptAnswer(f, a, make) {
+  if (rmNamesMade.epoch !== rmListsEpoch || rmNamesMade.by.size >= 64) { rmNamesMade.by.clear(); rmNamesMade.epoch = rmListsEpoch; }
+  const asked = f + JSON.stringify(a);
+  let made = rmNamesMade.by.get(asked);
+  if (!made) rmNamesMade.by.set(asked, made = make(rm(f, a)));
+  return made;
 }
 
 // A bar's names, made again when its settings or a list change.
 const _barNames = new WeakMap();
 function barNames(box) {
+  const looked = rmOpen?.names.get(box);
+  if (looked) return looked;
   const s = ensureBoxNameSettings(box);
   const key = JSON.stringify([state.namesVersion, box.uppercase, s.formats, !!s.aliases.first, !!s.aliases.last,
     s.startsWith, s.endsWith, ...NAME_GENDERS.map(([k]) => !!s.gender[k])]);
   let c = _barNames.get(box);
   if (!c || c.key !== key) {
-    const names = makeNames(s, box);
-    c = { key, names, list: [...names.keys()] };
+    const made = rmMadeNames(s, box);
+    c = { key, made, names: made.names, list: made.list };
     _barNames.set(box, c);
     box.candidates = c.list;
   }
+  rmOpen?.names.set(box, c);
   return c;
 }
+// A name's place among a bar's candidates, and the places the user's own names
+// have: the engine is told of a bar's names by their places.
+const rmPlaces = ({ made }) => (made.at ||= new Map(made.list.map((name, i) => [name, i])));
+const rmOwnPlaces = ({ made }) => (made.own ||= made.list.flatMap((name, i) => (made.names.get(name).some(o => o.list === YOUR_NAMES) ? [i] : [])));
 
 /** A bar's candidate names. */
 function getBoxCandidates(box) {
@@ -1255,27 +1416,33 @@ function applyNameFormatToAll() {
 // sticking out of the bar — slivers of the hidden name itself (the exposed
 // "S" of "SARAH"). They are the name's own first / last letters, so they
 // become that bar's starts-with / ends-with filter, unless the user typed
-// one. Generic hook, no plugin named; nothing fires without a refiner.
+// one (place.rs, remnant_filters: an explicit edit, including clearing the
+// field, overrides later reads). Generic hook, no plugin named; nothing fires
+// without a refiner.
 window.PDFHooks?.on('redaction:refined', ({ boxId, remnants } = {}) => {
   if (!Array.isArray(remnants) || typeof utbState === 'undefined') return;
   const box = utbState.getBox(boxId);
   if (!box || box.type !== 'redaction') return;
-  const s = ensureBoxNameSettings(box);
-  const pre = remnants.filter(r => r.side === 'left').map(r => r.text).join('');
-  const suf = remnants.filter(r => r.side === 'right').map(r => r.text).join('');
-  let changed = false;
-  for (const [field, value] of [['startsWith', pre], ['endsWith', suf]]) {
-    const auto = `${field}Auto`;
-    // An explicit edit, including clearing the field, overrides later reads.
-    if (s[auto] === false || (s[field] && !s[auto]) || s[field] === value) continue;
-    s[field] = value;
-    if (value) s[auto] = true;
-    else delete s[auto];
-    changed = true;
-  }
-  if (!changed) return;
-  if (utbState.selectedId === box.id) rmRenderFilter();
-  calculateWidthsForRedaction(box.id);
+  const read = () => {
+    const s = ensureBoxNameSettings(box);
+    const told = which => ({ text: String(s[which] ?? ''), auto: s[`${which}Auto`] === false ? false : s[`${which}Auto`] ? true : null });
+    const r = rm('remnant_filters', {
+      sw: told('startsWith'), ew: told('endsWith'),
+      remnants: remnants.map(x => [typeof x.side === 'string' ? x.side : '', x.text == null ? '' : String(x.text)]),
+    });
+    if (!r.changed) return;
+    for (const [which, now] of [['startsWith', r.sw], ['endsWith', r.ew]]) {
+      const was = told(which);
+      if (now.text === was.text && (now.auto ?? null) === was.auto) continue;
+      s[which] = now.text;
+      if (now.auto) s[`${which}Auto`] = true;
+      else delete s[`${which}Auto`];
+    }
+    if (utbState.selectedId === box.id) rmRenderFilter();
+    calculateWidthsForRedaction(box.id);
+  };
+  if (rmEngine.x) read();
+  else rmEngineReady.then(ok => { if (ok) read(); });
 });
 
 // ── Width calculation ───────────────────────────────────────
@@ -1283,9 +1450,27 @@ window.PDFHooks?.on('redaction:refined', ({ boxId, remnants } = {}) => {
 // A task of its own for each piece of a long job — a bar, a batch of names —
 // so the page answers while every bar of a document is measured (200 bars
 // with 2,320 names were 11.7 s without a pause).
-const rmYield = () => new Promise(resolve => setTimeout(resolve, 0));
+// (A message to itself, where the page has them: a timer that sets a timer is
+// held back 4 ms by the browser — a second in a tab nobody looks at — and a pass
+// over the bars was mostly that wait. What waits meanwhile, a click or a
+// frame or another plugin's timer, takes its turn all the same.)
+const rmYield = (() => {
+  if (typeof MessageChannel !== 'function') return () => new Promise(resolve => setTimeout(resolve, 0));
+  let ports = null;
+  const waiting = [];
+  return () => new Promise(resolve => {
+    if (!ports) {
+      ports = new MessageChannel();
+      ports.port1.onmessage = () => { waiting.shift()?.(); if (!waiting.length) ports.port1.unref?.(); };
+    }
+    if (!waiting.length) ports.port1.ref?.();       // (Node: a port that listens keeps the process; it does while somebody waits)
+    waiting.push(resolve);
+    ports.port2.postMessage(0);
+  });
+})();
 
 async function calculateAllWidths() {
+  if (!rmEngine.x && !(await rmEngineReady)) return;
   // a newer pass over every bar takes over from an older one; the shown
   // page's bars go first
   const run = calculateAllWidths.run = (calculateAllWidths.run || 0) + 1;
@@ -1299,13 +1484,6 @@ async function calculateAllWidths() {
   }
   updateAllMatchesView(null);
 }
-
-// A line counts as "not justified" when its median detected space is within
-// this much of the font's natural HarfBuzz advance — then the precise natural
-// value is used instead of the measured one. Relative, with an absolute
-// floor; doubles as the largest error that substitution accepts.
-const JUSTIFY_SPACE_TOL_FRAC = 0.12;
-const JUSTIFY_SPACE_TOL_FLOOR_PX = 0.5;
 
 // The inter-word space of the bar's line, settled once. The font's natural
 // space advance (HarfBuzz) is the truth for a line that is not justified —
@@ -1364,20 +1542,14 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
   const own = natural == null || (sameFace && sameSize) ? natural
     : await getNaturalSpaceWidth({ fontFamily: box.fontFamily, bold: !!box.bold, italic: !!box.italic,
         sizePt: Math.round(box.sizePt), kerning: box.kerning });
-  let spaceW;
-  if (natural != null) {
-    const tol = Math.max(JUSTIFY_SPACE_TOL_FLOOR_PX, natural * JUSTIFY_SPACE_TOL_FRAC);
-    const real = detected.filter(w => w >= natural - tol);
-    const typical = real.length ? _median(real) : natural;
-    const stretch = typical > natural + tol ? typical - natural : 0;   // what justification added
-    spaceW = (own ?? natural) + stretch;
-  } else {
-    spaceW = _median(detected);   // no HarfBuzz reference: the robust raw median
-  }
+  // the bar's face's own space and what justification added to the line's —
+  // or, with no font to go by, the line's median (fit.rs, space_width)
+  const settled = rm('space_width', { detected: detected.map(w => rmNum(+w)), natural: rmOpt(natural) ?? null, own: rmOpt(own) ?? null });
+  const spaceW = rmNumOf(settled.space);
   if (stale()) return;
   box.spaceWidth = spaceW;
   box.defaultSpaceWidth = false;
-  box.nativeSpaceWidth = natural != null ? (own ?? natural) : _median(detected);
+  box.nativeSpaceWidth = rmNumOf(settled.native);
   _settledSpace.set(box, { key: spaceKey(box), w: spaceW });
   if (typeof renderBox === 'function') renderBox(box);
   if (typeof syncToolbarToBox === 'function' && utbState.selectedId === box.id) syncToolbarToBox(box);
@@ -1410,14 +1582,28 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
 // lacks gets none, and no other font is asked.
 const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms where every name has to be shaped
 async function measureNames(box, strings) {
-  const widths = {};
-  const lacking = new Set();   // the names that got no width: a letter the face does not have, or a line they cannot be laid into
+  const { w, odd, ...said } = await rmMeasure(box, rmStringsOf(strings));
+  return { widths: odd || rmWidthsObject(strings, w), ...said };
+}
+/** … as numbers: { w: the widths in the strings' order, as doubles (a miss
+ *  where a name has none), … }. `odd`: the widths as an object instead, where a
+ *  provider gave one that is no number. `pass` keeps what the shaper said for
+ *  one pass over the bars: most of them ask for the same names in the same face. */
+async function rmMeasure(box, strings, pass = null) {
+  const all = strings.all;
+  const none = () => { const d = rmDoubles(all.length); for (let i = 0; i < all.length; i++) d.miss(i); return d; };
+  let d = null, lacking = new Set();   // lacking: the names that got no width: a letter the face does not have, or a line they cannot be laid into
   let face = null, rule = null, how = null, loosePens = false, open = null, openSide = null, pitch = 0, error = null, shaped = null;
-  if (!strings.length) return { widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped: 0 };
-  const given = typeof pdfMeasureWidths === 'function' ? pdfMeasureWidths(box, strings.map(c => caseName(box, c))) : null;
+  if (!all.length) return { w: none().f, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped: 0 };
+  let odd = null;
+  const put = (i, v) => { if (typeof v !== 'number') odd ||= {}; d.f[i] = v; if (odd) odd[i] = v; };
+  // (the odd widths by their names, over the others)
+  const oddly = () => odd && Object.assign(rmWidthsObject(all, d.f), Object.fromEntries(Object.entries(odd).filter(([i]) => !rmMissing(d.f, +i)).map(([i, v]) => [all[i], v])));
+  const given = typeof pdfMeasureWidths === 'function' ? pdfMeasureWidths(box, all.map(c => caseName(box, c))) : null;
   if (given) {
-    strings.forEach((c, i) => { if (given.widths[i] > 0) widths[c] = given.widths[i]; });
-    return { widths, face: given.face, rule, how, loosePens, open, openSide, pitch, error, shaped: { family: given.face, style: 'regular' }, unshaped: given.lacking };
+    d = none();
+    all.forEach((_, i) => { if (given.widths[i] > 0) put(i, given.widths[i]); });
+    return { w: d.f, odd: oddly(), face: given.face, rule, how, loosePens, open, openSide, pitch, error, shaped: { family: given.face, style: 'regular' }, unshaped: given.lacking };
   }
   // letter-spacing (rare on redactions) adds a fixed advance between every
   // pair of glyphs; the shaper does not model it, so it is folded in
@@ -1427,47 +1613,58 @@ async function measureNames(box, strings) {
   const manualSpace = box.spaceWidth != null && box.defaultSpaceWidth === false;
   try {
     if (typeof Shaping === 'undefined') error = 'no shaper on the page';
-    for (let k = 0; !error && k < strings.length; k += RM_SHAPE_BATCH) {
+    const asked = error ? null : {
+      family: box.fontFamily,
+      bold: !!box.bold,
+      italic: !!box.italic,
+      size: box.sizePt,          // POINTS — the shaper applies the DPI scale
+      scale: GEO.docScale(),     // px-per-pt × 100 for this document
+      kerning: box.kerning,
+      ligatures: false,
+      space_width: manualSpace ? box.spaceWidth : null,
+      report: true,
+      chars: false,              // the widths alone, not where each letter stands
+    };
+    // (the same strings of the same bar's case in the same face: the shaper has said it in this pass)
+    const known = asked && pass && ((pass.shaped ||= new Map()).get(strings) || pass.shaped.set(strings, new Map()).get(strings));
+    const as = known && JSON.stringify([asked, lsPx, box.uppercase]), was = known?.get(as);
+    if (was) ({ d, lacking, shaped } = was);
+    else d = none();
+    for (let k = 0; !was && !error && k < all.length; k += RM_SHAPE_BATCH) {
       if (k) await rmYield();
-      const part = strings.slice(k, k + RM_SHAPE_BATCH);
-      const data = await Shaping.widths({
-        strings: part.map(c => caseName(box, c)),   // as the bar writes them
-        family: box.fontFamily,
-        bold: !!box.bold,
-        italic: !!box.italic,
-        size: box.sizePt,          // POINTS — the shaper applies the DPI scale
-        scale: GEO.docScale(),     // px-per-pt × 100 for this document
-        kerning: box.kerning,
-        ligatures: false,
-        space_width: manualSpace ? box.spaceWidth : null,
-        report: true,
-        chars: false,              // the widths alone, not where each letter stands
-      });
+      const part = all.slice(k, k + RM_SHAPE_BATCH);
+      const data = await Shaping.widths({ strings: part.map(c => caseName(box, c)), ...asked });   // as the bar writes them
       shaped ||= data?.face || null;
       part.forEach((c, i) => {
         const r = data?.results?.[i], w = r?.width;
         if (r?.error) error ||= String(r.error);
         else if (r?.missing?.length) lacking.add(c);
-        else if (Number.isFinite(w) && w > 0) widths[c] = spaced(c, w);
+        else if (Number.isFinite(w) && w > 0) put(k + i, spaced(c, w));
       });
     }
+    if (known && !was && !error && !odd) known.set(as, { d, lacking, shaped });
   } catch (e) {
     console.warn('[redaction_matching] candidate widths failed', e);
     error = String(e?.message || e);
   }
   if (typeof ocrMeasureWidths === 'function') {
     try {
-      const r = await ocrMeasureWidths(box, strings);
+      const r = await ocrMeasureWidths(box, all.slice());
       if (r && Array.isArray(r.widths)) {
+        // (what the shaper said is kept for the pass: the reader's goes over a copy)
+        const said = d;
+        d = rmDoubles(all.length);
+        if (said) d.f.set(said.f); else for (let i = 0; i < all.length; i++) d.miss(i);
+        lacking = new Set(lacking);
         // Every layout rule returns the bar width plus a signed offset.
         // Only plain advances take letter spacing or a HarfBuzz fallback.
         rule = r.rule || null;
-        strings.forEach((c, i) => {
+        all.forEach((c, i) => {
           if (rule ? Number.isFinite(r.widths[i]) : r.widths[i] != null) {
-            widths[c] = rule ? r.widths[i] : spaced(c, r.widths[i]);
+            put(i, rule ? r.widths[i] : spaced(c, r.widths[i]));
             lacking.delete(c);
           } else if (rule) {
-            delete widths[c];
+            d.miss(i);
             lacking.add(c);
           }
         });
@@ -1487,15 +1684,16 @@ async function measureNames(box, strings) {
             how.lineLimit = r.lineLimit;
             if (r.loose) how.loose = true;
           }
-          strings.forEach((c, i) => { if (r.reads?.[i]) how.reads[c] = r.reads[i]; });
+          all.forEach((c, i) => { if (r.reads?.[i]) how.reads[c] = r.reads[i]; });
         }
       }
     } catch (e) {
       console.warn('[redaction_matching] page-face widths failed', e);
     }
   }
-  if (Object.keys(widths).length) error = null;   // what was measured counts; a failure is the case of none
-  return { widths, face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped: lacking.size };
+  d ||= none();
+  if (error && d.f.some((_, i) => !rmMissing(d.f, i))) error = null;   // what was measured counts; a failure is the case of none
+  return { w: d.f, odd: oddly(), face, rule, how, loosePens, open, openSide, pitch, error, shaped, unshaped: lacking.size };
 }
 
 // A typed name is tried separately. Use the evidence returned by that call,
@@ -1511,13 +1709,15 @@ function widthFields({ widths, face, rule, how, loosePens, open, openSide, pitch
 let rmDocGen = 0;
 window.PDFHooks?.on('document:opening', () => {
   rmDocGen++;
+  rmForgetPages();
+  rmWhere.clear();
   rmUi.measuring.clear();
   for (const timer of _measureSoon.values()) clearTimeout(timer);
   _measureSoon.clear();
   for (const box of _settingsSoon.keys()) cancelSettingsChange(box);
 });
 // a bar still in the model (not another document's, not deleted)
-const rmLive = box => typeof utbState === 'undefined' || utbState.getBox(box.id) === box;
+const rmLive = box => typeof utbState === 'undefined' || rmBox(box.id) === box;
 
 const _measurement = new WeakMap();  // bar → its latest request, including while it is in flight
 const _scoring = new WeakMap();
@@ -1541,18 +1741,21 @@ function rmForgetGeometry(box) {
   _scoring.delete(box);
   rmUi.measuring.delete(box.id);
   box.verdicts = null;
+  rmLookAgain();
   // Keep plain advances for the live resize preview. A whole-line offset
   // against the old width cannot even be used for that.
   if (rmResizing === box.id && !box.widthRule) return;
   _measuredKey.delete(box);
   Object.assign(box, widthFields({ widths: {} }));
+  rmLookAgain();
 }
 
 /** Measure a bar's names (and its half of every pair it may form), judge
  *  them against the page, and label the bar. */
 async function calculateWidthsForRedaction(boxId, { label = true, pass = {} } = {}) {
+  if (!rmEngine.x && !(await rmEngineReady)) return;
   await document.fonts.ready;
-  const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
+  const box = rmBox(boxId);
   if (!box || box.type !== 'redaction') return;
   clearTimeout(_measureSoon.get(boxId));
   _measureSoon.delete(boxId);
@@ -1568,14 +1771,18 @@ async function calculateWidthsForRedaction(boxId, { label = true, pass = {} } = 
     if (stale()) return;
     // A bar that forms a name with another (linkFor) also needs its half of
     // every person measured. Settle both formats before deriving either half.
-    const link = linkFor(box);
-    for (const b of link ? [box, link.other] : [box])
-      if (settleField(b, pass) && utbState.selectedId === b.id) rmRenderFormat();
-    const key = rmWidthsKey(box, link), list = getBoxCandidates(box);
-    const strings = [...new Set([...list, ...(link ? halfStrings(box, link) : [])])];
-    const measured = await measureNames(box, strings);
+    const { link, key, strings } = rmLook(() => {
+      const link = linkFor(box);
+      for (const b of link ? [box, link.other] : [box])
+        if (settleField(b, pass) && utbState.selectedId === b.id) rmRenderFormat();
+      const list = getBoxCandidates(box), persons = link && (link.role === 'first' ? pairPersons(box, link.other) : pairPersons(link.other, box));
+      return { link, key: rmWidthsKey(box, link), strings: rmStrings(list, persons, link?.role) };
+    });
+    const { w, odd, ...measured } = await rmMeasure(box, strings, pass);
     if (stale() || key !== rmWidthsKey(box)) return;
-    Object.assign(box, widthFields(measured));
+    Object.assign(box, widthFields({ ...measured, widths: odd || {} }));
+    if (strings.odd) box.widths = odd || rmWidthsObject(strings.all, w);
+    else if (!odd) rmHoldWidths(box, strings, w);
     _measuredKey.set(box, key);
     // A document pass visits both bars. A single edit must also measure
     // the other side when its pool changed, even if it was previously empty.
@@ -1589,25 +1796,28 @@ async function calculateWidthsForRedaction(boxId, { label = true, pass = {} } = 
     if (stale()) return;
     // A partner with unchanged widths may now have new pairs to judge.
     // A measurement already in progress handles its own scoring.
-    if (!refresh && link && !rmUi.measuring.has(link.other.id) && link.other.widths && Object.keys(link.other.widths).length)
+    if (!refresh && link && !rmUi.measuring.has(link.other.id) && rmHasWidths(link.other))
       await scoreMatches(link.other);
-    if (stale() || key !== rmWidthsKey(box)) return;
-    // … and what the bar that hides the same text shows
-    const twin = twinBar(box);
-    if (label) {
+    const wanted = rmLook(() => {
+      if (stale() || key !== rmWidthsKey(box)) return false;
+      if (!label) return true;
       labelBar(box);
       if (link) {
         labelBar(link.other);
         if (unjudged(link.other)) rmScoreSoon(link.other.id);
       }
-      if (twin && twin.widths && Object.keys(twin.widths).length) labelBar(twin);
-    }
+      // … and what the bar that hides the same text shows
+      const twin = twinBar(box);
+      if (twin && rmHasWidths(twin)) labelBar(twin);
+      return true;
+    });
+    if (!wanted) return;
   } finally {
     if (_measurement.get(box) === request && gen === rmDocGen) rmUi.measuring.delete(box.id);
   }
   if (label && unjudged(box)) rmScoreSoon(box.id);     // (a pass over every bar sees to it at its end)
   const sel = utbState.selectedId;
-  if (sel === box.id || linkFor(box)?.other.id === sel) rmRenderBar();
+  if (sel === box.id || (sel != null && linkFor(box)?.other.id === sel)) rmRenderBar();
   else rmOverviewSoon();
 }
 // With no bar selected the panel lists the document's bars by how each is
@@ -1631,293 +1841,180 @@ function rmMeasureSoon(id) {
 }
 
 // ── Matches: which names fit a bar ──────────────────────────
+// Whose edges a bar has, the tolerance in force and the range a name may
+// measure in and still fit are the engine's (fit.rs — the pen lattice, what a
+// refiner's anchors leave open, a printer's grid, the redactor's padding, each
+// with the measurement it rests on). The host asks, with the bar's view.
 
-// When a refiner has rebuilt the bar from the reader's OCR pens on both
-// sides, its width is exact to mupdf's ¼-px pen lattice — a pen cannot land
-// anywhere else — so a name either fits to a quarter pixel or it does not.
-// Two ⅛-px snaps of slack. The pixel tolerance field is for bars whose
-// edges are only as good as a raster (guide/plugins/redaction-refiner/
-// pixel-evidence-plan.md §0). On the reference page this turns 62 names
-// within 3 px into the 5 that tie to the font unit.
-const PEN_TOL_PX = 0.3;
-// A refiner that solved both anchors from the neighbours' whole words says
-// what they leave open (refineInfo.slack): often a twentieth of a pixel, a
-// quarter between two lone marks. A name measured in the page's own face, as
-// its producer laid it, is exact, so that slack is the tolerance, and a little
-// for rounding: on 842 pen-exact bars with a known text (recto-eval bars.mjs)
-// 99.0 % of the right texts stay within it, 99.2 % within ±0.3 px, and the
-// limit is ±0.14 px on average.
-// Where the reader laid each name into the bar's line (box.widthRule: the
-// rule the page's producer laid its lines by), the name fits when one start
-// puts every letter on both sides on its pen: on 4,011 such bars with a known
-// text 99.3 % of the right texts fit with no allowance at all (95.6 % as
-// widths against the anchors), 99.8 % with this one. A smaller allowance was
-// tried and is not worth it: at 0.03 px as many other names fit (1.817 %
-// against 1.819 %), and three right ones in 774 are lost.
-const PEN_ROUNDING_PX = 0.05;
-// Where a printer's grid moved the page's letters and the line could not be
-// laid the printer's way (box.widthLoosePens), a text's plain width is itself
-// off by up to that much: on 893 open lines of 13 such documents with two known
-// words hidden, 88 of 100 are within a quarter pixel and 98 within a half
-// (recto-eval probes/word/PRINTED.md).
-const PEN_TOL_LOOSE_PX = 0.5;
+/** Everything the bar alone says (fit.rs, Facts): its grade, whose edges it
+ *  has, the tolerance in force, its width as the black bounds it. */
+function rmFacts(box) {
+  const look = rmOpen;
+  if (!look) return rmAsk('facts', box);
+  // (in a run over the whole document, every bar's in one question)
+  if (look.whole && !look.facts.size) {
+    const bars = look.bars ||= getRedactionBoxes(), all = rmAsk('all_facts', null);
+    if (look === rmOpen) bars.forEach((b, i) => { if (!look.facts.has(b)) look.facts.set(b, all[i]); });
+  }
+  let facts = look.facts.get(box);
+  if (!facts) look.facts.set(box, facts = rmAsk('facts', box));
+  return facts;
+}
+const rmSideOf = side => (side === 'left' ? 0 : 1);
+// A number the engine works with, where the panel quotes it (fit.rs).
+const rmK = name => rmEngine.defs.consts[name];
 
 // A printer can disprove a pen the refiner found, even between two words.
-// Its verdict belongs to the same geometry as the refiner's.
-const rmDetachedEdge = (box, side) => (box.widthOpenSide === side || box.widthOpenSide === 'both')
-  && box.refineInfo?.x === box.x && box.refineInfo?.w === box.w;
-const rmAnchor = (box, side) => {
-  const s = box.refineInfo?.[side];
-  return !!s && s.kind !== 'ink' && !rmDetachedEdge(box, side);
-};
+const rmDetachedEdge = (box, side) => rmFacts(box).detached[rmSideOf(side)];
+// Is the edge a letter's own?
+const rmAnchor = (box, side) => rmFacts(box).anchor[rmSideOf(side)];
 // A pen across a gap can put the refined box beyond the black. Keep the
 // detected edge on that side, without moving the user's box.
 function rmBarWidth(box) {
-  if (!box.widthOpenSide || !box.ink) return box.w;
-  const left = rmDetachedEdge(box, 'left') ? box.ink.x0 : box.x;
-  const right = rmDetachedEdge(box, 'right') ? box.ink.x1 : box.x + box.w;
-  return right > left ? right - left : box.w;
+  return rmNumOf(rmFacts(box).width);
 }
 /** Is the refiner's word still about this bar? Not once somebody moved or resized
  *  it: its edges are where they put them, whatever stood beside the old ones. */
-const rmRefinedHere = box => !!box.refineInfo && box.refineInfo.x === box.x && box.refineInfo.w === box.w;
+const rmRefinedHere = box => rmFacts(box).here;
 /** Are both of the bar's edges a refiner's pens, with nothing left to guess?
  *  Set on box.refineInfo; a bar moved or resized since is no longer exact. */
 function exactAnchors(box) {
-  const i = box.refineInfo;
-  return !!(i && i.exact && !box.widthOpenSide && i.x === box.x && i.w === box.w);
+  return rmFacts(box).exact;
 }
 /** Is the bar judged to the pens? Where its anchors are exact — and where a
- *  reader laid each name into the bar's line (box.widthRule): then what the
- *  refiner had to guess, a second space or the rest of a word, was asked of
- *  every name by laying it both ways, and the letters on both sides say
- *  whether it fits. A bar with letters on one side only is, too, where its
- *  paragraph gave the line's other end (box.widthHow.far): the hidden text
- *  starts where the paragraph's lines start, or fills a justified line up to
- *  its edge, and the letters that are there say with which text it does. */
+ *  reader laid each name into the bar's line (box.widthRule), or its paragraph
+ *  gave the line's other end (box.widthHow.far). */
 function penExact(box) {
-  const i = box.refineInfo;
-  const pen = side => box.widthHow?.far === side || (rmAnchor(box, side) && !i[side].partial);
-  return exactAnchors(box) || !!(i && box.widthRule && pen('left') && pen('right') && i.x === box.x && i.w === box.w);
+  return rmFacts(box).pens;
 }
-
-/** What a pen-exact bar leaves a name: its anchors' slack when both were
- *  solved and the page's own face measured the names, else the lattice's.
- *  Half a pixel where a printer's grid moved the letters and nothing more is known.
- *  Where the names were laid into the line and the anchors have no slack to
- *  tell (a page a word processor printed), a name's width already says by how
- *  much it misses, and only the rounding is left. */
+/** What a pen-exact bar leaves a name. */
 function penTolerance(box) {
-  if (box.widthRule && box.widthHow?.lineLimit != null) return box.widthHow.lineLimit;
-  if (box.refineInfo?.source === 'pdf' && box.refineInfo.tolerance > 0) return box.refineInfo.tolerance;   // said with the edges
-  if (box.widthLoosePens && !box.widthRule) return PEN_TOL_LOOSE_PX;
-  const slack = box.refineInfo?.slack ?? (box.widthRule ? 0 : null);
-  return Number.isFinite(slack) && box.widthFace ? Math.min(PEN_TOL_PX, slack + PEN_ROUNDING_PX) : PEN_TOL_PX;
+  return rmNumOf(rmFacts(box).pen);
 }
 
+// The Tolerance field's value where it is empty (the engine's default for a
+// bar without one is the same: engine.test.mjs holds the two together).
 const RM_DEFAULT_TOLERANCE_PX = 3;
 /** The tolerance in force: the pens' when the width is pen-exact
  *  (a tighter user field still wins), else the user's pixel field. */
 function effectiveTolerance(box) {
-  const t = box.tolerance ?? RM_DEFAULT_TOLERANCE_PX;
-  return penExact(box) ? Math.min(t, penTolerance(box)) : t;
+  return rmNumOf(rmFacts(box).tol);
 }
 
-// How much narrower (`under`) and wider (`over`) than the bar a name may
-// measure and still fit. `over` is the tolerance in force. `under` grows to
-// the redactor's padding when an edge is the detector's: with no reader pen
-// on that side the bar ends where the black box ends, and the box was drawn
-// with room to spare (4.4 px past BLEDSOE on the reference page). The
-// padding is the redaction tool's, a few pixels, so it is taken as a
-// fraction of the size with a cap. Without a refiner every edge is the
-// detector's.
-const DETECTOR_PAD_EM = 0.4;
-const DETECTOR_PAD_MAX_PX = 10;
-// A side whose ink reaches the text column's edge (refineInfo.margin) runs to
-// the margin: the name may end anywhere before it, so no narrower name is too
-// narrow (the padding cap used to apply, against the chip's own tooltip).
-// Two things are known better than that where a refiner is at work:
-// - A bar with a pen on one side and its black on the other is measured from
-//   that pen to the black's edge, and the black covers the text: a name may
-//   be wider than the bar only by what the detector's edge sits inside the
-//   box's (on 490 such bars with a known text, at most 0.53 px).
-// - How much room THIS redactor leaves: on the document's bars whose two edges
-//   are pens, the black's edges against them show it (over 2,700 such sides,
-//   0–3 px where a space stands beside the text, a quarter pixel where a mark
-//   touches it). With a few of them seen, the padding is theirs and a margin.
-const INK_OVER_PX = 2;
-const PAD_SEEN_MIN = 6;
-const PAD_SEEN_MARGIN_PX = 1.5;
 /** The widest padding seen on the document's pen-exact bars, px — null until
- *  PAD_SEEN_MIN sides say it. Only sides with a space: a mark that touches
- *  the name is where the redactor stopped. */
+ *  enough sides say it. */
 function seenPadding() {
-  const pads = [];
-  for (const b of getRedactionBoxes()) {
-    const i = b.refineInfo;
-    if (!b.ink || !exactAnchors(b)) continue;
-    if (i.left && (i.left.kind === 'column' || i.left.space > 0)) pads.push(b.x - b.ink.x0);
-    if (i.right && i.right.space > 0) pads.push(b.ink.x1 - (b.x + b.w));
-  }
-  return pads.length >= PAD_SEEN_MIN ? Math.max(0, ...pads) : null;
+  return rmNumOf(rmAsk('seen_padding', null));
 }
+/** How much narrower (`under`) and wider (`over`) than the bar a name may
+ *  measure and still fit. */
 function fitRange(box) {
-  const tol = effectiveTolerance(box);
-  const i = box.refineInfo;
-  if (box.widthRule && (box.widthHow?.far || box.widthHow?.lineLimit != null) && penExact(box)) return { over: tol, under: tol };
-  // An edge set by hand is a fixed point, and so is the one it was set against.
-  // (The margin of the old verdict let every narrower name in: a bar whose right
-  // edge had just been put in place fitted 4,564 of 4,603, and wrote one.)
-  if (i && !rmRefinedHere(box)) return { over: tol, under: tol };
-  const left = rmAnchor(box, 'left'), right = rmAnchor(box, 'right');
-  if (left && right) return { over: tol, under: tol };
-  const over = left !== right ? Math.min(tol, INK_OVER_PX) : tol;
-  if (i?.margin?.left || i?.margin?.right) return { over, under: Infinity };
-  const seen = seenPadding();
-  const pad = Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box), seen == null ? Infinity : seen + PAD_SEEN_MARGIN_PX);
-  return { over, under: Math.max(over, pad) };
+  const r = rmAsk('fit_range', box);
+  return { over: rmNumOf(r.over), under: rmNumOf(r.under) };
 }
 // Compare at the bar's scale. Subtracting the bar from a width exactly on
 // the limit can round the difference above it (e.g. 96.135 - 96).
-const fitsRange = (r, measured, bar) => measured <= bar + r.over && measured >= bar - r.under;
+const fitsRange = (r, measured, bar) => !!rmEngine.x.rm_fits(r.over, r.under, measured, bar);
 
-// Page-pixel verdicts, ranked: a name the page could not contradict first,
-// one the bar left no evidence for next, a contradicted one last.
-const VERDICT_RANK = { consistent: 0, 'no-evidence': 1, contradicted: 2 };
+// Page-pixel verdicts as the engine counts them: none, consistent,
+// no-evidence, contradicted, and anything else a tester may say.
+const RM_VERDICTS = [null, 'consistent', 'no-evidence', 'contradicted'];
+const rmVerdictCode = v => (!v ? 0 : v === 'consistent' ? 1 : v === 'no-evidence' ? 2 : v === 'contradicted' ? 3 : 4);
 const verdictOf = (box, name) => box.verdicts?.[name]?.verdict || null;
 
 // ── Two bars, one name ──────────────────────────────────────
 // A name can be redacted as two bars: its halves a space apart on one row
 // ("[Nadia] [Marcinkova]"), or split by a line break ("…, [Nadia]" ending
 // one row and "[Marcinkova], …" opening the next). A refiner's verdict on
-// each bar (box.refineInfo) tells the two cases apart without new geometry:
-// `blocked` says a sibling bar bounded the neighbour search on that side, and
-// no neighbour there means nothing but the sibling — the row case; the line
-// case is the last bar of a row (no word and no bar after it) followed by the
-// first bar of the next row (nothing before it). Either way the two bars are
+// each bar tells the two cases apart (link.rs). Either way the two bars are
 // read as ONE entry, each half within its own bar's fit range; the gap
 // between them is detector ink, not a measured pen, so the halves are never
 // summed across it. Pair readings sit beside the single readings, and
 // picking one pins both bars. Without a refiner no bar is ever linked.
-const LINK_ROW_GAP_EM = 0.75;          // a same-row pair is at most this far apart
-const LINK_LINE_PITCH = [0.5, 1.8];    // the next row starts this many bar heights down
 
 function emPx(box) {
-  const pxPerPt = (typeof GEO !== 'undefined' && typeof GEO.docPxPerPt === 'function') ? GEO.docPxPerPt() : 96 / 72;
-  return (box.sizePt || 12) * pxPerPt;
+  return rmNumOf(rmFacts(box).em);
 }
-function sameRow(a, b) {
-  const overlap = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-  return overlap >= Math.min(a.h, b.h) * 0.5;
-}
-// Is b on the row right after a's, starting further left than a ends?
-function nextRow(a, b) {
-  const dy = b.y - a.y;
-  return dy >= LINK_LINE_PITCH[0] * a.h && dy <= LINK_LINE_PITCH[1] * a.h && b.x < a.x + a.w;
-}
-// A bar with nothing readable on `side`: no word and no sibling bar. A bar
-// that opens its line is one too, also where a refiner knows where that line
-// starts (kind 'column': the start the page's lines share): the name may
-// still have begun on the row above.
-const openSide = (b, side) => !!b.refineInfo && (!b.refineInfo[side] || b.refineInfo[side].kind === 'column') && !b.refineInfo.blocked?.[side];
-// A bar whose only company on `side` is a sibling bar.
-const barSide = (b, side) => !!b.refineInfo && !b.refineInfo[side] && !!b.refineInfo.blocked?.[side];
+// A bar with nothing readable on `side`: no word and no sibling bar.
+const openSide = (b, side) => rmAsk('open_side', b, { side });
 
 /** The bar this one forms a name with — { other, role, kind } or null.
  *  `role` is this bar's place in reading order ('first' | 'last'); `kind` is
  *  'row' (a space apart) or 'line' (split over a line break). */
-function linkFor(box, boxes = getRedactionBoxes()) {
-  if (!box.refineInfo) return null;
-  const bars = boxes.filter(b => b.type === 'redaction' && b.id !== box.id && b.page === box.page && b.refineInfo);
-  const maxGap = LINK_ROW_GAP_EM * emPx(box);
-  if (barSide(box, 'right')) {
-    const right = bars.filter(b => sameRow(box, b) && b.x >= box.x + box.w - 2.5).sort((p, q) => p.x - q.x)[0];
-    if (right && right.x - (box.x + box.w) <= maxGap && barSide(right, 'left')) return { other: right, role: 'first', kind: 'row' };
+function linkFor(box, boxes = null) {
+  if (!box.refineInfo) return null;       // (no refiner's word, no link: not worth the asking)
+  if (rmOpen && !boxes) return rmRelations(box).link;
+  const r = rmAsk('link_for', box, null, { boxes });
+  return r ? { other: rmBarOf(box, r), role: r.role, kind: r.kind } : null;
+}
+
+/** A bar's link and its twin: { link, twin }, each null where there is none
+ *  (rank.rs, relations; link.rs, page_relations). In a run of questions they
+ *  are asked once — of all the bars of a page at once, where the run is about
+ *  the whole document. */
+function rmRelations(box) {
+  const look = rmOpen;
+  if (look?.relations.has(box)) return look.relations.get(box);
+  const page = look?.whole && box.page === box.page ? look.page(rmPageToken(box.page)) : null;
+  if (page && !page.related) {
+    const said = rmAsk('page_relations', null, { page: rmPageToken(box.page) }), bar = i => (i < 0 ? null : page.bars[i] ?? null);
+    page.related = true;
+    page.bars.forEach((b, i) => {
+      const r = said[i];
+      if (!look.relations.has(b)) look.relations.set(b, { link: r && r[0] >= 0 ? { other: bar(r[0]), role: r[1] ? 'last' : 'first', kind: r[2] ? 'line' : 'row' } : null, twin: r ? bar(r[3]) : null });
+    });
+    if (look.relations.has(box)) return look.relations.get(box);
   }
-  if (barSide(box, 'left')) {
-    const left = bars.filter(b => sameRow(box, b) && b.x + b.w <= box.x + 2.5).sort((p, q) => q.x - p.x)[0];
-    if (left && box.x - (left.x + left.w) <= maxGap && barSide(left, 'right')) return { other: left, role: 'last', kind: 'row' };
-  }
-  if (openSide(box, 'right')) {
-    const next = bars.filter(b => nextRow(box, b) && openSide(b, 'left')).sort((p, q) => p.x - q.x)[0];
-    if (next) return { other: next, role: 'first', kind: 'line' };
-  }
-  if (openSide(box, 'left')) {
-    const prev = bars.filter(b => nextRow(b, box) && openSide(b, 'right')).sort((p, q) => q.x - p.x)[0];
-    if (prev) return { other: prev, role: 'last', kind: 'line' };
-  }
-  return null;
+  const r = rmAsk('relations', box);
+  const of = { link: r.link ? { other: rmBarOf(box, r.link), role: r.link.role, kind: r.link.kind } : null, twin: rmBarOf(box, r.twin) };
+  look?.relations.set(box, of);
+  return of;
 }
 
 // The halves a format's variant writes on two bars: everything before and
-// after the space between the given names and the last name — `{First}
-// {LAST}` puts "Sarah" on the first bar and "KELLEN" on the second, `{LAST}
-// {First}` the other way round, `{Title} {First} {Last}` "Dr. Gregory" and
-// "Bledsoe", `{First} {M}. {Last}` "Jeffrey E." and "Epstein" (an initial's
-// full stop goes with it). A variant whose names are joined by anything else
-// has no halves: the comma of `{Last}, {First}` would stand on the page
-// between the bars, and a word between two bars keeps them apart.
-const NAME_HALF_GIVEN = new Set(['first', 'firstInitial', 'middle', 'middleInitial', 'nickname']);
-const _nameHalves = new WeakMap();
+// after the space between the given names and the last name (pattern.rs,
+// variant_halves) — or null where the names are joined by anything else.
 function nameVariantHalves(p) {
-  if (_nameHalves.has(p)) return _nameHalves.get(p);
-  let halves = null;
-  for (let i = 0; i + 1 < p.parts.length; i++) {
-    const a = p.parts[i].field, b = p.parts[i + 1].field;
-    const across = (NAME_HALF_GIVEN.has(a) && NAME_PART_LAST.has(b)) || (NAME_PART_LAST.has(a) && NAME_HALF_GIVEN.has(b));
-    const gap = /^(\.?)\s+$/.exec(p.lits[i + 1]);
-    if (!across || !gap || (gap[1] && !a.endsWith('Initial'))) continue;
-    halves = [
-      { parts: p.parts.slice(0, i + 1), lits: [...p.lits.slice(0, i + 1), gap[1]] },
-      { parts: p.parts.slice(i + 1), lits: ['', ...p.lits.slice(i + 2)] },
-    ];
-    break;
-  }
-  _nameHalves.set(p, halves);
-  return halves;
+  return rm('variant_halves', { variant: p });
 }
 
 // Every entry as the two halves the bars could show: under the formats on
 // either bar, every spelling either bar asks for, each half through its own
 // bar's letter filter — and only an entry both bars' gender filters let
-// through, as it is one person. A typed name splits at its last space; an
-// entry written as it stands (an address) has no halves.
+// through, as it is one person (names.rs, pair_persons).
 const _pairPersons = new WeakMap();
 function pairPersons(A, B) {
   const key = `${B.id}|${barNames(A).key}|${barNames(B).key}`;
   const hit = _pairPersons.get(A);
   if (hit && hit.key === key) return hit.out;
-  const sA = ensureBoxNameSettings(A), sB = ensureBoxNameSettings(B);
-  const patterns = [...new Set([...sA.formats, ...sB.formats].filter(f => f.on).map(f => f.pattern))];
-  const variants = patterns.flatMap(p => parseNamePattern(p).variants || []);
-  const splits = variants.map(nameVariantHalves).filter(Boolean);
-  const uses = nameUses(variants);
-  const aliases = { first: sA.aliases.first || sB.aliases.first, last: sA.aliases.last || sB.aliases.last };
-  const out = [], seen = new Map();
-  for (const list of splits.length ? state.nameLists : []) {
-    if (!list.on) continue;
-    list.entries.forEach((e, i) => {
-      if (!e || e.text != null || !e.first.length || !e.last.length || state.hiddenEntries.has(`${list.id}:${i}`)) return;
-      if (!matchesGenderFilter(e, sA) || !matchesGenderFilter(e, sB)) return;
-      for (const v of nameSpellings(e, aliases, uses)) for (const [l, r] of splits) {
-        const first = nameFromPattern(l, v), last = nameFromPattern(r, v);
-        if (!first || !last) continue;
-        const left = caseName(A, first), right = caseName(B, last);
-        if (!matchesLetterFilter(left, sA) || !matchesLetterFilter(right, sB)) continue;
-        const origin = { list: list.id, index: i };
-        // one reading per spelling; a list that holds the person twice
-        // (names.json does) gives it every entry, so hiding it hides them all
-        const display = JSON.stringify([left, right]);
-        const had = seen.get(display);
-        if (had) { if (!had.origins.some(o => o.list === origin.list && o.index === origin.index)) had.origins.push(origin); continue; }
-        const p = { first, last, origin, origins: [origin] };
-        seen.set(display, p);
-        out.push(p);
-      }
-    });
-  }
+  const sA = ensureBoxNameSettings(A), sB = ensureBoxNameSettings(B), ids = state.nameLists.map(l => l.id);
+  // (the two bars' switches are joined before they are read — `a || b`, then a
+  // switch that is not there means every spelling — and the engine is told the result for both)
+  const af = rmEvery(sA.aliases.first || sB.aliases.first), al = rmEvery(sA.aliases.last || sB.aliases.last);
+  const a = { ...rmLists(), a: { s: { ...rmSettings(sA), af, al }, case: rmCaseOf(A) }, b: { s: { ...rmSettings(sB), af, al }, case: rmCaseOf(B) } };
+  // (two bars that ask the same as two others share the answer: nobody writes on it)
+  const out = rmKeptAnswer('pair_persons', a, said => said.map(p => {
+    // one reading per spelling; a list that holds the person twice gives it
+    // every entry, so hiding it hides them all
+    const origins = rmOrigins(p.origins, ids);
+    return { first: p.first, last: p.last, origin: origins[0], origins };
+  }));
   _pairPersons.set(A, { key, out });
   return out;
+}
+
+// What a list of pair persons is made of, found once a list: the halves on
+// either bar in the persons' order, whose each half is, and which persons the
+// user's own lists wrote.
+const _halves = new WeakMap();
+function rmHalves(persons) {
+  let h = _halves.get(persons);
+  if (!h) {
+    const whose = list => { const by = new Map(); list.forEach((s, k) => { const at = by.get(s); if (at) at.push(k); else by.set(s, [k]); }); return by; };
+    const first = persons.map(p => p.first), last = persons.map(p => p.last);
+    _halves.set(persons, h = { first, last, whose: { first: whose(first), last: whose(last) }, own: persons.flatMap((p, k) => (p.origins.some(o => o.list === YOUR_NAMES) ? [k] : [])) });
+  }
+  return h;
 }
 
 /** The strings this bar has to have measured for its pair readings: its
@@ -1925,98 +2022,217 @@ function pairPersons(A, B) {
 function halfStrings(box, link) {
   const A = link.role === 'first' ? box : link.other;
   const B = link.role === 'first' ? link.other : box;
-  return [...new Set(pairPersons(A, B).map(p => link.role === 'first' ? p.first : p.last))];
+  return [...rmHalves(pairPersons(A, B)).whose[link.role].keys()];
 }
+
+// ── A bar's widths ──────────────────────────────────────────
+// `box.widths` is an object, name → px, and anybody may read it or write on
+// it. The matcher reads it for every name each time a bar is labelled, and
+// looking three thousand names up was most of what a label cost. So a
+// measurement leaves the widths on the bar as numbers in the order the names
+// were measured in, and `box.widths` as a property that makes the object the
+// moment somebody asks for it: from then on the bar has that object and
+// nothing else, as ever, and what is written on it is what counts. What nobody
+// has seen nobody has changed — so the numbers are never compared with
+// anything, and never stale.
+const _held = new WeakMap();           // bar → { strings, w } while its widths are held as numbers
+const rmHeldWidths = box => (Object.getOwnPropertyDescriptor(box, 'widths')?.get === rmWidthsGet ? _held.get(box) : undefined);
+function rmWidthsGet() {
+  const held = _held.get(this), widths = held ? rmWidthsObject(held.strings.all, held.w) : {};
+  rmWidthsSet.call(this, widths);
+  return widths;
+}
+function rmWidthsSet(widths) {
+  _held.delete(this);
+  Object.defineProperty(this, 'widths', { value: widths, writable: true, enumerable: true, configurable: true });
+}
+// (bars measured alike hold the same numbers, and what was found in them: nobody writes on them)
+const _numbers = new WeakMap();        // the numbers → { strings, w, by: list → its widths among them }
+function rmHoldWidths(box, strings, w) {
+  let held = _numbers.get(w);
+  if (!held || held.strings !== strings) _numbers.set(w, held = { strings, w, by: new Map(), any: w.some((_, i) => !rmMissing(w, i)) });
+  _held.set(box, held);
+  Object.defineProperty(box, 'widths', { get: rmWidthsGet, set: rmWidthsSet, enumerable: true, configurable: true });
+}
+function rmWidthsObject(all, w) {
+  const widths = {};
+  all.forEach((s, i) => { if (!rmMissing(w, i)) widths[s] = w[i]; });
+  return widths;
+}
+/** Has a bar any width at all? */
+const rmHasWidths = box => { const held = rmHeldWidths(box); return held ? held.any : !!Object.keys(box.widths || {}).length; };
+/** A name's width on a bar: undefined where it has none. */
+function rmWidthOf(box, name) {
+  const held = rmHeldWidths(box);
+  if (!held) return box.widths?.[name];
+  const i = rmPlaceIn(held.strings, name);
+  return i === undefined || rmMissing(held.w, i) ? undefined : held.w[i];
+}
+
+/** The strings a bar has measured, told once: its candidates, and its halves of
+ *  the pair persons where it is linked. Shared by the bars that ask for the
+ *  same: { all: every string once, list: the candidates, the first n of them,
+ *  at: string → place, in: list → places }. */
+const _strings = new WeakMap();        // the candidates' list → { alone, by: persons → { first, last } }
+function rmStrings(list, persons = null, role = null) {
+  let of = _strings.get(list);
+  if (!of) _strings.set(list, of = { alone: null, by: new WeakMap() });
+  if (!persons) return of.alone ||= rmStringsOf(list, list.length);
+  let by = of.by.get(persons);
+  if (!by) of.by.set(persons, by = {});
+  return by[role] ||= rmStringsOf([...new Set([...list, ...rmHalves(persons)[role]])], list.length, list);
+}
+// (`odd`: a name that is a property of every object — "constructor", "__proto__" —
+// reads as something where nothing was measured; such a bar keeps the plain object)
+const rmStringsOf = (all, n = 0, list = all) => ({ all, list, n, at: null, in: new WeakMap(), odd: all.some(s => s in Object.prototype) });
+const rmPlaceIn = (strings, s) => (strings.at ||= new Map(strings.all.map((x, i) => [x, i]))).get(s);
+function rmPlacesIn(strings, list) {
+  let places = strings.in.get(list);
+  if (!places) strings.in.set(list, places = Int32Array.from(list, s => rmPlaceIn(strings, s) ?? (s in Object.prototype ? -2 : -1)));
+  return places;
+}
+
+/** What a bar has measured of a list of names, in their order, as doubles —
+ *  a miss where it has none. `nil`: a width that is null is none (a twin's);
+ *  else it reads as JavaScript's `+null` does. */
+function rmWidthsFor(box, list, nil = false) {
+  const held = rmHeldWidths(box);
+  if (held) {
+    if (held.strings.n && held.strings.list === list) return held.w.subarray(0, held.strings.n);
+    // (kept: neither the numbers nor a list that was made once changes)
+    let of = held.by.get(list);
+    if (!of) {
+      const places = rmPlacesIn(held.strings, list), d = rmDoubles(list.length);
+      places.forEach((p, i) => { if (p === -1) d.miss(i); else if (p < 0) d.f[i] = NaN; else rmCopyDouble(held.w, p, d.f, i); });
+      held.by.set(list, of = d.f);
+    }
+    return of;
+  }
+  const widths = box.widths || {}, d = rmDoubles(list.length);
+  for (let i = 0; i < list.length; i++) {
+    const w = widths[list[i]];
+    if (w === undefined || (nil && w === null)) d.miss(i); else d.f[i] = +w;
+  }
+  return d.f;
+}
+/** The page's verdicts on the halves of pair persons on a bar, as codes in
+ *  their order — null where it has judged nothing. */
+function rmHalfVerdicts(box, persons, role) {
+  const said = box?.verdicts && Object.keys(box.verdicts);
+  if (!said?.length) return null;
+  const whose = rmHalves(persons).whose[role], codes = new Float64Array(persons.length);
+  for (const s of said) {
+    const code = rmVerdictCode(verdictOf(box, s));
+    if (code) for (const k of whose.get(s) || []) codes[k] = code;
+  }
+  return codes;
+}
+// A pair reading as the panel shows it on a bar: this bar's half, the other's beside it.
+const rmPairEntry = (p, diff, link, mine) => ({
+  key: `pair:${p.first}|${p.last}`, kind: 'pair', full: `${p.first} ${p.last}`, first: p.first, last: p.last,
+  name: mine ? p.first : p.last, partnerName: mine ? p.last : p.first,
+  partnerId: link.other.id, link: link.kind, diff, origin: p.origin, origins: p.origins,
+});
+// A bar's place among the bars of its page, as the engine is given them.
+const rmPlaceOf = bar => (rmOpen ? rmOpen.page(rmPageToken(bar.page)) && rmOpen.placeOf(bar) : undefined)
+  ?? (typeof utbState !== 'undefined' ? utbState.boxes : []).filter(b => b.type === 'redaction' && b.page === bar.page).indexOf(bar);
 
 /** This bar's pair readings — entries whose first half fits the first bar
  *  and whose second half fits the second — as entries showing this bar's
  *  half. Empty until both bars have measured their halves. */
 function pairReadings(box, link = linkFor(box)) {
-  if (!link) return [];
-  const A = link.role === 'first' ? box : link.other;
-  const B = link.role === 'first' ? link.other : box;
-  const rA = fitRange(A), rB = fitRange(B), widthA = rmBarWidth(A), widthB = rmBarWidth(B);
-  const mine = link.role === 'first';
-  const out = [];
-  for (const p of pairPersons(A, B)) {
-    const wa = A.widths?.[p.first], wb = B.widths?.[p.last];
-    if (wa === undefined || wb === undefined) continue;
-    if (!fitsRange(rA, wa, widthA) || !fitsRange(rB, wb, widthB)) continue;
-    out.push({
-      key: `pair:${p.first}|${p.last}`, kind: 'pair', full: `${p.first} ${p.last}`, first: p.first, last: p.last,
-      name: mine ? p.first : p.last, partnerName: mine ? p.last : p.first,
-      partnerId: link.other.id, link: link.kind, diff: Math.max(Math.abs(wa - widthA), Math.abs(wb - widthB)),
-      origin: p.origin, origins: p.origins,
-    });
-  }
-  return out;
+  const i = link ? rmPlaceOf(link.other) : -1;
+  if (i < 0) return [];
+  const mine = link.role === 'first', A = mine ? box : link.other, B = mine ? link.other : box;
+  const persons = pairPersons(A, B), { first, last } = rmHalves(persons), nums = rmPieces();
+  const pa = nums.add(rmWidthsFor(A, first)), pb = nums.add(rmWidthsFor(B, last));
+  return rmAsk('pair_readings', box, { link: { i, role: link.role, kind: link.kind }, pa, pb }, { nums })
+    .map(([k, diff]) => rmPairEntry(persons[k], rmNumOf(diff), link, mine));
 }
 
 /** A reading's page verdict. A pair is judged on both bars: contradicted
  *  anywhere is contradicted, consistent on both is consistent, otherwise
- *  no evidence — null while neither half has been scored. */
+ *  no evidence — null while neither half has been scored (rank.rs). */
 function entryVerdict(box, e) {
   if (e.kind !== 'pair') return verdictOf(box, e.name);
-  const other = typeof utbState !== 'undefined' ? utbState.getBox(e.partnerId) : null;
-  const a = verdictOf(box, e.name), b = other ? verdictOf(other, e.partnerName) : null;
-  if (a === 'contradicted' || b === 'contradicted') return 'contradicted';
-  if (a === 'consistent' && b === 'consistent') return 'consistent';
-  if (!a && !b) return null;
-  return 'no-evidence';
+  const other = rmBox(e.partnerId);
+  return RM_VERDICTS[rmEngine.x.rm_verdict(1, rmVerdictCode(verdictOf(box, e.name)), rmVerdictCode(other ? verdictOf(other, e.partnerName) : null))] ?? null;
 }
 
 /** Readings that fit the bar, best first: by page verdict when a hypothesis
- *  tester scored them, then a pair before a single name, then a fit before a
- *  near miss, then closeness. In Times many names share a width to the font
- *  unit ("SARAH KELLEN" 15416/2048 em, "JUSTIN NELSON" 15417), so this is a
- *  list, not a winner. Returns { entries, matches, near, tol, loose, link }:
- *  `entries` are the readings ({ key, kind: 'single' | 'pair', name, full,
- *  diff, … }), `matches` the names they show on this bar. When nothing fits
- *  the pen-exact width, the nearest single names within the user's pixel
- *  tolerance are returned with loose = true — as near misses, never fits. */
+ *  tester scored them, then the user's own names on a page nobody read, then
+ *  a pair before a single name, then a fit before a near miss, then
+ *  closeness (rank.rs, match_info). In Times many names share a width to the
+ *  font unit ("SARAH KELLEN" 15416/2048 em, "JUSTIN NELSON" 15417), so this
+ *  is a list, not a winner. Returns { entries, matches, near, tol, loose,
+ *  link }: `entries` are the readings ({ key, kind: 'single' | 'pair', name,
+ *  full, diff, … }), `matches` the names they show on this bar. When nothing
+ *  fits the pen-exact width, the nearest single names within the user's pixel
+ *  tolerance are returned with loose = true — as near misses, never fits.
+ *
+ *  The names stay here: the engine is told what the bar has measured for
+ *  each, in the candidates' order — the widths, the twin bar's widths, the
+ *  page's verdicts, and the same for the halves of a linked pair — and
+ *  answers with their places. */
 function getBoxMatchInfo(box) {
-  const widths = box.widths || {};
-  const width = rmBarWidth(box), d = c => widths[c] - width;
-  const entry = (c, near) => ({ key: c, kind: 'single', name: c, full: c, diff: Math.abs(d(c)), near });
-  const measured = getBoxCandidates(box).filter(c => widths[c] !== undefined);
-  const range = fitRange(box);
-  const link = linkFor(box), twin = twinBar(box), there = twin && fitRange(twin);
-  // (a name the twin was not measured with, or not yet, is judged here alone)
-  const fitsTwin = c => twin?.widths?.[c] == null || fitsRange(there, twin.widths[c], rmBarWidth(twin));
-  const fitsHere = c => fitsRange(range, widths[c], width) && fitsTwin(c);
-  const fits = [...measured.filter(fitsHere).map(c => entry(c, false)), ...pairReadings(box, link)];
-  // Names the pen lattice excludes but the pixel tolerance admits. With a
-  // hypothesis tester they are scored too, and one the page could not
-  // contradict joins the list — width ranks, the page decides (a bar's pens
-  // can slip a lattice step, or a width be off by a shaping choice: while
-  // HarfBuzz still formed the tt ligature, RICHARD BARNETT measured 0.51 px
-  // short of its bar and only this kept it in view). Without a tester they
-  // are the loose fallback when nothing fits. Not where each name was laid
-  // into the bar's line: there is no such slip left to make up for (of 1,643
-  // hidden texts on such bars two missed, neither vouched for by the page), and
-  // names 1.3 px off got in.
-  const tolerance = box.tolerance ?? RM_DEFAULT_TOLERANCE_PX;
-  const field = { over: tolerance, under: Math.max(tolerance, range.under) };
-  const near = range.over < field.over
-    ? measured.filter(c => !fitsHere(c) && fitsRange(field, widths[c], width)).map(c => entry(c, true))
-    : [];
-  const rank = e => VERDICT_RANK[entryVerdict(box, e)] ?? 1, unread = unreadPage(box);
-  const mine = e => (unread && isOwnName(box, e) ? 0 : 1);   // the user's names before strangers of the same width
-  const best = (x, y) => (rank(x) - rank(y))
-    || (mine(x) - mine(y))
-    || ((x.kind === 'pair' ? 0 : 1) - (y.kind === 'pair' ? 0 : 1))
-    || ((x.near ? 1 : 0) - (y.near ? 1 : 0))
-    || (x.diff - y.diff);
-  const laid = laidIn(box);
-  let entries = [...fits, ...near.filter(e => !laid && entryVerdict(box, e) === 'consistent')].sort(best);
-  let tol = range.over;
-  let loose = false;
-  if (!entries.length && near.length) {
-    entries = near.sort(best);
-    tol = field.over;
-    loose = true;
+  return rmLook(() => {
+    const q = rmReadingsAsked(box), { list, link, persons, mine } = q;
+    const r = rmAsk('match_info', box, q.a, { nums: q.nums });
+    const single = ([i, diff], near) => ({ key: list[i], kind: 'single', name: list[i], full: list[i], diff: rmNumOf(diff), near });
+    const made = [r.fits.map(x => single(x, false)), r.pairs.map(([k, diff]) => rmPairEntry(persons[k], rmNumOf(diff), link, mine)), r.near.map(x => single(x, true))];
+    const entries = r.order.map(([which, k]) => made[which][k]);
+    // (where nothing fits, the list is the near misses themselves, as they were sorted)
+    return { entries, matches: entries.map(e => e.name), near: r.loose ? entries : made[2], tol: rmNumOf(r.tol), loose: r.loose, link };
+  });
+}
+/** What the engine is told when it is asked for a bar's readings (match_info,
+ *  label_bar): the arguments `a`, the doubles beside them, and what its answer
+ *  is about — the candidates, the bar's link, the pair persons. */
+function rmReadingsAsked(box) {
+  const c = barNames(box), { list } = c, { link, twin } = rmRelations(box);
+  const mine = link?.role === 'first', A = link && (mine ? box : link.other), B = link && (mine ? link.other : box);
+  const persons = link ? pairPersons(A, B) : [], nums = rmPieces();
+  const a = { link: link && { i: rmPlaceOf(link.other), role: link.role, kind: link.kind }, twin: twin ? rmPlaceOf(twin) : null, w: nums.add(rmWidthsFor(box, list)), own: rmOwnPlaces(c), v: [] };
+  if (box.verdicts) {
+    const at = rmPlaces(c);
+    for (const name of Object.keys(box.verdicts)) {
+      const i = at.get(name), code = i === undefined ? 0 : rmVerdictCode(verdictOf(box, name));
+      if (code) a.v.push([i, code]);
+    }
   }
-  return { entries, matches: entries.map(e => e.name), near, tol, loose, link };
+  // (a name the twin was not measured with, or not yet, is judged here alone)
+  if (twin) a.tw = nums.add(rmWidthsFor(twin, list, true));
+  if (persons.length) {
+    const halves = rmHalves(persons), [here, there] = mine ? ['first', 'last'] : ['last', 'first'];
+    a.pa = nums.add(rmWidthsFor(A, halves.first));
+    a.pb = nums.add(rmWidthsFor(B, halves.last));
+    a.pown = halves.own;
+    const pv = rmHalfVerdicts(box, persons, here), po = rmHalfVerdicts(rmBox(link.other.id), persons, there);
+    if (pv) a.pv = nums.add(pv);
+    if (po) a.po = nums.add(po);
+  }
+  return { a, nums, list, link, persons, mine };
+}
+/** A bar's label where no pin has a say, in one question (rank.rs, label_bar):
+ *  { shown: the name it shows, written, v, tone, align, n, standing, loose },
+ *  n the readings listed and `standing` those the page has not ruled out. */
+function rmLabel(box) {
+  const kept = rmOpen?.labels.get(box);
+  if (kept) return kept;
+  const { a, nums, list, persons, mine } = rmReadingsAsked(box);
+  a.tester = typeof ocrTestHypothesis === 'function';
+  // (a bar of a page the engine has is told by its place)
+  const look = rmOpen, page = look && rmPageToken(box.page);
+  let r;
+  if (look?.placeOf(box) !== undefined) {
+    const was = rmCtx;
+    rmCtx = rmAsked = { box, look };
+    try { r = rm('label_bar', { ...a, page }, nums); } finally { rmCtx = was; }
+  } else r = rmAsk('label_bar', box, a, { nums });
+  const [which, k] = r.shown || [];
+  r.shown = r.shown ? (which === 1 ? (mine ? persons[k].first : persons[k].last) : list[k]) : null;
+  if (rmOpen === look) look?.labels.set(box, r);
+  return r;
 }
 
 function getBoxMatches(box) {
@@ -2041,7 +2257,7 @@ function getBoxMatches(box) {
 // Later: where each name was laid into the bar's line, a near miss can change
 // nothing the bar shows (getBoxMatchInfo). There are several times as many of
 // them as of fits, so every bar gets its answer first; `keep` then judges them.
-const laidIn = box => !!box.widthRule && penExact(box);
+const laidIn = box => rmFacts(box).laid;
 const RM_BREATHE_MS = 12;                               // the page stays usable: no longer than this at a stretch
 async function scoreMatches(box, { keep = false } = {}) {
   const request = { geometry: rmGeometry(box) };
@@ -2068,60 +2284,54 @@ const asEntry = e => (typeof e === 'string' ? { key: e, kind: 'single', name: e,
 
 /** A pin wins while it is on either list. A folded near miss has no index
  *  in the fits and never changes their count or rank. Otherwise follow the
- *  partner's pair pin, then the best-ranked reading. */
+ *  partner's pair pin, then the best-ranked reading (rank.rs, shown_pick). */
 function shownMatch(box, entries, near) {
   const list = entries.map(asEntry);
   if (!list.length) return { name: null, index: -1, entry: null };
-  let i = box.matchPick ? list.findIndex(e => e.key === box.matchPick) : -1;
-  if (i < 0 && box.matchPick) {
-    const entry = (near ?? getBoxMatchInfo(box).near).find(e => e.key === box.matchPick);
-    if (entry) return { name: entry.name, index: -1, entry };
+  const pick = box.matchPick;
+  const at = pick ? list.findIndex(e => e.key === pick) : -1;
+  const miss = at < 0 && pick ? (near ?? getBoxMatchInfo(box).near).find(e => e.key === pick) : null;
+  let partner = -1;
+  if (at < 0 && !miss) {
+    const other = linkFor(box)?.other.matchPick;
+    if (other && other.startsWith('pair:')) partner = list.findIndex(e => e.key === other);
   }
-  if (i < 0) {
-    const pick = linkFor(box)?.other.matchPick;
-    if (pick && pick.startsWith('pair:')) i = list.findIndex(e => e.key === pick);
-  }
-  if (i < 0) i = 0;
-  return { name: list[i].name, index: i, entry: list[i] };
+  const shown = rm('shown_pick', { n: list.length, at, near: !!miss, partner });
+  return shown.near ? { name: miss.name, index: -1, entry: miss } : { name: list[shown.index].name, index: shown.index, entry: list[shown.index] };
 }
 
 /** Pin a reading as the bar's label, by key — a name, or a pair's
- *  `pair:first|last` — or unpin with null. A pair pins (and unpins) both bars. */
+ *  `pair:first|last` — or unpin with null. A pair pins (and unpins) both bars
+ *  (rank.rs, pin_plan). */
 function setBoxMatch(boxId, key) {
   const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
-  if (!box || box.type !== 'redaction') return;
+  if (!box || box.type !== 'redaction' || !rmEngine.x) return;
   const linked = linkFor(box)?.other;
   // (stepping through the names with [ and ] is one step to undo)
   rmStep('pinned name', [box, linked], 'matchPick', () => {
-    const was = box.matchPick;
-    box.matchPick = key || null;
     const entry = key ? getBoxMatchInfo(box).entries.find(e => e.key === key) : null;
-    let other = entry?.kind === 'pair' ? linked : null;
-    if (other) other.matchPick = key;
-    else {
-      // Unpinning a pair or replacing it with a single name releases both halves.
-      const pick = was || linked?.matchPick;
-      if (pick?.startsWith('pair:') && linked?.matchPick === pick) { linked.matchPick = null; other = linked; }
-    }
+    const plan = rm('pin_plan', { key: key ? String(key) : null, pair: entry?.kind === 'pair', was: box.matchPick ? String(box.matchPick) : null,
+      linked: !!linked, linked_pick: linked?.matchPick ? String(linked.matchPick) : null });
+    box.matchPick = plan.pick;
+    // Unpinning a pair or replacing it with a single name releases both halves.
+    if (plan.other) linked.matchPick = plan.other === 'set' ? key : null;
     labelBar(box);
-    if (other) labelBar(other);
+    if (plan.other) labelBar(linked);
   }, `pin:${box.id}`);
   rmRenderBar();
 }
 
-/** Step the shown label through the bar's readings (wraps around). */
+/** Step the shown label through the bar's readings (wraps around). Where no
+ *  reading of the list is on the bar, the first step writes the best one
+ *  (backwards, the last) (rank.rs, cycle_target). */
 function cycleBoxMatch(delta, boxId = typeof utbState !== 'undefined' ? utbState.selectedId : null) {
   const box = boxId ? utbState.getBox(boxId) : null;
-  if (!box || box.type !== 'redaction') return;
+  if (!box || box.type !== 'redaction' || !rmEngine.x) return;
   const { entries, near, loose } = getBoxMatchInfo(box);
   if (!entries.length) return;
   const { index, entry } = shownMatch(box, entries, near);
-  // Where no reading of the list is on the bar, the first step writes the best
-  // one (backwards, the last). It went to the second, and to none of one.
-  const at = index >= 0 && isWritten(box, entry, loose, entries) ? index : -1;
-  if (at === 0 && entries.length === 1) return;
-  const start = at < 0 && delta < 0 ? 0 : at;
-  setBoxMatch(boxId, entries[(start + delta + entries.length) % entries.length].key);
+  const to = rm('cycle_target', { n: entries.length, index, written: index >= 0 && isWritten(box, entry, loose, entries), delta });
+  if (to != null) setBoxMatch(boxId, entries[to].key);
 }
 
 // [ / ] cycle the selected bar's label — never while typing in a field or
@@ -2149,35 +2359,29 @@ const VERDICT_COLOR = { consistent: '#3ddc84', 'no-evidence': '#fdd663', contrad
 const UNJUDGED_COLOR = '#dadce0';
 
 /** Is a reading pinned on a bar? A pair's pin on either bar is both bars'. */
-const isPinned = (box, e) => box.matchPick === e.key
-  || (e.kind === 'pair' && !box.matchPick && utbState.getBox(e.partnerId)?.matchPick === e.key);
-
+const isPinned = (box, e) => {
+  const pair = e.kind === 'pair';
+  return !!rmEngine.x.rm_pinned(box.matchPick === e.key, pair, !!box.matchPick,
+    pair && !box.matchPick && rmBox(e.partnerId)?.matchPick === e.key);
+};
+const isOwnName = (box, e) => readingOrigins(box, e).some(o => o?.list === YOUR_NAMES);
+// A printer moved the letters and the line could not be laid again.
+const printerFallback = box => rmFacts(box).fallback;
 /** Is a bar's shown reading written on the page? A near miss is no fit, and one
  *  the page's pixels speak against is nobody's claim: both stay in the panel,
  *  and are written only when the user pins them. So does a name from a shipped
  *  list on a page no reader has read letter by letter (a digital PDF, whose bar
  *  shows no pixel of the text): that a stranger's name is as wide as the bar is
  *  no reason to write it into somebody's letter. A name of the user's own is
- *  written. */
-function unreadPage(box) {
-  const source = box.refineInfo?.source;
-  if (source || typeof utbState === 'undefined') return source === 'pdf' || source === 'embedded';
-  // A bar just drawn by hand has no refiner's word yet: the page has text of its
-  // own and no line of a reader's. (It took a stranger's name for its first 100 px.)
-  const page = utbState.boxes.filter(b => b.page === box.page);
-  return page.some(b => b.type === 'embedded') && !page.some(b => b.type === 'ocr');
-}
-const isOwnName = (box, e) => readingOrigins(box, e).some(o => o?.list === YOUR_NAMES);
-// Even a unique width can belong to somebody else if the true spelling
-// is absent from the list. Require pixel support on a Word grid and when
-// a printer moved the letters but the line could not be laid again.
-const printerFallback = box => box.widthLoosePens && !box.widthRule;
-const isWritten = (box, e, loose, entries) => isPinned(box, e)
-  || (!loose && entryVerdict(box, e) !== 'contradicted' && (!unreadPage(box) || isOwnName(box, e))
-    && ((box.widthHow?.lineLimit == null && !printerFallback(box) && rmWidthKnown(box)) || isLastLeft(box, e, entries)));
-// Where a bar's width is not known, letters that show at its edge may still be
-// one name's and no other's.
-const isLastLeft = (box, e, entries) => entryVerdict(box, e) === 'consistent' && standing(box, entries) === 1;
+ *  written. Even a unique width can belong to somebody else if the true
+ *  spelling is absent from the list: on a Word grid, and where a printer moved
+ *  the letters but the line could not be laid again, the pixels must support
+ *  the one name left. And where a bar's width is not known, letters that show
+ *  at its edge may still be one name's and no other's (rank.rs, is_written). */
+const isWritten = (box, e, loose, entries) => rmAsk('is_written', box, {
+  pinned: isPinned(box, e), loose: !!loose, v: rmVerdictCode(entryVerdict(box, e)), own: isOwnName(box, e),
+  standing: entries ? standing(box, entries) : 0,
+});
 
 /** How many of a bar's names the page has not ruled out. */
 const standing = (box, entries) => entries.filter(e => entryVerdict(box, e) !== 'contradicted').length;
@@ -2205,21 +2409,32 @@ function rmTrackPartner(box, other) {
  *  comma or a word's pen but starts somewhere after a tab stop is drawn
  *  ending at the bar's right edge (text_tool's labelAlign). */
 function labelBar(box) {
-  if (!rmLive(box)) return;
-  const { entries, near, loose, link } = getBoxMatchInfo(box);
-  rmTrackPartner(box, link?.other);
+  rmLook(() => {
+    if (!rmLive(box) || !rmEngine.x) return;
+    // (asked before a partner that is gone is forgotten: a page that cannot be read costs no pin)
+    const said = rmLabel(box), { link } = rmRelations(box);
+    rmTrackPartner(box, link?.other);
+    const { label, tone, align } = !box.matchPick && !link?.other.matchPick
+      ? { label: said.written ? caseName(box, said.shown) : '', tone: said.tone, align: said.align } : rmPinnedLabel(box);
+    box.text = label;
+    box.labelText = label;
+    box.labelColor = tone === 'unjudged' ? UNJUDGED_COLOR : tone ? VERDICT_COLOR[tone] : null;
+    box.labelAlign = align;
+    rmDraw(box);
+  });
+}
+/** … of a bar that is pinned, or whose partner is: the pin is found among the readings. */
+function rmPinnedLabel(box) {
+  const { entries, near, loose } = getBoxMatchInfo(box);
   const { name: shown, entry } = shownMatch(box, entries, near);
   const label = shown && isWritten(box, entry, loose, entries) ? caseName(box, shown) : '';
-  box.text = label;
-  box.labelText = label;
-  let v = label ? entryVerdict(box, entry) : null;
+  const v = label ? entryVerdict(box, entry) : null;
   // green says "this one": while the page leaves another name standing, the
-  // label is one of several and stays amber
-  if (v === 'consistent' && entries.some(e => e !== entry && entryVerdict(box, e) !== 'contradicted')) v = 'no-evidence';
-  box.labelColor = (v && VERDICT_COLOR[v]) || (label && typeof ocrTestHypothesis === 'function' ? UNJUDGED_COLOR : null);
-  const pen = side => rmAnchor(box, side) && box.refineInfo[side].kind !== 'margin';
-  box.labelAlign = pen('right') && !pen('left') ? 'right' : 'left';
-  if (typeof renderBox === 'function') renderBox(box);
+  // label is one of several and stays amber (rank.rs, label_tone)
+  return { label, ...rmAsk('label', box, {
+    labelled: !!label, v: rmVerdictCode(v), tester: typeof ocrTestHypothesis === 'function',
+    others: v === 'consistent' && entries.some(e => e !== entry && entryVerdict(box, e) !== 'contradicted'),
+  }) };
 }
 
 // Names a bar shows that the page has not judged — a wider tolerance let them
@@ -2253,21 +2468,24 @@ function rmScoreSoon(id) {
 /** Relabel every bar — or one, and the bar it forms a name with — and redraw
  *  the selected bar's fits. Recto calls this during resize and on restore. */
 function updateAllMatchesView(onlyId = null) {
-  for (const box of getRedactionBoxes()) {
-    if (onlyId !== null && onlyId !== box.id) continue;
-    if (rmMoved(box)) {
-      rmForgetGeometry(box);
-      rmMeasureSoon(box.id);
-      if (rmResizing !== box.id && utbState.selectedId === box.id && els.nameInput?.value) rmRenderTry();
+  if (!rmEngine.x) return;
+  rmLook(() => {
+    for (const box of getRedactionBoxes()) {
+      if (onlyId !== null && onlyId !== box.id) continue;
+      if (rmMoved(box)) {
+        rmForgetGeometry(box);
+        rmMeasureSoon(box.id);
+        if (rmResizing !== box.id && utbState.selectedId === box.id && els.nameInput?.value) rmRenderTry();
+      }
+      labelBar(box);
+      if (unjudged(box)) rmScoreSoon(box.id);
+      if (onlyId !== null) {
+        const link = linkFor(box);
+        if (link) labelBar(link.other);
+      }
+      if (_measuredKey.has(box) && _measuredKey.get(box) !== rmWidthsKey(box)) rmMeasureSoon(box.id);
     }
-    labelBar(box);
-    if (unjudged(box)) rmScoreSoon(box.id);
-    if (onlyId !== null) {
-      const link = linkFor(box);
-      if (link) labelBar(link.other);
-    }
-    if (_measuredKey.has(box) && _measuredKey.get(box) !== rmWidthsKey(box)) rmMeasureSoon(box.id);
-  }
+  }, onlyId === null);
   rmRenderBar();
 }
 
@@ -2280,6 +2498,7 @@ function rmRefreshMovedBars() {
 // edit it are drawn from that one. (Not on a step of the panel's own, which
 // changes the object in place — the field typed in would lose the caret.)
 function rmOnUndoStack() {
+  if (!rmEngine.x) return;
   rmRefreshMovedBars();
   if (rmUi.settings && rmUi.settings !== getActiveNameSettings()) syncNameSettingsUI();
 }
@@ -2287,6 +2506,7 @@ function rmOnUndoStack() {
 // ── Selection and new bars ──────────────────────────────────
 
 async function selectRedaction(boxId) {
+  // (a bar is selected with or without the engine: its label and the panel follow when it is there)
   const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction') return;
   if (state.currentPage !== box.page && typeof goToPage === 'function') await goToPage(box.page);
@@ -2361,6 +2581,7 @@ function createNewRedaction(pageNum, x, y, width, height, lineId = null, lineFon
 // ever has to survive an inline handler.
 
 function rmRenderPanel() {
+  if (!rmEngine.x) return;
   rmRenderBar();
   rmRenderTry();
   rmRenderFormat();
@@ -2370,6 +2591,7 @@ function rmRenderPanel() {
 
 // Recto's text_tool calls these by name — after a drag, a deselect, a delete, an undo.
 function renderCandidates() {
+  if (!rmEngine.x) return;
   // A bar whose other half was deleted gives up the pair's pin and its half of
   // the name, which stayed on the page until the bar was next selected.
   for (const box of getRedactionBoxes()) {
@@ -2380,6 +2602,7 @@ function renderCandidates() {
   rmRenderTry();
 }
 function syncNameSettingsUI() {
+  if (!rmEngine.x) return;
   rmUi.pill = null;   // the settings may be another bar's, or the template
   rmRenderFormat();
   rmRenderFilter();
@@ -2429,9 +2652,9 @@ function rmTolChip(box) {
   if (penExact(box)) {
     const why = box.refineInfo?.left?.kind === 'column' ? "The bar opens its line: the name starts where the page's other lines start, and is laid from there as the page's producer laid them. This is what those lines and the letters after the bar leave open."
       : box.widthHow?.far ? `Letters stand on one side only, and the paragraph gives the other end: ${box.widthHow.far === 'right' ? 'its lines are justified, so this one is filled up to its edge' : 'its lines all start at one place'}. Each name is laid into the line, and fits when every letter stays where it is.`
-      : box.widthRule && penTolerance(box) < PEN_TOL_PX ? "Each name is laid into the line as the page's producer laid it: it fits when every letter on both sides of the bar stays where it is. This is what those letters leave open."
+      : box.widthRule && penTolerance(box) < rmK('PEN_TOL_PX') ? "Each name is laid into the line as the page's producer laid it: it fits when every letter on both sides of the bar stays where it is. This is what those letters leave open."
       : box.refineInfo?.source === 'pdf' ? "Both edges come from the PDF itself: this is how far the page's own words stray from their font's widths."
-      : penTolerance(box) < PEN_TOL_PX ? "Both edges are worked out from all letters of the words beside the bar: this is what they leave open."
+      : penTolerance(box) < rmK('PEN_TOL_PX') ? "Both edges are worked out from all letters of the words beside the bar: this is what they leave open."
       : "Both edges come from the reader's ¼-px pens: the width is exact to the lattice.";
     return `<span class="rm-chip is-pens" title="${escAttr(why)}">±${+tol.toFixed(2)} px · pens</span>`;
   }
@@ -2440,7 +2663,7 @@ function rmTolChip(box) {
   const margin = ['left', 'right'].filter(s => ri?.margin?.[s]);
   const known = rmWidthKnown(box), why = [known ? 'Edges from the raster: the Tolerance in Settings applies.' : 'How wide the black is, not the text under it: a width needs two fixed points.'];
   if (range.over < effectiveTolerance(box)) why.push(`A name may be ${+range.over.toFixed(1)} px wider at most: one edge is a letter's own, the other the bar's black, and the black covers the name.`);
-  if (range.under > range.over && Number.isFinite(range.under)) why.push(seenPadding() != null && range.under < Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box))
+  if (range.under > range.over && Number.isFinite(range.under)) why.push(seenPadding() != null && range.under < Math.min(rmK('DETECTOR_PAD_MAX_PX'), rmK('DETECTOR_PAD_EM') * emPx(box))
     ? `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and that is the room this document's redactor leaves, measured on its bars between two words.`
     : `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and a redactor draws the box with room to spare.`);
   const far = ink.filter(s => ri[s].reason !== 'unproven'), unsure = ink.filter(s => ri[s].reason === 'unproven');
@@ -2464,20 +2687,15 @@ const RM_GRADES = {
   raster: ['Estimated', 'The edges are taken from the picture of the page, not from letters.'],
   none: ['Not measured', 'No name could be measured against this bar.'],
 };
-/** → 'exact' | 'guess' | 'side' | 'bound' | 'raster' | 'none' */
+/** → 'exact' | 'guess' | 'side' | 'bound' | 'raster' | 'none' (fit.rs, grade) */
 function rmGrade(box) {
-  const i = box.refineInfo;
-  if (box.widthError && !Object.keys(box.widths || {}).length) return 'none';
-  if (penExact(box)) return 'exact';
-  if (!i || i.x !== box.x || i.w !== box.w) return 'raster';
-  const pens = ['left', 'right'].filter(side => rmAnchor(box, side) && !i.margin?.[side]).length;
-  return pens === 2 ? (i.source === 'ocr' ? 'guess' : 'raster') : pens === 1 ? 'side' : 'bound';
+  return rmFacts(box).grade;
 }
 /** Has the text under the bar a width? It has one between two fixed points only:
  *  letters, an end its paragraph gives it, an edge somebody set. With one of them,
  *  or none, it ends somewhere under the black. Names too wide for that can be told,
  *  but none fits, and none is written on the bar for its width. */
-const rmWidthKnown = box => !['side', 'bound'].includes(rmGrade(box));
+const rmWidthKnown = box => rmFacts(box).known;
 const rmQuote = t => `“${escAttr(t)}”`;
 const rmSpaces = n => (n === 1 ? 'one space' : n === 2 ? 'two spaces' : `${n} spaces`);
 // Why a bar with text on one side only has no second point (ocrMeasureWidths,
@@ -2545,7 +2763,7 @@ const RM_READ_WHY = {
 const rmPitchText = box => (box.widthPitch > 0 ? ` Every letter of this face is ${+box.widthPitch.toFixed(2)} px wide: the bar says how many letters the name has (about ${Math.round(box.w / box.widthPitch)}), and nothing else about it.` : '');
 /** How the names are measured against this bar, in words. */
 function rmMeasureText(box) {
-  if (box.widthError && !Object.keys(box.widths || {}).length) return `No name could be measured (${escAttr(box.widthError)}).`;
+  if (box.widthError && !rmHasWidths(box)) return `No name could be measured (${escAttr(box.widthError)}).`;
   if (_measuredKey.get(box) == null) return 'Not measured yet.';
   if (box.widthRule) {
     const how = box.widthHow, tried = (how?.readings || []).slice(1).flatMap(r => r.why).filter((w, k, all) => all.indexOf(w) === k);
@@ -2614,8 +2832,8 @@ function rmDocumentText() {
 function rmFitCount(box) {
   const open = !rmWidthKnown(box);
   if (_measuredKey.get(box) == null) return { n: null, left: null, open };
-  const { entries, loose } = getBoxMatchInfo(box);
-  return loose ? { n: 0, left: 0, open } : { n: entries.length, left: standing(box, entries), open };
+  const { n, standing: left, loose } = rmLabel(box);
+  return loose ? { n: 0, left: 0, open } : { n, left, open };
 }
 const rmFitWord = ({ n, left, open }) => (open ? 'open' : n == null ? '…' : !n ? 'no fit' : left < n ? `${rmNumber(left)} of ${rmNumber(n)}` : `${rmNumber(n)} fit`);
 const rmFitTitle = ({ n, left, open }) => (open ? `where the hidden text ends is not known${n ? `, and ${rmNumber(n)} ${n === 1 ? 'name is' : 'names are'} not too wide for the black` : ''}` : n == null ? 'not measured yet' : !n ? 'no name of the lists fits' : `${rmNumber(n)} ${n === 1 ? 'name fits' : 'names fit'} by width${left < n ? `, ${rmNumber(left)} ${left === 1 ? 'is' : 'are'} left by the letters that show at its edge` : ''}`);
@@ -2623,12 +2841,16 @@ function rmOverviewHtml() {
   const bars = getRedactionBoxes().slice().sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
   if (!bars.length) return '';
   const by = {};
-  for (const b of bars) (by[rmWidthKnown(b) ? rmGrade(b) : 'side'] ||= []).push(b);
+  for (const b of bars) { const f = rmFacts(b); (by[f.known ? f.grade : 'side'] ||= []).push(b); }
   const about = g => (g === 'side' ? 'A width needs two fixed points: letters on both sides, or an end the paragraph gives. These bars have one of them, or none.' : RM_GRADES[g][1]);
+  const button = b => {
+    const count = rmFitCount(b);
+    return `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${rmWidthKnown(b) ? '' : 'its black '}${rmBarWidth(b).toFixed(1)} px wide — ${rmFitTitle(count)}">p${b.page} · ${rmFitWord(count)}</button>`;
+  };
   const rows = Object.keys(RM_GRADES).filter(g => by[g]).map(g => `<li class="rm-over-row">
       <span class="rm-grade is-${g}" title="${escAttr(about(g))}">${RM_GRADES[g][0]}</span>
       <span class="rm-over-n">${by[g].length}</span>
-      <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(b => `<button type="button" class="rm-over-bar" data-act="select-bar" data-id="${escAttr(b.id)}" title="Go to this bar: page ${b.page}, ${rmWidthKnown(b) ? '' : 'its black '}${rmBarWidth(b).toFixed(1)} px wide — ${rmFitTitle(rmFitCount(b))}">p${b.page} · ${rmFitWord(rmFitCount(b))}</button>`).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
+      <span class="rm-over-bars">${by[g].slice(0, RM_OVERVIEW_SHOWN).map(button).join('')}${by[g].length > RM_OVERVIEW_SHOWN ? `<span class="rm-over-more">+${by[g].length - RM_OVERVIEW_SHOWN}</span>` : ''}</span>
     </li>`).join('');
   return `<div class="rm-over">${rmDocumentText()}<p class="rm-over-title">${bars.length} ${bars.length === 1 ? 'bar' : 'bars'} in this document, by how its width is found</p><ul class="rm-over-list">${rows}</ul></div>`;
 }
@@ -2651,7 +2873,7 @@ function rmOrigin(box, e) {
 // The ℹ card's head: how the reading fits — its width against the bar, the
 // page's verdict, why a near miss is kept, and a pair's other half.
 function rmInfoFitHtml(box, e, loose) {
-  const w = box.widths?.[e.name];
+  const w = rmWidthOf(box, e.name);
   const verdict = rmVerdictText(box, e.name);
   const lines = [];
   if (e.kind === 'pair') {
@@ -2674,7 +2896,7 @@ function rmInfoFitHtml(box, e, loose) {
 function rmFitRow(box, e, { shown, tagged }) {
   const v = entryVerdict(box, e);
   const pinned = isPinned(box, e);
-  const w = box.widths?.[e.name];
+  const w = rmWidthOf(box, e.name);
   const name = escAttr(caseName(box, e.name));
   const partner = e.kind === 'pair' ? escAttr(caseName(utbState.getBox(e.partnerId), e.partnerName)) : '';
   const shownName = e.kind !== 'pair' ? name
@@ -2697,13 +2919,14 @@ const RM_FITS_SHOWN = 12;
 const RM_CASE_CHIP = { all: 'ALL CAPS', first: 'CAPS first word', last: 'CAPS last word' };
 
 /** The selected bar: its width and tolerance, then the names that fit it. */
-function rmRenderBar() {
+function rmRenderBar() { rmLook(rmRenderBarNow); }
+function rmRenderBarNow() {
   const host = document.getElementById('rm-bar');
-  if (!host) return;
+  if (!host || !rmEngine.x) return;
   const box = getSelectedRedaction();
   if (els.nameInput) els.nameInput.placeholder = box ? 'Try or add a name' : 'Add a name';
   if (!box) {
-    host.innerHTML = `<p class="rm-empty">Select a bar on the page to see the names that fit it.</p>${rmOverviewHtml()}`;
+    host.innerHTML = `<p class="rm-empty">Select a bar on the page to see the names that fit it.</p>${rmLook(rmOverviewHtml, true)}`;
     rmHideInfo();
     return;
   }
@@ -2727,7 +2950,7 @@ function rmRenderBar() {
     // they are on their way ("No name fits" was said of a bar never measured)
     if (!rmUi.measuring.has(box.id)) rmMeasureSoon(box.id);
     body = '<p class="rm-note">Measuring…</p>';
-  } else if (box.widthError && !Object.keys(box.widths || {}).length) {
+  } else if (box.widthError && !rmHasWidths(box)) {
     body = `<p class="rm-note is-warn">No name could be measured (${escAttr(box.widthError)}): the names are not compared.</p>`;
   } else if (!entries.length) {
     body = `<p class="rm-note">${known ? `No name fits ±${+tol.toFixed(2)} px.` : 'No name of the lists is about as wide as the black.'}</p>`;
@@ -2774,14 +2997,16 @@ function rmUnwritten(box, entries) {
 
 async function rmRenderTry() {
   const out = document.getElementById('rm-try');
-  if (!out) return;
+  if (!out || !rmEngine.x) return;
   const names = splitNames(els.nameInput?.value || '');
   const seq = ++rmUi.trySeq;
   if (!names.length) { out.innerHTML = ''; return; }
   if (names.length > 1) { out.textContent = `Enter adds ${names.length} names to Your names`; return; }
   const box = getSelectedRedaction();
   if (!box) { out.textContent = 'Enter adds it to Your names'; return; }
-  const trial = { ...box, ...widthFields(await measureNames(box, names)) };
+  const measured = await measureNames(box, names), trial = {};
+  for (const k of Object.keys(box)) if (k !== 'widths') trial[k] = box[k];     // (the bar's own widths are not looked at: rmHoldWidths)
+  Object.assign(trial, widthFields(measured));
   if (seq !== rmUi.trySeq) return;
   const w = trial.widths[names[0]];
   if (w == null) { out.textContent = 'Enter adds it to Your names'; return; }
@@ -2947,35 +3172,14 @@ function rmInfoPointer(e) {
 // as text, and either follows the other.
 
 // A format's examples: the first person of the enabled lists each variant
-// can write, the richest variant first — the same people every time, so
-// formats compare at a glance.
+// can write — a whole name if there is one —, the richest variant first: the
+// same people every time, so formats compare at a glance (names.rs).
 function rmSampleNames(parsed, n = 1) {
-  const out = [];
-  const variants = [...(parsed.variants || [])].sort((a, b) => b.parts.length - a.parts.length);
-  for (const p of variants) {
-    const s = rmSampleOf(p);
-    if (s && !out.includes(s)) out.push(s);
-    if (out.length >= n) break;
-  }
-  return out;
-}
-
-// A whole name if there is one (first and last), else whatever it writes.
-function rmSampleOf(p) {
-  for (const whole of [true, false]) {
-    for (const list of state.nameLists) {
-      if (!list.on) continue;
-      for (const e of list.entries) {
-        if (!e || e.text != null || (whole && (!e.first.length || !e.last.length))) continue;
-        const s = nameFromPattern(p, nameSpellings(e, { first: false, last: false })[0]);
-        if (s) return s;
-      }
-    }
-  }
-  return '';
+  return rm('sample_names', { lists: rmLists().lists, variants: parsed.variants || [], n });
 }
 
 function rmRenderFormatSummary() {
+  if (!rmEngine.x) return;
   const sum = document.getElementById('rm-format-sum');
   if (!sum) return;
   const on = getActiveNameSettings().formats.filter(f => f.on);
@@ -3132,6 +3336,7 @@ function rmFormatRow(f, s) {
 
 /** The Format section: the active settings' formats, one open in the editor. */
 function rmRenderFormat() {
+  if (!rmEngine.x) return;
   rmUi.settings = getActiveNameSettings();
   rmRenderFormatSummary();
   const host = document.getElementById('rm-format');
@@ -3171,6 +3376,7 @@ function rmScopeText() {
 // The counts follow the settings — a filter changed, a pattern typed —
 // without the section's fields being drawn again.
 function rmRenderFormatCounts() {
+  if (!rmEngine.x) return;
   const host = document.getElementById('rm-format');
   if (!host) return;
   const scope = host.querySelector('.rm-scope span');
@@ -3526,6 +3732,7 @@ document.addEventListener('mouseup', () => {
 })();
 
 function rmAddTypedNames() {
+  if (!rmEngine.x) return;
   const input = els.nameInput;
   const names = splitNames(input?.value || '');
   if (!names.length) return;
@@ -3546,6 +3753,7 @@ function rmOnClick(e) {
   if (rmUi.dragged) return;   // the end of a drag
   const t = e.target.closest('[data-act]');
   const act = t?.dataset.act;
+  if (!rmEngine.x && act !== 'close') return;      // (a panel whose matcher never came can still be closed)
   const box = getSelectedRedaction();
   if (!t) {
     // a fitting name: pin it on the bar — or, pinned already, unpin it
@@ -3632,6 +3840,7 @@ function rmOnClick(e) {
 }
 
 function rmOnChange(e) {
+  if (!rmEngine.x) return;
   const t = e.target;
   const act = t.dataset?.act;
   if (!act) return;
@@ -3690,6 +3899,7 @@ function rmOnChange(e) {
 }
 
 function rmOnInput(e) {
+  if (!rmEngine.x) return;
   const t = e.target;
   if (t.dataset?.act === 'ed-pattern') { rmTypePattern(t); return; }
   if (t.dataset?.act === 'text-input') { rmTypeText(t); return; }
@@ -3797,9 +4007,24 @@ function rmWirePanel() {
   rmWireResize(panel);
 }
 
+// The panel is wired and the lists are fetched at once; the panel is drawn,
+// and the lists are read into names, when the engine is there — a moment later.
 document.addEventListener('DOMContentLoaded', () => {
   window.utbUndo?.onChange?.(rmOnUndoStack);
   rmWirePanel();
-  rmRenderPanel();
   loadNameLists();
+  // Until the engine is there the panel's body takes no input: nothing could be
+  // done with it, and what was typed — a letter in the filter, a name entered —
+  // would be dropped, or wiped when the panel is drawn from the settings.
+  const body = els.namesPanel?.querySelector?.('.rm-body');
+  if (body && !rmEngine.x) body.inert = true;
+  rmEngineReady.then(ok => {
+    if (body) body.inert = false;
+    if (ok) {
+      rmRenderPanel();
+    } else {
+      const host = document.getElementById('rm-bar');
+      if (host) host.innerHTML = `<p class="rm-note is-warn">The name matcher could not be loaded (${escAttr(rmEngine.error || 'no reason given')}): no name is compared.</p>`;
+    }
+  });
 });

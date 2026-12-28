@@ -10,15 +10,282 @@ boxes exist (from `ocr_tool`, or the Add-Box tool).
 
 ## Where it is developed
 
-In a repository of its own, **`redaction-matching`** (`../redaction-matching`,
+In a repository of its own, **`redaction-matching-rust`** (`../redaction-matching-rust`,
 beside Recto — the arrangement tol0's engine has). Recto's
 `web/plugins/redaction_matching/`, `tests/plugins/redaction_matching/` and
 `guide/plugins/redaction-matching/` are verbatim copies of that repository's
 folders at the same paths, synced in by its `npm run sync:recto`: change them
 there, never in Recto — the sync refuses to overwrite a copy that was changed
-in Recto. In `redaction-matching`, `npm run serve` is this site with the
-working copy in place of Recto's (`tools/serve.mjs --plugin <folder>`).
-Both `npm test` and `npm run smoke` use that checkout's code, lists and tests.
+in Recto. There, `npm run serve` is this site with the working copy in place of
+Recto's (`tools/serve.mjs --plugin <folder>`). Both `npm test` and
+`npm run smoke` use that checkout's code, lists and tests.
+
+The matcher was JavaScript first (`redaction-matching`, whose `2f1b58f` this
+plugin was imported from). That plugin is kept as what this one is compared
+with: `npm run parity` runs the two side by side on the same inputs — names
+made from the shipped lists, bars in every state a refiner leaves them in,
+whole documents measured, judged, pinned and undone — and a difference is a bug
+here or a decision said below.
+
+## The engine
+
+The matcher is a Rust crate (`engine/` in `redaction-matching-rust`) compiled
+to WebAssembly: `engine.wasm` in the plugin's folder, fetched through
+`assetURL` like the lists. `api.js` is its **host**.
+
+| The engine (Rust) | The host (`api.js`) |
+| --- | --- |
+| the name lists, as read from their files | the page: `text_tool`'s boxes, the panel, the undo steps |
+| formats: the tree, its variants, a name written, every pill edit (`pattern`) | measuring — HarfBuzz, a reader, the PDF: other plugins', asynchronous |
+| an entry and what it says of its person (`entry`) | the pixel tests — another plugin's, asynchronous |
+| the names a bar's settings make; the halves two bars share (`names`) | what is drawn, and when; which measurement is still wanted |
+| rows, linked bars, twins (`link`) | every name and signature Recto calls |
+| whose edges a bar has, the tolerance in force, the fit range, the grade (`fit`) | |
+| the line beside a bar, the formats of its place, the document's habits (`place`) | |
+| the readings that fit, their order, the one shown, whether it is written, its colour (`rank`) | |
+
+The host decides nothing about names: a function of `api.js` that this
+document names (`fitRange`, `getBoxMatchInfo`, `linkFor`, `settleField`, …)
+asks the engine and puts the answer back into the page's objects. Where a rule
+is named below by its JavaScript name, the rule itself is the engine's function
+whose comment ends with that name, in the module the table gives: mostly the
+same name in snake case (`pen_tolerance` for `penTolerance`), a shorter one
+where the JavaScript name said more than the rule (`rank::match_info` for
+`getBoxMatchInfo`, `names::letter_filter` for `matchesLetterFilter`).
+
+**How the two talk.** The host asks by name, `rm('fit_range', { bar })`: a
+request is JSON, an answer is JSON (`engine/src/abi.rs`; the comment over each
+call in a module's `dispatch` is its contract). Three questions asked for every
+name of every bar are plain numbers in and out instead, exports of their own
+(`rm_fits`, `rm_verdict`, `rm_pinned`: `fitsRange`, `entryVerdict` and
+`isPinned` call them, and the order of their arguments is the contract). These
+shape the boundary:
+
+- *The engine keeps no box.* The boxes are `text_tool`'s objects, and every
+  other plugin changes them without a word — a refiner writes `refineInfo`, a
+  drag moves a bar, Undo puts fields back. So a question carries a **view** of
+  the one bar it is about (`rmBarView`: what the matcher reads of a box and
+  nothing else), and whatever else the answer needs the engine **pulls** from
+  the host while it works — the other bars of the page, the letters on a row,
+  the document's bars for the padding its redactor leaves — and a bar's page
+  only where the answer can turn on it: a link or a twin that is possible at
+  all, the line beside the bar (which other bars cover). An answer is
+  therefore always about the page as it is now.
+- *A run of questions is one look at the page.* Labelling every bar, or
+  drawing the panel, asks many questions between which nothing but `api.js`
+  itself runs (`rmLook`). Such a run has a number, sent with each question
+  (`look`), and under it the engine keeps what it pulled (`abi.rs`, *A look*):
+  the page's bars, the padding census, a row's letters cross once a run and
+  not once a bar. In a run about the whole document what can be asked of a page
+  or of all of them at once is (`page_relations`, `all_facts`), and a label is
+  one question (`label_bar`) — the several it is made of are asked only of a
+  bar with a pin on it or on its partner. Nothing outlives its run: the next
+  one has another number, a question that fails starts a new look, and so does
+  the plugin's own hand on something a view is made of (`rmLookAgain`: a bar's
+  old widths forgotten, its place found). What a run draws is drawn when it is
+  over, because `renderBox` is `text_tool`'s and may change a box.
+
+  From one run to the next, neither side writes or reads a page's bars twice
+  for nothing: the host keeps a bar's written view while the bar reads the same
+  (`rmBarRaw` — every value the view is made of, compared one by one, so a
+  field set in place is seen), and the engine keeps a list it has read while
+  the bytes it is handed are the same (`Kept`). Which bar a question is about
+  goes beside those bytes, not in them (`beside`, or `me` with the question).
+- *What is remembered was compared first, or cannot have changed.* The habits
+  of the document (`surnameHabit`) add up over its pages, so each page is told
+  to the engine with a number for the state it is in, a new one whenever a
+  value its text is read from is another, and only a page with a new number is
+  read (`place.rs`, `surname_habit`): a bar moved in a report of 340 pages is
+  one page read. The names a question makes, and the halves two bars share, are
+  kept by the question, word for word, until the engine is given another list
+  (`rmKeptAnswer`); bars that ask the same share the answer, and nobody writes
+  on it. In one pass over the bars the shaper is asked once for the same
+  strings in the same face, size and case (`rmMeasure`, `pass.shaped`).
+- *The names stay in the host, and a bar's widths are numbers.* A bar's
+  candidates are a list in `api.js` (`barNames`, as `box.candidates`); the
+  engine is told what was measured for each, in their order — the widths as
+  plain doubles beside the request, the page's verdicts — and answers with
+  their places in that list. A measurement leaves them on the bar as those
+  doubles (`rmHoldWidths`), and `box.widths` as a property that makes the
+  object, name → px, the moment somebody reads it. From then on the bar has
+  that object and nothing else: what is written on it counts, as it always
+  did. What nobody has seen nobody has changed, so the doubles need no
+  comparing — looking three thousand names up in an object, for every bar each
+  time it was labelled, had been half of what a label cost.
+- *A pass does not wait for the clock.* It gives the page a turn after every
+  bar, by a message to itself (`rmYield`): a timer set by a timer is held back
+  4 ms by the browser, and two thirds of a pass was that wait.
+
+- *Numbers are JavaScript's.* A tolerance that is `NaN`, a range that is open
+  to `Infinity`, a width that was never measured are three different things to
+  the matcher, and JSON says none of them: they cross as the words `'NaN'`,
+  `'Infinity'`, `'-Infinity'`, and "not there" as nothing (among the doubles,
+  as one NaN that no arithmetic produces). A zero keeps its sign both ways
+  (`'-0'`): a page writes `(-0).toFixed(2)` as "-0.00".
+
+**How long it takes.** Measured in Chrome beside the JavaScript plugin
+(`node tools/bench-app.mjs`, whose header says how), in ms, JavaScript → here;
+a shaper that answers at once stands in for HarfBuzz and no reader is on the
+page, so this is the matcher and its host alone:
+
+| | a pass over every bar | every bar relabelled | names made again | the document read again after a bar moved |
+| --- | --- | --- | --- | --- |
+| 200 bars, 12 a page | 2,210 → 35 | 156 → 10 | 445 → 0.4 | |
+| 1,000 bars, 12 a page | 11,684 → 177 | 742 → 51 | 2,362 → 4 | |
+| 300 bars on one page | 3,455 → 191 | 266 → 14 | 659 → 1 | |
+| 1,000 bars on one page | 11,913 → 1,837 | 811 → 54 | 2,163 → 3 | |
+| 1,020 bars, 340 pages of text | 27,649 → 512 | 2,085 → 79 | 3,564 → 3 | 74 → 3.5 |
+
+Of the JavaScript's pass over 200 bars, 70 % is waiting for the browser's timer
+(after every bar, and every 1,500 names). What still grows faster than
+the bars is a pass over one page that holds a thousand: each bar is measured by
+itself, and each time the page's bars are looked at again; no page is known to
+hold so many. On a scanned document the matcher is not what takes the time: of a
+pass over EFTA00382083's five bars it is about a hundredth, and the reader's
+rendering and pixel tests (`ocr_tool`) are the rest.
+
+**A name must not fit a bar in one language and miss it in the other.** The
+lists, the suites and the plugin this one is held to were written against
+JavaScript's strings, so the engine keeps to them (`jsstr`, `num`): `trim()`
+takes off U+FEFF and leaves U+0085; a letter is Unicode's category *Letter*
+(`\p{L}` — not Rust's *Alphabetic*; the classes are generated from Node,
+`tools/gen-unicode.mjs`); a length counts UTF-16 units; `Math.min` keeps a NaN.
+Each regular expression of the JavaScript is ported by hand. `engine.test.mjs`
+holds the engine to the JavaScript it runs beside for every character of
+Unicode, and its Letter case to `text_tool`'s for every name of the lists.
+
+**Until the engine is there.** It is fetched when `api.js` runs and is there a
+moment later (`rmEngineReady`). Until then nothing is asked: the panel is drawn
+and the lists' names are read once it is, and its body takes no input until
+then (`inert`: a letter typed into the filter or a name entered could not be
+acted on, and would be lost when the panel is drawn); a measurement Recto asks
+for waits for it; a relabel does nothing (there is nothing measured yet). What
+needs no matcher goes on at once: a bar is selected, and a list's file is
+fetched and kept (`state.namesData`, which a refiner reads). The other
+functions the plugin exposes (*Others it exposes*, below) ask the matcher, and
+so they throw — *the matching engine is not loaded yet*, or why it never was —
+until `rmEngineReady` has resolved `true`, where the JavaScript answered as
+soon as its script had run (`setBoxMatch`, `cycleBoxMatch` and `scoreMatches`
+do nothing instead). `addCustomNames` and `setNameList` do not throw: they
+keep the names and the file they are handed, and the engine reads them when
+it comes. Nothing in Recto calls any of them. If the engine cannot be had —
+the file is missing, the browser has no WebAssembly — the page says so in a
+banner and in the panel, no name is compared and a typed name stays in its
+field: there is no second matcher to fall back on, and none to drift from this
+one.
+
+**Should it fall over.** A trap in WebAssembly gives back neither the stack the
+call stood on nor what it had taken, so the host does not go on with a fallen
+engine: `rm()` reads why it fell (`rm_panic`), starts a new engine from the
+same compiled module (`rmEngineRestart`), and throws for that one question.
+What the engine held is the lists, and the host sends them again when they are
+next asked for. Where a browser will not start an engine at once (a limit on
+what the main thread may start), the fallen one goes on, the call it stood in
+forgotten (`rm_reset`), until one started in the browser's own time takes its
+place: every fall costs it stack it never gets back. No input is known that
+makes it fall: every question a document's flow asks is asked again bent
+(`RM_FUZZ`), and the suite asks each one malformed — so the engine has one
+question that falls on purpose (`fall`), by which the suite sees all of this.
+
+A page that cannot be read is not an empty page. Where the engine cannot read
+what the host answered, the question fails in words (`abi.rs`, `unread`); where
+the host cannot read the page while the engine asks — reading a box throws —
+`rmPull` does not throw through the engine's frames, which would be its fall,
+but keeps what was thrown, and `rm()` throws it once the call is back, as the
+JavaScript threw it: nothing is made of the half that was read, and a pinned
+pair is not unpinned for it (`tools/parity/wire.mjs`). An address in the
+engine's memory is unsigned (`>>> 0`: WebAssembly hands it over signed,
+negative past 2 GiB), and 0 is no address: where the engine has no room for a
+question, for its answer or for what the page answers, nothing is written, a
+new engine is started as after a trap, and the question throws.
+
+**Building it.** `npm run build:engine` (`tools/build-engine.mjs`: `cargo build`
+for `wasm32-unknown-unknown`, the `.wasm` copied into the plugin). No bindings
+generator and no post-processor; two dependencies, `serde` and `serde_json`
+(and what those two bring: their licences go with the engine as
+`engine.LICENSE.txt`, written again with every build). The
+`.wasm` is committed beside its sources — Recto has no Rust — and carries a
+stamp of them: `engine.test.mjs` fails one that was left behind. `cargo test`
+runs the engine natively against a document held in memory (`host::MemHost`).
+
+**Where the Rust differs from the JavaScript, on purpose.** Nowhere on what a
+page, a list or the panel can hand the matcher as Recto makes them. The
+differences are at the edges, where the JavaScript went wrong by accident or
+the wire between the two halves cannot carry what JavaScript can hold; each is
+written where it is made (the module's own comment) and left out of, or
+compared as such in, the comparison of its module:
+
+- `{constructor}` in a pattern found something in the JavaScript's table of
+  parts (an inherited property) and made a format that threw when used; here
+  it is *not a part of a name*, like any other unknown word. So with a verdict
+  whose word is such a name: it is a word the tester never said.
+- A value that is not what its place asks for — a number where a name stands,
+  a string where a width or a tolerance does, a list where a title does — made
+  the JavaScript throw, compare text with numbers or join two numbers as text;
+  the engine reads it as JavaScript's own `String()` or `Number()` would and
+  carries on. (A bar's geometry is numbers: a bar without an `x` is no bar.)
+  That is of what a page and a list hold. What a caller hands a function of
+  `api.js` as an argument is the wire's own type: a spelling whose name is no
+  text (`nameFromPattern`, `namesOfPattern`), a line that is none
+  (`barField`), a case that is none of the three (`nameAltOf`) — which the
+  JavaScript wrote out as it came, "5 Quinn" — the engine refuses in words
+  (`arguments: invalid type …`). The plugin itself never asks so. And what
+  the host cannot write for the engine at all — a hole where a line's letter
+  should be, a `BigInt` where a number stands — fails every question that
+  pulls it, with what reading it threw: the JavaScript threw where it read
+  it, and went on where its rule did not look.
+- Half a surrogate pair in a string (a letter a PDF's font map names by one
+  half; a reader's letter cut out of a pair) is text like any other to
+  JavaScript. JSON cannot carry it, so it crosses to the engine as U+FFFD
+  (`rmWire`) — no letter, no digit, no space, one unit long, as the half was.
+  Of a half that stands alone nothing is decided differently; a name that held
+  one comes back with U+FFFD in its place. But each string crosses by itself,
+  and every half is the same U+FFFD: two halves that are two letters of a line
+  (two entries of `baseCharPositions`) are one letter to the JavaScript, which
+  joins the line, and no letter here (a heading where the letter was a small
+  one); a starts-with or ends-with filter that is half of a name's first or
+  last letter matches that name in the JavaScript, which compares units, and
+  not here; and texts that differ only in which half they hold, or in a half
+  against U+FFFD itself, are one text here (one typed name, one filter). None
+  of the three is known from a document: the shipped lists hold no letter
+  outside the BMP, and a reader that cuts a pair leaves one half and a space.
+- A format whose groups nest deeper than 60 keeps its words, its count and its
+  error ("It makes 62 variants, at most 32 …"), but has no tree, and so no
+  pills: a tree is sent to and fro by recursion and JSON is read 127 levels
+  deep. A format the panel can make is at most 31 groups deep.
+- Where a caller hands over a place that names nothing — a step back beyond a
+  list's start, a path or an index that is no whole number, a node that is not
+  there to move — the JavaScript threw a `TypeError`, left holes in the tree
+  or wrote the word *undefined* into a name. The engine answers "nowhere"
+  (`null`) or refuses in words, and changes nothing — but for a part dropped at
+  `NaN`, which JSON carries as "no place given": it goes where a part usually
+  goes (the JavaScript put it first and answered a path of `NaN`). The panel
+  never asks so.
+- What JSON cannot carry at all reaches the engine as nothing: a number in a
+  list file that is no number (`1e999`) is `null` on the wire and the name
+  "null" where the JavaScript read "Infinity"; a list nested some 125 deep
+  inside an entry is refused. A list file holds names.
+- A box with no type at all was read as text by an accident of
+  `['ocr', 'embedded'].find(…)` where a row had no letters; the host hands the
+  engine a reader's and the PDF's boxes only. `text_tool` gives every box a
+  type.
+- A page is told to the engine as a token, and two boxes are on one page
+  where the host's `===` says so (`rmPageToken`): a `page` that is `NaN` is no
+  page twice. The JavaScript's `readSurnames` alone grouped boxes by page in a
+  `Set` and a `Map`, to which every `NaN` is one page: there a reader's line
+  of "page NaN" kept the PDF's own lines of it from being read, and its bars
+  hid the letters under them; here neither does. `text_tool` gives every box
+  a page number.
+- Which bar a question is about goes beside a list's bytes as one place
+  (`beside`). A list that holds the same box twice — the page's own, or one
+  handed to `barLine` — has it as the bar once and as a neighbour the second
+  time (a ■ in its own line), where the JavaScript's `b !== box` left out
+  both. `text_tool` holds a box once.
+- One question crosses at a time. A box that asks the plugin something while
+  the engine reads it (a getter that calls `parseNamePattern`) was answered by
+  the JavaScript; here the inner question is refused in words (*a call is in
+  progress*), and with it the one it interrupted. Recto's boxes are plain
+  objects.
 
 ## Lists — what names there are
 
@@ -60,7 +327,7 @@ strings and a line in `NAME_LISTS`):
   card. `"adress-book": "p17"` (spelled so in the lists) is the page of the
   address book, linked to that page of its PDF
   ([Jeffrey Epstein's Little Black Book](https://archive.unbarpdf.com/other/Jeffrey%20Epstein%27s%20Little%20Black%20Book.pdf),
-  `#page=17`; `NAME_ADDRESS_BOOK` in `api.js`). `"wiki"` marks a section of Wikipedia's
+  `#page=17`; `NAME_ADDRESS_BOOK` in the engine's `entry`). `"wiki"` marks a section of Wikipedia's
   [List of people named in the Epstein files](https://en.wikipedia.org/wiki/List_of_people_named_in_the_Epstein_files):
   its anchor is the value, or the entry's first last name when the value is
   empty (`"wiki": ""` on Dershowitz → `#Dershowitz`; `"EdwardEpstein"`,
@@ -687,10 +954,12 @@ hand the press is the tool's.
   (`sidebar_tools.html`, `#tools-sidebar` — `text_tool` keeps a bar selected
   while it is clicked), `styles.css` (scoped to the panel), and `api.js` as a
   `scripts_before_viewer` entry — one classic script, as Recto's page test
-  holds its script list to the recorded one. The lists are fetched by
-  `api.js` through `assetURL`.
+  holds its script list to the recorded one. The engine (`engine.wasm`, no
+  script: the page's policy allows WebAssembly, `'wasm-unsafe-eval'`) and the
+  lists are fetched by `api.js` through `assetURL`.
 - Reads `utbState.boxes` (text_tool) and writes `box.text` / `box.labelText`,
-  `box.labelColor`, `box.labelAlign`, `box.widths`, `box.widthFace`, `box.widthRule`,
+  `box.labelColor`, `box.labelAlign`, `box.widths` (a property that makes its
+  object when it is first read), `box.widthFace`, `box.widthRule`,
   `box.widthError`, `box.shapedFace`, `box.unshaped`, `box.verdicts`,
   `box.widthHow`, `box.widthLoosePens`, `box.widthOpen`, `box.widthOpenSide`, `box.widthPitch`,
   `box.matchPick`, `box.nameSettings`, `box.candidates`.
@@ -715,7 +984,8 @@ hand the press is the tool's.
 - Globals Recto calls by name: `createNewRedaction` (text_tool's Add Box tool),
   `calculateWidthsForRedaction`, `calculateAllWidths`, `selectRedaction`,
   `updateAllMatchesView`, `renderCandidates`, `syncNameSettingsUI`. Others it
-  exposes: `getBoxMatchInfo`, `getBoxMatches`, `fitRange`,
+  exposes (they ask the engine, and until it is there they throw or do
+  nothing — *Until the engine is there*): `getBoxMatchInfo`, `getBoxMatches`, `fitRange`,
   `effectiveTolerance`, `linkFor`, `halfStrings`, `scoreMatches`,
   `shownMatch`, `setBoxMatch`, `cycleBoxMatch`, `matchesLetterFilter`,
   `matchesGenderFilter`, `parseNamePattern` (→ `{ tree, variants, error }`),
@@ -725,8 +995,9 @@ hand the press is the tool's.
 
 ## Tests
 
-`node --test "tests/**/*.test.mjs"` runs four suites in
-`tests/plugins/redaction_matching/`.
+`node --test "tests/**/*.test.mjs"` runs five suites in
+`tests/plugins/redaction_matching/`. Three of them run `api.js` with the engine
+it fetches (`engine.wasm`, as built): `matching`, `undo` and `engine`.
 
 - `page.test.mjs` — on the generated page: the panel's controls, and what
   `api.js` must (and must not) contain. Skipped when the plugin is not
@@ -748,12 +1019,112 @@ hand the press is the tool's.
   the gender filter, and the ℹ card (cut-off addresses kept out of the
   formats, an entry's full name, other spellings and links, how a reading fits, every entry behind a name, a pair's one person, a list's text
   never markup).
+- `engine.test.mjs` — the engine and the boundary: `engine.wasm` was built
+  from `engine/` as it is (skipped in Recto, which has no sources); the host's
+  defaults are the engine's and every format the panel offers reads and is
+  written back as it was; a question the engine cannot answer is said in
+  words, and none, however malformed, makes it fall over — on an empty page
+  and on one whose bars and text answer its pulls; an answer of the page it
+  cannot read fails the question, each time it is asked, and so does a page
+  the host cannot read (what reading it threw is thrown, a box that asks the
+  engine while it is read is refused in words); an engine that keeps a page's
+  bars from question to question answers as one that keeps nothing, and what
+  the host keeps of a bar's view is never stale, whatever is changed on a box;
+  a run of questions answers as each does alone, also where a bar is moved in
+  the middle of it, and a label in one question as in the several it is made
+  of; a bar's widths are numbers until they are asked for, and then what is
+  written on them counts, on that bar alone; a pass asks the shaper once for
+  what its bars share, and no reader's width or error of one bar is another's;
+  the document's habits are those of its pages as they stand, whatever is
+  changed, and only a page that changed is read;
+  half a surrogate pair crosses, and a zero keeps its sign, both ways and in a
+  kept bar, and the page's scale crosses like any number; after a trap — a
+  faked one, the engine asked to fall (`fall`), a request that lies outside
+  its memory, no room for a question, for an answer or for what the page
+  says — a new engine answers as before, with the lists, and where none can be
+  started at once the fallen one goes on, reset, until one comes; room it
+  cannot lay out is no room and no fall, a question and an answer past
+  2 GiB of its memory cross, and the engine gives back the room it takes; a
+  place of the asked bar past the end of the page's bars is none; the three
+  exports of plain numbers answer as the questions they stand for; without
+  the engine nothing throws, a bar is still
+  selected and a list's file is kept; a number in a list reads as `String()`
+  writes it; a bar's place or a hidden entry that is no string is none, and a
+  spellings switch that is not there means every spelling, as the JavaScript
+  had them; letters,
+  digits, white space and letter case are this JavaScript's for every
+  character of Unicode (skipped on a Node of another Unicode); the engine's
+  Letter case is `text_tool`'s for every name of the lists.
 - `undo.test.mjs` runs the plugin on Recto's own `undo.js` and box model: a
   format, a filter and a pin set after a drag are steps of their own, a pair is
   pinned and unpinned as one, and the panel edits what Undo put on the bar.
 - `widths.test.mjs` compares tabled glyphs and advances with HarfBuzz for
   both local name lists in every installed face. Recto supplies the fonts
   and shaper in both checkouts.
+
+In `redaction-matching-rust` three more, which Recto does not run:
+
+- `npm run test:engine` (`cargo test`) — the engine's own suite, natively,
+  module by module, against a document held in memory.
+- `npm run parity` (`tools/parity/`) — this plugin beside the JavaScript one
+  (`../redaction-matching`), each in a page of its own with the same input,
+  and two answers the same only if they are so to the last: a missing value
+  is no `null`, a number that is none no other, a negative zero no zero:
+  `pattern`, `entry`, `place` and `rank` ask the engine directly and compare
+  with the JavaScript function it replaces; `host` compares the host's own
+  functions over the first two — what a caller of `api.js` gets, keys in
+  their order, the tree it handed in changed in place; `names`, `fit`,
+  `space` and `match` compare the two plugins through their own functions
+  (the names made
+  from the shipped lists — and from lists that begin with half a person —
+  under every offered format and seeded mixes of formats, spellings, filters
+  and letter cases; fit ranges, grades, links and the panel's sentences on
+  thousands of bars, on documents whose padding census speaks, and with rows
+  and gaps at the rules' own limits; the space of a bar's line, settled and
+  settled again as the bar changes; the readings, their order, pins, steps and
+  labels on pages of bars); `flow` takes whole documents through both — measured by a
+  stand-in shaper and reader, judged by a stand-in tester, then worked on in
+  the panel, moved, undone — and compares every bar after every step;
+  `panel` does the same through the panel's own handlers on a page that keeps
+  what is drawn (the HTML of the bar, format and names sections, the
+  summaries, the try line, the ℹ card), with a clock of its own; `wire` makes
+  the page unreadable while it is asked about (a box that throws when read, a
+  letter that is none) and holds both to the same: the question throws, a
+  pinned pair stays pinned, and with the page whole again both hold the same.
+  `fit` also asks at the scales of image documents and names a bar's
+  neighbours in another order than the page has them; `names` also leaves the
+  spellings switches out. A name that is no comparison's is an error
+  (`run.mjs`), not a run of nothing that agrees. The names of
+  the shipped lists are compared as sums and not printed (`RM_SHOW=1` prints
+  them). With
+  `RM_FUZZ=<n>` every question the page asks its engine on the way is asked
+  `n` more times with its arguments bent (a number out of range, a string
+  cut, a list shortened, a key dropped, the numbers beside it spoiled): the
+  engine must answer or say in words why not, never fall over, and what it
+  answers the page afterwards must not turn on them. `RM_SEED=<n>` runs every
+  seeded comparison on other cases than the usual ones.
+  `node tools/bench-app.mjs` times both plugins in Chrome on made-up bars, once
+  the start document has come to rest (its text comes late, and would measure
+  every bar in the middle of what is timed)
+  (`tools/bench.mjs` does it in Node, in seconds, but its vm pages slow the
+  JavaScript plugin and so flatter the engine).
+  `node tools/mutants.mjs <module>` asks the opposite question — are the
+  comparisons sharp? It changes one token of a module (a `<` for a `<=`, a
+  constant, an `&&` for an `||`), builds the engine with it and runs that
+  module's comparisons: a change none of them notices changes nothing, or
+  shows a rule nothing holds the engine to. (`abi`, the boundary, is held by
+  the suite: `engine.test.mjs` runs on the engine `RM_WASM` names.)
+- `npm run parity:app` (`tools/parity/app.mjs`) — the same question in the
+  real app, where nothing is a stand-in: Recto served twice, once with each
+  plugin, and every golden document opened in both in one headless Chrome —
+  HarfBuzz the shaper, `ocr_tool` the reader and the pixel tester, `text_tool`
+  the boxes. Bars are selected, readings pinned and cycled, a name typed and
+  added, a fit hidden, formats, filters and lists changed, steps undone; after
+  every step, once both pages are at rest, every bar's fields, its fits and
+  their order, its link and range and what the panel shows must be the same.
+  A document's and a list's words are compared as digests and not printed
+  (`--show` prints the values that differ); `--control` serves the JavaScript
+  plugin on both sides, which must show no difference at all. Some minutes.
 
 The browser harness runs `smoke.mjs` separately. On the startup document
 it checks bar selection (a click leaves the bar exactly where it was; one half
@@ -774,6 +1145,9 @@ redaction_matching ──utbState / renderBox / Shaping / getNaturalSpaceWidth�
                    ──ocrTestHypothesis, ocrMeasureWidths, ocrDocumentType─> a reader (ocr_tool, optional)
                    ──pdfMeasureWidths (optional)──────────────────────────> vector_redactions
 ```
+
+The engine depends on nothing of the page: it is asked, and pulls what it
+needs through the one function it imports.
 
 Removing it: delete `web/plugins/redaction_matching/`,
 `tests/plugins/redaction_matching/` and this docs folder, and drop its row

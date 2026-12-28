@@ -20,20 +20,24 @@ async function open(widths, boxes) {
   const ready = [];
   const person = (first, last) => ({ first: [first], last: [last] });
   const page = vm.createContext({
-    console, structuredClone, setTimeout, clearTimeout, performance,
+    console, structuredClone, setTimeout, clearTimeout, performance, TextEncoder, TextDecoder,
     document: {
       getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], fonts: { ready: Promise.resolve() },
       addEventListener: (type, fn) => { if (type === 'DOMContentLoaded') ready.push(fn); },
     },
     PDFHooks: { on() {}, emit() {} }, state: { currentPage: 1 }, els: {}, assetURL: p => p, renderBox() {},
     GEO: { docScale: () => 400 / 3, docPxPerPt: () => 4 / 3, docPtToPx: pt => pt * 4 / 3 },
-    fetch: async file => ({ ok: true, text: async () => JSON.stringify(/names/.test(file) ? [person('Ada', 'Quinn'), person('Bo', 'Marsh'), person('Cy', 'Dee')] : []) }),
+    // the engine as the page fetches it, and the lists
+    fetch: async file => (/\.wasm$/.test(file)
+      ? { ok: true, arrayBuffer: async () => fs.readFileSync(new URL(`../../../web/plugins/redaction_matching/${path.basename(String(file))}`, import.meta.url)) }
+      : { ok: true, text: async () => JSON.stringify(/names/.test(file) ? [person('Ada', 'Quinn'), person('Bo', 'Marsh'), person('Cy', 'Dee')] : []) }),
     Shaping: { widths: async ({ strings }) => ({ results: strings.map(s => ({ width: widths[s] ?? 900 })) }) },
   });
   page.window = page;
   for (const file of [path.join(tool, 'unified-text-box.js'), path.join(tool, 'undo.js'), new URL('../../../web/plugins/redaction_matching/api.js', import.meta.url)])
     vm.runInContext(fs.readFileSync(file, 'utf8'), page, { filename: String(file) });
   for (const fn of ready) fn();
+  assert.ok(await vm.runInContext('rmEngineReady', page), 'the matching engine loads');
   await tick();
   const bars = boxes.map(({ refineInfo, ...b }) => {
     const box = page.utbState.addBox({ type: 'redaction', page: 1, y: 100, h: 16, sizePt: 12, kerning: true, ...b });
