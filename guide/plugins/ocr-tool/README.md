@@ -237,6 +237,17 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   to 8 levels from it (7 is the most seen), is black ink and starts no coloured
   shape. Before (2026-12-27), a letter lost such pixels to the colour clean-up and
   was left unread: 2,180 marks on the 69 pages of EFTA00173953, 1,603 since.
+- **Quote bars, signs at a bar, wiped colour** (tol0 3d433b7, synced 2026-12-28). The gray
+  bar a mail program draws beside one or two quoted lines is taken off the page before
+  it is read; it left a □ on each line. A sign in plain sight at a redaction bar (the `>`
+  of an address) is read or marked □, no longer passed over as the rest of a hidden
+  letter. Coloured ink the clean-up takes off right beside a line counts against that
+  line, so it is not called clean without its coloured word.
+  Two things the engine offers are not used here yet. `whitenColored` hands over no page
+  colours, so on a page with coloured text the engine cannot redraw a line through the
+  producer's palette step, nor mask the browser's missing-picture icon. And the slim
+  result drops the mark `unproven` (a letter at a bar with fewer than three open pixels),
+  so such a letter still serves as a neighbour when a bar is measured.
 - **Selecting fonts on each page.** Auto OCR looks for whole glyphs before
   trying the full font list on indexed pages and some grayscale pages. A gap
   at gray levels 127 and 128 between levels 126 and 129 suggests the linear

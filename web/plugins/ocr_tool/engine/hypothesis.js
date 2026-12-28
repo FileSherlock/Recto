@@ -132,6 +132,15 @@
     return Math.abs(page.gray[pOff] - (quant ? quant[pred] : pred));
   }
 
+  // Pick the immediate neighbours BEFORE checking their evidence. Jumping
+  // over a doubtful comma to the next letter would measure a different gap.
+  function barNeighbours(glyphs, box) {
+    const left = glyphs.findLast(g => g.pen + g.adv <= box.x0 + 2);
+    const right = glyphs.find(g => g.pen >= box.x1 - 2);
+    return { prev: left?.unproven ? null : left ?? null, next: right?.unproven ? null : right ?? null,
+      widthUnproven: !!(left?.unproven || right?.unproven) };
+  }
+
   // testHypothesis(page, det, set, line, box, text, opts)
   //   page  {w, h, gray}          the whitened page the reader certified against
   //   det   detectObjects(page)   mask (+ _edge) and objects
@@ -146,6 +155,8 @@
   //                      at other advances, and "AT" kerns 1.75 px
   //           penLeft  = the left neighbour's last pen + advance (page px)
   //           penRight = the right neighbour's first pen; either may be null
+  //           widthUnproven = a neighbour was too thin to use. The remaining
+  //                      pen can locate a pixel test but cannot prove a width.
   //           pen0     = where the name starts, when the caller knows it —
   //                      else it is ESTIMATED from the neighbours and the
   //                      line's space and SEARCHED on the lattice within
@@ -457,7 +468,7 @@
       unexplained: 0, edgeOnly: false, pen0 });
     const advanceW = lay.advanceW;
     const gapRight = o.gapRight ?? spaceLine;
-    const penFit = line.penRight != null && gapRight != null
+    const penFit = !line.widthUnproven && line.penRight != null && gapRight != null
       ? pen0 + advanceW + gapRight - line.penRight : null;
 
     // 2. render the candidate at the line's baseline and y-phase
@@ -551,7 +562,7 @@
       ...(verdict === 'no-evidence' ? { reason: judged ? 'below-floor' : 'destroyed' } : {}) };
   }
 
-  const api = { testHypothesis, edgePreds, edgeRange, kRange };
+  const api = { testHypothesis, barNeighbours, edgePreds, edgeRange, kRange };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OCRHypothesis = api;
 })(typeof self !== 'undefined' ? self : this);

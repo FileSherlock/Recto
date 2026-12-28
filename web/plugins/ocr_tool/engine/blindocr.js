@@ -203,7 +203,10 @@
   // neighbours, a stretched single is not. A lone gap has no neighbours and
   // counts against the set's space, as before.
   function lineEntries(L, spaceAdv) {
-    const entries = L.glyphs.map(g => ({ ch: g.ch, pen: g.pen, adv: g.adv, score: 1 }));
+    // Keep the evidence on the entry itself. Sorting in □ and expanding
+    // ligatures means text offsets need not equal glyph indices.
+    const entries = L.glyphs.map(g => ({ ch: g.ch, pen: g.pen, adv: g.adv, score: 1,
+      ...(g.clip != null ? { clip: g.clip, visible: g.visible, unproven: g.unproven } : {}) }));
     for (const col of L.fails) entries.push({ ch: '□', pen: col, adv: 8, score: 0 });
     entries.sort((a, b) => a.pen - b.pen);
     const boxes = L.boxes ?? [];

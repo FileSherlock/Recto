@@ -133,6 +133,74 @@
     };
   }
 
+  // ---- the browser's icon for a missing picture (docs/LAWS.md §16) ----
+  // A mail printed from a browser shows this where a picture could not be loaded:
+  // gray outline, light blue sky, green hill, 16 × 16. It is one picture, copied
+  // here from pages of fewer than 256 colours, where nothing was reduced (25 prints
+  // in 12 documents, the same bytes). On a page of 256 colours its pixels are what
+  // the producer's palette step makes of it, another set on every page.
+  const MISSING_PICTURE = Int32Array.from([
+    'a3a3a3 a3a3a3 a3a3a3 a3a3a3 a3a3a3 a3a3a3 a3a3a3 a3a3a3 a3a3a3 a3a3a3 a3a3a3 aaaaaa fafafa ffffff ffffff ffffff',
+    'a2a2a3 e3e7ec f1f6fe f1f6fe f1f6fe f1f6fe f1f6fe f1f6fe f1f6fe f1f6fd b2b4b6 9c9c9d 9f9f9f f9f9f9 ffffff ffffff',
+    'a1a1a2 d7deeb dde8fb dae6fb dae6fb dae6fb dae6fb dae6fb dae6fb dee9fa adb0b5 d0d0d0 d5d5d6 99999a f7f7f7 ffffff',
+    'a0a0a0 d0dbeb d2e1fa cedef9 e3ecfb ffffff f5f8fd cedef9 cedef9 d6e2f8 aaaeb4 d0d0d0 ffffff e1e1e1 989898 f5f5f5',
+    '9e9e9f cfdaeb d1e0f9 e9f0fb ffffff ffffff ffffff fbfcfe d0dff8 d5e1f8 a6aab1 919191 919191 919191 939393 9e9e9f',
+    '9d9d9e cfd9eb f3f7fe ffffff ffffff ffffff ffffff fbfcfe ceddf7 cddbf3 dde7f8 eaf0fb eef3fc eff4fc e2e6ec 9d9d9e',
+    '9b9b9c ced8ea cedef7 c9daf5 c9daf5 c9daf5 c9daf5 c9daf5 c9daf5 cbdbf5 d0def6 d3e1f7 d5e2f7 d9e5f8 d5dcea 9b9b9c',
+    '9a9a9b cdd7e9 cbdcf6 c6d8f4 c6d8f4 c6d8f4 c6d8f4 c6d8f4 c6d8f4 c6d8f4 c6d8f4 c6d8f4 c6d8f4 cbdcf6 cdd7e9 9a9a9b',
+    '989899 cbd7e9 cadbf5 c5d6f3 c5d6f3 c5d6f3 c5d6f3 c5d6f3 c5d6f3 c5d6f3 c5d6f3 c5d6f3 c5d6f3 cadaf5 dce6f6 ffffff',
+    '969697 cbd6e9 c9d9f5 c3d4f3 c3d4f3 c2d4f2 bed2eb b1ced4 b3ced8 c0d3ee c3d4f3 c3d4f3 c3d4f3 d7e2f6 ffffff ffffff',
+    '959596 cad5e8 c7d7f3 c0d1f0 b1ccd7 88bc8f 56a938 58ae39 58ae39 69b257 9cc4b2 b9cee5 dbe5f6 ffffff ffffff ffffff',
+    '939394 c9d4e8 c5d6f3 a4c7c3 78b873 58ae39 58ae39 58ae39 58ae39 58ae39 5bae3f c7e0c7 ffffff ffffff eeeff0 939394',
+    '929293 c9d4e8 aececa 76b76f 58ae39 58ae39 58ae39 58ae39 58ae39 58ae39 cbe6c2 ffffff ffffff eaf2f2 c9d4e8 929293',
+    '909092 bcced6 7fbe78 5bae3e 58ae39 58ae39 58ae39 58ae39 58ae39 e0f0da ffffff ffffff bcddb4 8dc292 c7d3e6 909092',
+    '8f8f90 80b577 63b34a 58ae39 58ae39 58ae39 58ae39 62b345 f4f9f2 ffffff ffffff a7ca9b 58ae39 68b552 8dbb8c 8d908e',
+    '868687 838384 838384 838384 838384 838384 959e92 ffffff ffffff ffffff a9a9aa 838384 838384 838384 848485 8a8b8b',
+  ].join(' ').split(' '), v => parseInt(v, 16));
+  /**
+   * missingPictures(page) → [{x, y}]: where the icon stands and every one of its 256
+   * pixels is the original's, or the page's palette step of it. Never "about the
+   * same": what the step does not explain stays on the page as ink. A look at every
+   * sixteenth pixel finds the hill, so that a page without one costs nothing.
+   */
+  function missingPictures(page) {
+    const { w, h, rgb } = page, found = [];
+    if (!rgb) return found;
+    const green = i => rgb[i + 1] > rgb[i] + 40 && rgb[i + 1] > rgb[i + 2] + 40;
+    const at = (x, y) => { const i = 3 * (y * w + x); return rgb[i] << 16 | rgb[i + 1] << 8 | rgb[i + 2]; };
+    // near enough to be worth the exact look (the palette step moves a channel by 28 at most)
+    const alike = (X, Y) => {
+      for (let k = 0; k < 256; k++) {
+        const a = at(X + (k & 15), Y + (k >> 4)), b = MISSING_PICTURE[k];
+        if (Math.abs((a >> 16) - (b >> 16)) > 40 || Math.abs((a >> 8 & 255) - (b >> 8 & 255)) > 40 || Math.abs((a & 255) - (b & 255)) > 40) return false;
+      }
+      return true;
+    };
+    const exact = (X, Y) => {
+      let same = true;
+      for (let k = 0; same && k < 256; k++) same = at(X + (k & 15), Y + (k >> 4)) === MISSING_PICTURE[k];
+      const palette = same ? null : pagePalette(page);
+      if (!palette) return same;
+      const y0 = Math.max(0, Y - 14), y1 = Math.min(h, Y + 30), ideal = new Int32Array((y1 - y0) * w);
+      for (let i = 0; i < ideal.length; i++) ideal[i] = palette.colours[palette.index[y0 * w + i]];
+      for (let k = 0; k < 256; k++) ideal[(Y - y0 + (k >> 4)) * w + X + (k & 15)] = MISSING_PICTURE[k];
+      const out = producerPalette(palette, ideal, w, y0);
+      for (let k = 0; k < 256; k++) { const i = (Y + (k >> 4)) * w + X + (k & 15); if (out[i - y0 * w] !== palette.index[i]) return false; }
+      return true;
+    };
+    // the hill is green on columns 4-7 of rows 11-14: one pixel of it on every 4 × 4 grid
+    for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) {
+      if (!green(3 * (y * w + x)) || found.some(q => x >= q.x && x < q.x + 16 && y >= q.y && y < q.y + 16)) continue;
+      search: for (let r = 11; r < 15; r++) for (let c = 4; c < 8; c++) {
+        const X = x - c, Y = y - r;
+        if (X < 0 || Y < 0 || X + 16 > w || Y + 16 > h || !alike(X, Y)) continue;
+        if (exact(X, Y)) found.push({ x: X, y: Y });
+        break search;
+      }
+    }
+    return found;
+  }
+
   // ---- non-text objects (rules, redaction boxes) ----
   // Long near-solid horizontal ink runs cannot be glyphs. Thin groups (≤4 rows)
   // are rules/underlines, tall groups are boxes. Their pixels (padded for AA
@@ -162,6 +230,13 @@
     const vcols = [];                                     // vertical dark runs + light rules
     const vdS = new Int32Array(w).fill(-1), vdGap = new Int32Array(w);
     const vlS = new Int32Array(w).fill(-1), vlMn = new Int32Array(w), vlMx = new Int32Array(w);
+    const shortV = [];                                    // light vertical runs of 15–39 px and one byte: quote bars? (below)
+    // a light vertical run of 15 px or more ends above row y (asked there, not here:
+    // nearly every run is a letter's edge and shorter, and a call for each costs)
+    const lightEnds = (x, y) => {
+      if (y - vlS[x] >= 40) vcols.push({ x, y0: vlS[x], y1: y });
+      else if (vlMn[x] === vlMx[x]) shortV.push({ x, y0: vlS[x], y1: y, short: true });
+    };
     // ---- white-word fast path ----
     // A white pixel's effect on every machine is fixed: the row machines are
     // all quiescent (-1) after at most two whites (dark bridges one gap; light
@@ -192,10 +267,7 @@
         if (y - vdGap[x] + 1 - vdS[x] >= 40) vcols.push({ x, y0: vdS[x], y1: y - vdGap[x] + 1 });
         vdS[x] = -1; vdGap[x] = 0;
       }
-      if (vlS[x] >= 0) {
-        if (y - vlS[x] >= 40) vcols.push({ x, y0: vlS[x], y1: y });
-        vlS[x] = -1;
-      }
+      if (vlS[x] >= 0) { if (y - vlS[x] >= 15) lightEnds(x, y); vlS[x] = -1; }
       if (vdS[x] < 0 && vlS[x] < 0) colAct[x >> 5] &= ~(1 << (x & 31));
     };
     for (let y = 0; y <= h; y++) {                        // y == h: column sentinel row
@@ -262,13 +334,9 @@
             vdS[x] = -1; vdGap[x] = 0;
           }
           if (v >= 255 || v < 160) {
-            if (vlS[x] >= 0 && y - vlS[x] >= 40) vcols.push({ x, y0: vlS[x], y1: y });
-            vlS[x] = -1;
+            if (vlS[x] >= 0) { if (y - vlS[x] >= 15) lightEnds(x, y); vlS[x] = -1; }
           } else {
-            if (vlS[x] >= 0 && Math.max(vlMx[x], v) - Math.min(vlMn[x], v) > 8) {
-              if (y - vlS[x] >= 40) vcols.push({ x, y0: vlS[x], y1: y });
-              vlS[x] = -1;
-            }
+            if (vlS[x] >= 0 && Math.max(vlMx[x], v) - Math.min(vlMn[x], v) > 8) { if (y - vlS[x] >= 15) lightEnds(x, y); vlS[x] = -1; }
             if (vlS[x] < 0) { vlS[x] = y; vlMn[x] = vlMx[x] = v; }
             else { vlMn[x] = Math.min(vlMn[x], v); vlMx[x] = Math.max(vlMx[x], v); }
           }
@@ -378,6 +446,33 @@
            (paperRow(g.y1 + 1, x0, x1) && paperRow(g.y1 + 2, x0, x1))))) continue;
       objects.push({ sb: true, y0: g.y0, y1: g.y1, x0, x1 });
     }
+    // SHORT QUOTE BARS. A mail program draws a gray bar beside a quoted mail, one
+    // pixel wide and as tall as the quote; beside one or two lines (18 or 36 px of
+    // Times 12 pt) it was under the 40-px rule and left a □ on them. Under 40 px
+    // the length alone proves nothing, so the bar has to be all of this:
+    //  - one byte from end to end, on its own column: white left and right of
+    //    every row. It ends on paper, or in something that lies right across it or
+    //    begins there and is 30 px wide: a redaction over the margin cuts the bar
+    //    of a long quote into pieces;
+    //  - with paper around it, 10 px to the left and 5 to the right (measured: the
+    //    text 7 px off or more, a redaction 6, the next bar of a quote in a quote 12);
+    //  - above the text beside it: no letter on its first two rows for 40 px. A bar
+    //    is a line box high, a letter less. (Ink that goes on for 15 rows from
+    //    there is no letter: the inner bar of a quote in a quote, a redaction.)
+    // Measured on pages and on `|`, `l`, `I`, `1` and `¶` of every set in eight
+    // grays (docs/LAWS.md §15): no letter is hidden, because its stroke fades out
+    // at the ends and stands closer to its neighbours.
+    const lostColour = page.whitened ?? null;             // colour taken off the page was ink, no paper
+    const inked = (x, y) => x >= 0 && x < w && y >= 0 && y < h && (gray[y * w + x] !== 255 || (lostColour !== null && lostColour[y * w + x] === 1));
+    for (const { x, y0, y1, short } of shortV) {
+      const across = y => { let a = x, b = x; while (b - x < 30 && inked(b, y)) b++; while (x - a < 30 && inked(a, y)) a--; return b - a > 30 || (x - a > 3 && b - x > 3); };
+      const ends = y => across(y) || !(inked(x - 1, y) || inked(x, y) || inked(x + 1, y));
+      const letter = (x, y) => { let n = 0; while (n < 15 && inked(x, y + n)) n++; return n > 0 && n < 15; };
+      let alone = ends(y0 - 1) && ends(y1);
+      for (let y = y0; alone && y < y1; y++) for (let k = -10; alone && k <= 5; k++) if (k && inked(x + k, y)) alone = false;
+      for (let y = y0; alone && y < y0 + 2; y++) for (let k = 7; alone && k <= 40; k++) if (letter(x + k, y)) alone = false;
+      if (alone) vcols.push({ x, y0, y1, short });
+    }
     // vertical rules (table/quote borders): long solid runs down a column —
     // collected in the fused pass above; the sort restores column-major order
     vcols.sort((a, b) => a.x - b.x || a.y0 - b.y0);
@@ -392,7 +487,7 @@
       const o = objects.find(o => o.vr && o.x1 === c.x &&
         Math.min(o.y1, c.y1) - Math.max(o.y0, c.y0) > 0.8 * Math.max(o.y1 - o.y0, c.y1 - c.y0));
       if (o) { o.x1 = c.x + 1; o.y0 = Math.min(o.y0, c.y0); o.y1 = Math.max(o.y1, c.y1); }
-      else objects.push({ vr: true, x0: c.x, x1: c.x + 1, y0: c.y0, y1: c.y1 });
+      else objects.push({ vr: true, x0: c.x, x1: c.x + 1, y0: c.y0, y1: c.y1, ...(c.short ? { short: true } : {}) });
     }
     // Box-extent correction. Stacked redactions of different widths merge into
     // one bbox above, and a glyph bridged into a row's run across a ≤1px AA gap
@@ -414,6 +509,77 @@
     // anyway: the pass fixes width-merged bboxes and glyph-bridged rows, and the
     // stacks loop can produce neither (±1 join on STRICTLY-contiguous runs — a
     // touching glyph moves an edge by more than 1 and starts a new stack).
+    // A BAR COVERS NO PAPER. The bars of a row that a wider bar of the next line
+    // touches are fused with it above, and the pass below knows one left and one
+    // right end per row: the white between two bars went under the mask with the
+    // `>,` and the `<` standing on it, and the line certified without them
+    // (EFTA00434817 p2 y387). So first, where five rows or more of an object
+    // show the same white gap (3 px and up) between two dark runs, the object is
+    // cut there, and each bar is corrected on its own rows. A run is the
+    // object's when it lies in it from end to end (the merge above widened the
+    // object to hold it); one that only reaches in is another object's.
+    const runsAt = new Map();
+    for (const r of rows) if (r.dark) { const l = runsAt.get(r.y); if (l) l.push(r); else runsAt.set(r.y, [r]); }
+    const wasWhole = [];                                   // what the cut objects were: their black stays covered (below the mask)
+    const bridges = new Set();                             // runs that join two bars across their gap: no table line (below)
+    const goesOn = (a, b) => {                             // b has a's gaps: a takes its rows, and what the gaps share
+      if (a.gaps.length !== b.gaps.length || !b.gaps.every(([p, q], k) => Math.min(q, a.gaps[k][1]) - Math.max(p, a.gaps[k][0]) >= 3)) return false;
+      a.y1 = b.y1; a.gaps = b.gaps.map(([p, q], k) => [Math.max(p, a.gaps[k][0]), Math.min(q, a.gaps[k][1])]);
+      return true;
+    };
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i];
+      if (o.vr || o.sb || o.y1 - o.y0 <= 4) continue;
+      const blocks = [];                                 // stretches of rows with the same gaps; [] = none
+      for (let y = o.y0; y < o.y1; y++) {
+        const runs = (runsAt.get(y) ?? []).filter(r => r.x1 > o.x0 && r.x0 < o.x1), gaps = [];
+        for (let k = 1; k < runs.length; k++) if (runs[k].x0 - runs[k - 1].x1 >= 3) gaps.push([runs[k - 1].x1, runs[k].x0]);
+        const b = blocks[blocks.length - 1];
+        if (!b || !goesOn(b, { y1: y + 1, gaps })) blocks.push({ y0: y, y1: y + 1, gaps });
+      }
+      // up to ten rows without the gap, between rows that have it: a `(` or a `<`
+      // that bridges two bars, not a bar of its own
+      for (let k = 1; k + 1 < blocks.length; ) {
+        if (blocks[k - 1].gaps.length && blocks[k].y1 - blocks[k].y0 <= 10 && blocks[k].gaps.length < blocks[k - 1].gaps.length && goesOn(blocks[k - 1], blocks[k + 1])) { blocks.splice(k, 2); k = Math.max(1, k - 1); }
+        else k++;
+      }
+      if (!blocks.some(b => b.gaps.length && b.y1 - b.y0 >= 5)) continue;
+      // a stretch under five rows goes with the one above it, the first with the
+      // next (an edge row in pieces). But rows with a gap go where the gap is: with
+      // the whole bar above them they hid the upper half of a word between two bars
+      // of the next line (EFTA00410043).
+      const parts = [], shares = (a, b) => a.gaps.some(([p, q]) => b.gaps.some(([u, v]) => Math.min(q, v) - Math.max(p, u) >= 3));
+      let lead = -1;
+      blocks.forEach((b, m) => {
+        const up = parts[parts.length - 1], next = blocks.slice(m + 1).find(c => c.y1 - c.y0 >= 5);
+        if (b.y1 - b.y0 >= 5) { if (lead >= 0 || !up || !goesOn(up, b)) { parts.push({ ...b, y0: lead >= 0 ? lead : b.y0 }); lead = -1; } }
+        else if (lead < 0) { if (!up || (b.gaps.length && !shares(up, b) && next && shares(next, b))) lead = b.y0; else up.y1 = b.y1; }
+      });
+      // …and only where the gap is paper, white on half its cells or more. White
+      // lettering on a dark band is a gap in the dark runs too (0 to 23 % white
+      // on real pages, 62 to 100 % between bars, letters and all).
+      const paper = (b, [p, q]) => {
+        let n = 0;
+        for (let y = b.y0; y < b.y1; y++) for (let x = p + 1; x < q - 1; x++) if (gray[y * w + x] >= 250) n++;
+        return 2 * n >= (q - p - 2) * (b.y1 - b.y0);       // (the bars' soft sides are no paper)
+      };
+      for (const b of parts) b.gaps = b.gaps.filter(g => paper(b, g));
+      if (!parts.some(b => b.gaps.length)) continue;
+      const cut = [];
+      for (const b of parts) {
+        const ends = [-1, ...b.gaps.flat(), w + 1];
+        if (b.gaps.length) for (let y = b.y0; y < b.y1; y++) for (const r of runsAt.get(y) ?? [])
+          if (b.gaps.some(([p, q]) => r.x0 < p - 2 && r.x1 > q + 2)) bridges.add(r);
+        for (let k = 0; k < ends.length; k += 2) {
+          let x0 = w, x1 = 0;
+          for (let y = b.y0; y < b.y1; y++) for (const r of runsAt.get(y) ?? [])
+            if (r.x0 >= o.x0 && r.x1 <= o.x1 && r.x0 >= ends[k] - 2 && r.x1 <= ends[k + 1] + 2) { x0 = Math.min(x0, r.x0); x1 = Math.max(x1, r.x1); }
+          if (x1 > x0) cut.push({ y0: b.y0, y1: b.y1, x0, x1 });
+        }
+      }
+      objects.splice(i, 1, ...cut);
+      wasWhole.push(o);
+    }
     const segmented = [];
     for (let i = objects.length - 1; i >= 0; i--) {
       const o = objects[i];
@@ -453,11 +619,27 @@
         for (let m = 0; m < raw.length; m++) {
           const b = raw[m];
           if (b.y1 - b.y0 >= 5) continue;
+          if (bridges.size && (runsAt.get(b.y0) ?? []).some(r => bridges.has(r) && r.x1 > o.x0 && r.x0 < o.x1)) continue;
           let a = null, c = null;
           for (let k = m - 1; k >= 0 && !a; k--) if (raw[k].y1 - raw[k].y0 >= 5) a = raw[k];
           for (let k = m + 1; k < raw.length && !c; k++) if (raw[k].y1 - raw[k].y0 >= 5) c = raw[k];
           if (a && c && Math.abs(a.x0 - c.x0) <= 2 && Math.abs(a.x1 - c.x1) <= 2 && b.x1 - b.x0 > 2 * (a.x1 - a.x0))
             segmented.push({ y0: b.y0, y1: b.y1, x0: b.x0, x1: b.x1 });
+          // …and an UNDERLINE THAT ENDS AT THE BAR: `mailto:████`, a link of
+          // which the address is hidden. Its underline runs into the bar's row
+          // as one run, and what lies outside was no object at all. Outside
+          // means past the bar's own rows (the nearest run of 5+), 16 px or
+          // more of one flat dark stroke: no row of letters is that.
+          const bar = a ?? c;
+          if (bar && b.y1 - b.y0 <= 3) for (const side of [-1, 1]) {
+            const from = side < 0 ? bar.x0 - 1 : bar.x1, end = side < 0 ? b.x0 - 1 : b.x1;
+            const flat = x => { let ink = false; for (let y = b.y0; y < b.y1; y++) { const v = gray[y * w + x]; if (Math.abs(v - gray[y * w + from + 2 * side]) > 8) return false; if (v < 200) ink = true; } return ink; };   // (paper is flat too)
+            let x = from + 2 * side;                       // past the bar's soft edge
+            if ((end - x) * side < 16) continue;
+            while (x !== end && flat(x)) x += side;
+            const x0 = side < 0 ? x + 1 : from, x1 = side < 0 ? from + 1 : x;
+            if (x1 - x0 >= 16 && !segmented.some(q => q.y0 <= b.y0 && q.y1 >= b.y1 && q.x0 <= x0 && q.x1 >= x1)) segmented.push({ y0: b.y0, y1: b.y1, x0, x1 });
+          }
         }
       }
       // Bar-body column profile. A glyph glued to the box's side — a quote
@@ -593,6 +775,16 @@
       objects.splice(i, 1);
     }
     objects.push(...segmented);
+    // Rows of a bar with a sign glued to its side come as an object of their own, a
+    // "rule" as wide as the bar and the sign (each step of more than a pixel starts
+    // one). What sticks out of a bar by less than 16 px is no line, and as a rule it
+    // hid the `"` of `" Mary ███"` with not a word (EFTA00410043).
+    for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i];
+      if (o.vr || o.sb || o.y1 - o.y0 > 4) continue;
+      if (objects.some(b => b !== o && !b.vr && b.y1 - b.y0 > 4 && b.y0 <= o.y0 && b.y1 >= o.y1 && b.x0 < o.x1 && b.x1 > o.x0 &&
+        b.x0 - o.x0 < 16 && o.x1 - b.x1 < 16 && (b.x0 > o.x0 || b.x1 < o.x1))) objects.splice(i, 1);
+    }
     // a glyph descender touching a box top merges with the box's own dark column
     // into one long vertical run — drop vrule candidates that live inside boxes
     // (the rows its boxes cover together: a stacked pair covers a rule
@@ -717,7 +909,24 @@
     // the blanket ±2 in Y: underlines live UNDER text and their over/under
     // rows are a legitimate glyph∩rule composite zone (link rows regressed
     // when rules went adaptive).
+    // the browser's icon for a missing picture is no text; a line found in it is its own
+    const pictures = page.pictures ?? missingPictures(page);
+    for (const q of pictures) for (let i = objects.length - 1; i >= 0; i--) {
+      const o = objects[i];
+      if (o.x0 >= q.x && o.x1 <= q.x + 16 && o.y0 >= q.y && o.y1 <= q.y + 16) objects.splice(i, 1);
+    }
     const mask = new Uint8Array(w * h);    // 1 = rule/vrule/dust cell, 2 = box cell
+    // COLOUR UNDER A BAR'S EDGE. The bar is drawn last, so what shows through
+    // its soft edge lies under it: black letters as darker grays, a link as a
+    // tint (91,91,148 where the edge is 153). No pen explains the tint and
+    // colourInk takes it off the page, and an edge with two such holes in 19
+    // rows was no edge: its whole column was left as ink nobody explains,
+    // beside every bar over a link. A cell that lost a colour is ink in the
+    // edge's vote, which still wants the bar's one byte on the others; for the
+    // scan it is no evidence, like the body.
+    const tint = page.whitened ?? null;
+    const tinted = (x, y) => tint !== null && tint[y * w + x] === 1 && gray[y * w + x] === 255;
+    const cell = (x, y) => (tinted(x, y) ? 254 : gray[y * w + x]);
     // EDGE MODEL (2026-09-03). A redaction box is a filled BLACK rectangle
     // drawn over the text; boxes overlap and connect into other shapes, but
     // the body is always black and only the boundary lines carry the box's
@@ -741,7 +950,8 @@
     const mRows = new Uint8Array(h);       // per-row "mask has cells here" flag —
     for (const o of objects) {             // lets scanLine's window init skip rows
       o.type = o.vr ? 'vrule' : o.y1 - o.y0 <= 4 ? 'rule' : 'box';
-      delete o.vr; delete o.sb;
+      const exact = o.short;                             // a short quote bar: its ends are known, no pad (a `,` may hang over it)
+      delete o.vr; delete o.sb; delete o.short;
       // Sample the adjacent line only where THIS object owns the pixel. Where a
       // neighbouring object overlaps it, the AA line carries that object's ink
       // too and the composite is a different value — which splits the constancy
@@ -752,9 +962,9 @@
       // stayed unmasked inside the text line above it and became its one □.
       const others = objects.filter(b => b !== o);
       const own = (x, y) => !others.some(b => x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1);
-      const col = x => { const v = []; for (let y = o.y0; y < o.y1; y++) v.push(gray[y * w + x]); return v; };
+      const col = x => { const v = []; for (let y = o.y0; y < o.y1; y++) v.push(cell(x, y)); return v; };
       const row = (y, sole) => { const v = [];
-        for (let x = o.x0; x < o.x1; x++) if (!sole || own(x, y)) v.push(gray[y * w + x]);
+        for (let x = o.x0; x < o.x1; x++) if (!sole || own(x, y)) v.push(cell(x, y));
         return v; };
       // A row also qualifies on the span this box SOLELY owns. Both readings are
       // evidence of a fractional edge, so this only ever grants padding — taking
@@ -764,10 +974,17 @@
       const box = o.type === 'box';
       const x0 = o.x0 > 0 && sideAA(col(o.x0 - 1), box) ? o.x0 - 1 : o.x0;
       const x1 = o.x1 < w && sideAA(col(o.x1), box) ? o.x1 + 1 : o.x1;
+      // A rule INSIDE a bar is one of the bar's own rows (its soft top row, listed
+      // once more) and has no pad: two rows over a bar hid the body of the `,` in
+      // `New York, NY` over the next line's bar, which then had no evidence.
+      // Black body beside it, that is: a gray table head and its border are none.
+      const black = y => { let n = 0; for (let x = o.x0; x < o.x1; x++) if (gray[y * w + x] <= 24) n++; return n >= 0.9 * (o.x1 - o.x0); };
+      const inBar = o.type === 'rule' && objects.some(b => b !== o && !b.vr && b.type !== 'vrule' && b.y1 - b.y0 > 4 &&
+        b.x0 <= o.x0 && b.x1 >= o.x1 && ((b.y0 === o.y0 && b.y1 > o.y1 && black(o.y1)) || (b.y1 === o.y1 && b.y0 < o.y0 && black(o.y0 - 1))));
       const y0 = o.type === 'box' ? (o.y0 > 0 && edgeRow(o.y0 - 1) ? o.y0 - 1 : o.y0)
-        : Math.max(0, o.y0 - 2);
+        : inBar || exact ? o.y0 : Math.max(0, o.y0 - 2);
       const y1 = o.type === 'box' ? (o.y1 < h && edgeRow(o.y1) ? o.y1 + 1 : o.y1)
-        : Math.min(h, o.y1 + 2);
+        : inBar || exact ? o.y1 : Math.min(h, o.y1 + 2);
       // A RULE's pad rows are marked 4, its own rows 1. Both are don't-care to
       // the scan exactly as before; 4 only says "the rule may have no ink
       // here": where a glyph's byte sits there EXACTLY as on white paper, that
@@ -780,9 +997,11 @@
       // …and only for a rule that stands alone: a redaction box's thin slice is
       // typed 'rule' too, and evidence in ITS pad tipped the clipped-glyph test
       // into reading a ')' under a bar (EFTA00368282 p2) — LAWS §8's ground.
+      // A slice touches its bar. A link's underline two or three rows over the
+      // next line's bar is an underline, and its "." needs the pad like any other.
       const tall = b => !b.vr && b.y1 - b.y0 > 4;
       const lone = o.type === 'rule' && !objects.some(b => b !== o && (b.type === 'box' || (b.type === undefined && tall(b))) &&
-        b.x1 > o.x0 - 3 && b.x0 < o.x1 + 3 && b.y1 > o.y0 - 4 && b.y0 < o.y1 + 4);
+        b.x1 > o.x0 - 3 && b.x0 < o.x1 + 3 && b.y1 >= o.y0 && b.y0 <= o.y1);
       for (let y = y0; y < y1; y++) {
         mRows[y] = 1;
         (rowIvs[y] ??= []).push([x0, x1]);
@@ -818,14 +1037,14 @@
           if (colEdge) return c >= Math.max(3, vals.length / 3) ? m : -1;
           return ink.filter(v => Math.abs(v - m) <= 3).length >= 0.6 * vals.length ? m : -1;
         };
-        const colV = x => { const v = []; for (let y = y0; y < y1; y++) v.push(gray[y * w + x]); return v; };
-        const rowV = y => { const v = []; for (let x = x0; x < x1; x++) v.push(gray[y * w + x]); return v; };
+        const colV = x => { const v = []; for (let y = y0; y < y1; y++) v.push(cell(x, y)); return v; };
+        const rowV = y => { const v = []; for (let x = x0; x < x1; x++) v.push(cell(x, y)); return v; };
         const rowsDone = new Set();
         const walkRows = (from, step) => {
           for (let y = from, k = 0; y >= y0 && y < y1 && k < 3; y += step, k++) {
             const m = lineMode(rowV(y));
             if (m <= 0) break;                         // black: the body
-            for (let x = x0; x < x1; x++) edge[y * w + x] = m;
+            for (let x = x0; x < x1; x++) edge[y * w + x] = tinted(x, y) ? 0 : m;
             rowsDone.add(y);
           }
         };
@@ -833,19 +1052,64 @@
         // above and below are its AA rows, and the corner cell there is a
         // product of two alphas (or, where two bars meet, of two bars) —
         // neither line's byte, no evidence
+        // (…so is a row too light beside the edge to be the body: the soft row of two
+        // fused bars, 137 over one and 187 over the other, votes for neither)
         const walkCols = (from, step) => {
+          const bx = Math.max(x0, Math.min(x1 - 1, from + 3 * step)), body = lineMode(colV(bx), true);
+          const corner = y => rowsDone.has(y) || gray[y * w + bx] > Math.max(0, body) + 24;
           for (let x = from, k = 0; x >= x0 && x < x1 && k < 3; x += step, k++) {
             const m = lineMode(colV(x), true);
             if (m <= 0) break;
             for (let y = o.y0; y < o.y1; y++) {
-              edge[y * w + x] = rowsDone.has(y) ? 0 : m;
-              if (!rowsDone.has(y)) edgeV[y * w + x] = 1;
+              edge[y * w + x] = corner(y) || tinted(x, y) ? 0 : m;
+              if (!corner(y) && !tinted(x, y)) edgeV[y * w + x] = 1;
             }
+            // (walkRows gave a padded row its byte up to the corner: a `g` whose
+            // tail meets a bar's corner was held to 187 where the bar leaves 223)
+            for (const y of rowsDone) edge[y * w + x] = 0;
           }
         };
         walkRows(y0, 1); walkRows(y1 - 1, -1);
         walkCols(x0, 1); walkCols(x1 - 1, -1);
       }
+    }
+    // (masked to the pixel: the frame around it and the text in the frame stay)
+    for (const { x, y } of pictures) {
+      for (let r = y; r < y + 16; r++) {
+        for (let i = r * w + x; i < r * w + x + 16; i++) if (!mask[i]) mask[i] = 1;
+        mRows[r] = 1; (rowIvs[r] ??= []).push([x, x + 16]);
+      }
+      objects.push({ y0: y, y1: y + 16, x0: x, x1: x + 16, type: 'picture', name: 'missing picture' });
+    }
+    // The last rows of a bar can come as a slice of their own (typed rule), and
+    // a rule has no soft side: the corner cells beside it, 179 and 225 next to
+    // rows of 4 and 153, were ink over. They go on the bar's own edge column.
+    for (const o of objects) if (o.type === 'rule')
+      for (const b of objects) {
+        if (b.type !== 'box' || (o.y0 !== b.y1 && o.y1 !== b.y0)) continue;
+        const yb = o.y0 === b.y1 ? b.y1 - 1 : b.y0;
+        for (const x of [o.x1 === b.x1 && b.x1 < w ? b.x1 : -1, o.x0 === b.x0 ? b.x0 - 1 : -1]) {
+          if (x < 0 || mask[yb * w + x] !== 2) continue;       // the bar has no soft edge on that side
+          for (let y = o.y0; y < o.y1; y++) if (!mask[y * w + x] && gray[y * w + x] < 255) { mask[y * w + x] = 2; mRows[y] = 1; (rowIvs[y] ??= []).push([x, x + 1]); }
+        }
+      }
+    // The cut above may only uncover paper. Whichever part the rows of a fused object
+    // went to, its solid black (a stroke of 16 px and more) is a bar's: the first rows
+    // of the next line's bar under a gap, the last ones of a bar beside a longer one
+    // with a `<` between them. An open piece of such a stroke is covered again if it
+    // is 8 px wide or has the bar on both sides for three rows; a `"` glued to the
+    // side of a bar is neither.
+    for (const o of wasWhole) for (let y = o.y0; y < o.y1; y++) for (let x = o.x0, from = -1; x <= o.x1; x++) {
+      if (x < o.x1 && gray[y * w + x] <= 24) { if (from < 0) from = x; continue; }
+      if (from >= 0 && x - from >= 16) for (let a = from; a < x; a++) {
+        if (mask[y * w + a]) continue;
+        let b = a; while (b < x && !mask[y * w + b]) b++;
+        let tall = 1; const mid = (a + b) >> 1;
+        for (const dir of [-1, 1]) for (let v = y + dir; v >= 0 && v < h && tall < 3 && gray[v * w + mid] <= 24; v += dir) tall++;
+        if (b - a >= 8 || (a > from && b < x && tall >= 3)) { mask.fill(2, y * w + a, y * w + b); mRows[y] = 1; (rowIvs[y] ??= []).push([a, b]); }
+        a = b;
+      }
+      from = -1;
     }
     // ---- dust & ghost masking (see comment above the mask builder) ----
     {
@@ -942,6 +1206,14 @@
       const inGraphic = (x0, x1, y0, y1) => sat && page.graphics?.some(g =>
         x0 >= g.x0 - 2 && x1 <= g.x1 + 2 && y0 >= g.y0 - 2 && y1 <= g.y1 + 2 &&
         whitenedShare(x0 - 4, x1 + 4, y0 - 4, y1 + 4) >= 0.05);
+      // The thin frame a browser draws round a small missing picture is the icon's: one
+      // component, one pixel wide, with the icon inside, and not much larger. It went as
+      // residue while the icon was whitened colour (198 of its cells, 15 % as below). The
+      // icon is no colour of the page any more, and to count it as such would take the
+      // letter beside it too. Two pixels over: the palette step leaves a cell of 247
+      // against the frame here and there, and no letter fits in two.
+      const iconFrame = r => pictures.some(({ x, y }) => cX0[r] < x && cX1[r] > x + 15 && cY0[r] < y && cY1[r] > y + 15
+        && cN[r] <= 2 * (cX1[r] - cX0[r] + cY1[r] - cY0[r]) + 2 && 198 >= 0.15 * (cX1[r] - cX0[r] + 5) * (cY1[r] - cY0[r] + 5));
       // classify roots in first-run (raster) order; cls 1 = mask its pixels
       const cls = new Uint8Array(nRuns);
       for (let i = 0; i < nRuns; i++) {
@@ -949,7 +1221,7 @@
         if (!cN[r] || cls[r]) continue;                   // visited via earlier run
         cls[r] = 2;                                       // classified, keep
         if (cMin[r] >= 244 || (cN[r] <= 12 && inGraphic(cX0[r], cX1[r], cY0[r], cY1[r]))) cls[r] = 1;
-        else if (cN[r] > 12) { if (sat && whitenedShare(cX0[r], cX1[r], cY0[r], cY1[r]) >= 0.15) cls[r] = 1; else bigs.push([cX0[r], cX1[r], cY0[r], cY1[r]]); }
+        else if (cN[r] > 12) { if (iconFrame(r) || (sat && whitenedShare(cX0[r], cX1[r], cY0[r], cY1[r]) >= 0.15)) cls[r] = 1; else bigs.push([cX0[r], cX1[r], cY0[r], cY1[r]]); }
         else if (cX1[r] - cX0[r] < 4 && cY1[r] - cY0[r] < 4)
           smalls.push({ x0: cX0[r], x1: cX1[r], y0: cY0[r], y1: cY1[r], minv: cMin[r], r });
       }
@@ -1394,8 +1666,10 @@
           const b = bit < 32 ? 1 << bit : 1 << (bit - 32), hi = bit >= 32;
           if (hi) m1 |= b; else m0 |= b;
           if (!linG) {
-            if (pred < 160 - 2 * TOL) { if (hi) d1 |= b; else d0 |= b; }
-            if (pred < 96 - 2 * TOL) { if (hi) k1 |= b; else k0 |= b; }
+            // (a coloured pixel takes the byte itself, unquantized: §9)
+            const most = Math.max(pred, g.inkB[k]);
+            if (most < 160 - 2 * TOL) { if (hi) d1 |= b; else d0 |= b; }
+            if (most < 96 - 2 * TOL) { if (hi) k1 |= b; else k0 |= b; }
           }
         }
       }
@@ -1521,6 +1795,19 @@
   // byte ∈ [128,254], which in linear-set bytes is gb ∈ [129,254] with raw =
   // gb−1. A per-pixel shift count keeps the raw canvas recoverable from page
   // space.
+  // the alpha complements k a bar's edge may have whose byte on paper,
+  // (255·k)>>8, the page shows as `edge` — through its palette, if it has one
+  const edgeKMemo = new WeakMap(), noPalette = {};
+  function edgeKs(QUANT, edge) {
+    const key = QUANT ?? noPalette;
+    let m = edgeKMemo.get(key);
+    if (!m) edgeKMemo.set(key, m = []);
+    if (m[edge]) return m[edge];
+    const ks = [];
+    for (let k = 0; k <= 256; k++) { const v = (255 * k) >> 8; if ((QUANT ? QUANT[v] : v) === edge) ks.push(k); }
+    return (m[edge] = ks.slice(0, 31));
+  }
+
   function scanLine(page, mask, set, phy, baseline, xFrom, xTo, maxGlyphs = Infinity,
     maxFails = Infinity, TOL = 0, QUANT = null, halos = null, bandTop = null,
     explained = null, bandBot = null, opts = null) {
@@ -1540,7 +1827,6 @@
     // scans alike, never a □. (Extending the rule itself in detectObjects
     // grew false "rules" along lines of serifs and cost `big` three glyphs.)
     const rules = (opts && opts.rules) || null;
-    const inHalo = (x, y) => halos && halos.some(h => x >= h[0] && x < h[1] && y >= h[2] && y < h[3]);
     const q = QUANT ? v => QUANT[v] : v => v;           // palette law (see quantMap)
     // does the page accept this prediction here? (see acceptor above)
     const ACC = acceptor(page, QUANT), okAt = ACC.ok, darkerAt = ACC.darker;
@@ -1689,9 +1975,10 @@
     // position (exhaustive, slow) so the per-pixel rejection trace is complete.
     let idx = null;
     if (!DBG_PIX) {
-      let gc = set._grpCache;
+      const slot = TOL ? '_grpCache' + TOL : '_grpCache';     // a proposal (settleLine) must not cost the strict scan its index
+      let gc = set[slot];
       if (!gc || gc.quant !== QUANT || gc.tol !== TOL)
-        gc = set._grpCache = { quant: QUANT, tol: TOL, byPhy: new Map() };
+        gc = set[slot] = { quant: QUANT, tol: TOL, byPhy: new Map() };
       idx = gc.byPhy.get(phy);
       if (idx === undefined) { idx = anchorGroups(set, phy, QUANT, TOL); gc.byPhy.set(phy, idx); }
     }
@@ -1702,10 +1989,16 @@
     const chain = idx?.chain ?? null;      // per-phase index for advance chaining
     const ASC = set.maxAsc, baseTop = baseline - ASC;  // unclamped window top: mask bit = y - baseTop
     let pm0 = 0, pm1 = 0, pq0 = 0, pq1 = 0;            // page-side ink + dark masks of the last colMask(x)
+    // The darkest byte a pixel accepts. A coloured pixel accepts a range (§9),
+    // and these masks may only drop what the compare would: measured on the
+    // recovered byte, 98 for a range of 95 to 100, they threw out the `j` of
+    // an underlined address for one 96 in its tail (EFTA00682813 p1).
+    const cv0 = page.converted && page.bandLo ? page.converted : null, lo0 = page.bandLo;
+    const darkest = cv0 ? i => (cv0[i] ? lo0[i] : page.gray[i]) : i => page.gray[i];
     const colMask = (x) => {
       pm0 = 0; pm1 = 0; pq0 = 0; pq1 = 0;
       for (let y = y0; y < y1; y++) {
-        const v = page.gray[y * W + x], sk = skip[(y - y0) * bw + (x - xFrom)];
+        const v = darkest(y * W + x), sk = skip[(y - y0) * bw + (x - xFrom)];
         if (v < 255 || sk) {
           const bit = y - baseTop;
           if (bit < 32) {
@@ -1728,7 +2021,7 @@
       if (stemBuf[i] === stemGen) { sk0 = stemBuf[i + 1]; sk1 = stemBuf[i + 2]; return; }
       sk0 = 0; sk1 = 0;
       for (let y = y0; y < y1; y++) {
-        const v = page.gray[y * W + x];
+        const v = darkest(y * W + x);
         if (v < 96 || skip[(y - y0) * bw + (x - xFrom)]) {
           const bit = y - baseTop;
           if (bit < 32) sk0 |= 1 << bit; else if (bit < 64) sk1 |= 1 << (bit - 32);
@@ -1747,6 +2040,7 @@
       // must explain the anchor column itself (hoisted: cheap reject)
       if (col < gx || col >= gx + g.w) return null;
       let exact = 0, pending = 0, skipped = 0, foreign = false, padExact = 0, padAnchor = 0, boxN = 0;
+      let skippedEdges = 0, offPen = 0, offEdge = 0, edgeFit = null;  // edgeFit: edge byte -> which of its k still fit every cell
       const linG = g.lin ?? lin;
       const { inkC, inkR, inkB, inkA } = g, nInk = inkC.length;
       const rowBase = gy * W + gx, canBase = (gy - y0) * bw + (gx - xFrom);
@@ -1760,6 +2054,11 @@
           padExact++; if (cc === anchorRel) padAnchor++;    // held back — it counts only if the glyph touches nothing else (below)
           continue;
         }
+        // A rule can add ink to a pixel and never take any: white paper in its
+        // rows where the glyph needs a dark one is no glyph (`ç` read for a `c`
+        // on an underline, the cedilla all in the pad). Not where a colour was
+        // wiped, and not for a shade the palette may have moved.
+        if ((sk === 1 || sk === 4) && inkB[k] < 200 && page.gray[pOff] === 255 && mask[pOff] && !(page.whitened && page.whitened[pOff])) return null;
         if (sk) { skipped++; if (sk !== 3) foreign = true; if (sk === 3) boxN++; continue; }  // object/absorbed pixel: no evidence either way
         if (isEdge[ci]) edgeN++;
         else if (canvas[ci] === 0) overlap++;            // composite over black: any glyph passes, no evidence
@@ -1781,25 +2080,41 @@
         // '>' against EFTA00434905's right bar) and is not the producer's.
         // The linear law is a product with per-contributor shifts and reads
         // the same either way (verified byte for byte on the clipped S).
+        // On a palette page the edge's own byte went through the palette too:
+        // a bar that leaves 195 shows 194 where the page has no 195, and 195
+        // times the glyph is one lighter than 194 times it (188 against the
+        // page's 189, on 14 of 93 lines beside a bar). So every k the page
+        // could show as this edge is asked, and ONE of them has to give all
+        // the glyph's cells on it.
         if (isEdge[ci] && !linG && cv === edgeMap[pOff]) {
-          const kLo = Math.ceil(cv * 256 / 255), kHi = Math.floor(((cv + 1) * 256 - 1) / 255);
-          let ok = false, lo = 256;
-          for (let kk = kLo; kk <= kHi; kk++) {
-            const p = (gb * kk) >> 8;
+          const ks = edgeKs(QUANT, cv);
+          let fit = 0, lo = 256, off = 256;
+          for (let n = 0; n < ks.length; n++) {
+            const p = (gb * ks[n]) >> 8;
             if (p < lo) lo = p;
-            if (okAt(pOff, p, TOL ? 2 * TOL : 0)) ok = true;
+            if (okAt(pOff, p, TOL ? 2 * TOL : 0)) fit |= 1 << n;
+            off = Math.min(off, Math.abs(pv - q(p)));
           }
-          if (DBG_PIX && HAS_ENV && +process.env.BR_PIX === col && !ok)
-            console.log(`      edge '${g.ch}' pen ${pi + g.phx} @(${gx + cc},${gy + rr}) gb=${gb} edge=${cv} k=${kLo}..${kHi} pred=${lo} pv=${pv}`);
-          if (ok) { exact++; if (cc === anchorRel) anchorHit++; }
-          else if (darkerAt(pOff, lo, 0)) pending++;
+          if (DBG_PIX && HAS_ENV && +process.env.BR_PIX === col && !fit)
+            console.log(`      edge '${g.ch}' pen ${pi + g.phx} @(${gx + cc},${gy + rr}) gb=${gb} edge=${cv} k=${ks.join()} pred=${lo} pv=${pv}`);
+          if (fit) {
+            const left = (edgeFit ??= new Map()).get(cv);
+            if (left !== undefined && !(left & fit)) { if (!page.converted && pooled) return null; offPen++; offEdge++; continue; }
+            edgeFit.set(cv, left === undefined ? fit : left & fit);
+            exact++; if (cc === anchorRel) anchorHit++;
+          } else if (darkerAt(pOff, lo, 0)) pending++;
+          else if (page.converted || (off <= 2 && !pooled)) { offPen++; if (off <= 2) offEdge++; }               // judged below, by the glyph's own colour
           else return null;
           continue;
         }
         // tol mode: a neighbour may have absorbed this pixel's composite
         // already (within-tol steal); a FAINT own-contribution proves
         // nothing either way — skip instead of predicting double ink
-        if (TOL && cv !== 255 && gb >= 255 - 2 * TOL) { skipped++; continue; }
+        if (TOL && cv !== 255 && gb >= 255 - 2 * TOL) {
+          skipped++;
+          if (isEdge[ci]) skippedEdges++;
+          continue;
+        }
         // ONE prediction from the stored true alpha (the old e-ambiguity loop
         // is gone: the lone byte collision, gb 0, predicts identically for
         // either coverage); composite pixels (canvas already inked) get double
@@ -1838,6 +2153,29 @@
       if (padExact) {
         if (!boxN && !edgeN && !foreign && !overlap) { exact += padExact; anchorHit += padAnchor; }
         else { skipped += padExact; foreign = true; }
+      }
+      // Coloured ink under a bar's edge: the edge scales the ink's colour, and
+      // the black byte times k is not what it leaves. For a glyph read through a
+      // pen on the open page those cells are no evidence, like dark edges; for a
+      // black one they refute it, as ever.
+      if (offPen) {
+        let pen = 0, open = 0;
+        for (let k = 0; k < nInk; k++) {
+          const ci = canBase + inkR[k] * bw + inkC[k];
+          if (skip[ci] || isEdge[ci]) continue;
+          open++; if (page.converted && page.converted[rowBase + inkR[k] * W + inkC[k]]) pen++;
+        }
+        if (2 * pen > open) { skipped += offPen; edgeN -= offPen; boxN += offPen; offEdge = 0; }
+        else if (offEdge < offPen || pooled) return null;
+      }
+      // A bar's edge a byte or two lighter than the letter under it leaves. On 13 of
+      // 1,000 such cells the page has that, beside a hidden link: its colour under the
+      // edge is unknown, and so is what the palette step carried over from it. A sign
+      // is read all the same if its open part, half of it and 12 pixels, is exact
+      // without one pixel over; the cells stay unexplained, and the line uncertified.
+      if (offEdge) {
+        const open = exact - (edgeN - skippedEdges - offEdge);
+        if (open < 12 || open < nInk * 0.5 || pending > 1 || foreign) return null;
       }
       const considered = nInk - skipped;
       let clipped = false, shadow = false;
@@ -1886,7 +2224,10 @@
         shadow = !leaks;
       } else if (exact < considered * 0.5 || pending > considered * 0.35) return null;
       if (accepted.has(`${g.ch}@${pi + g.phx}`)) return null;  // after the pixel work: rare
-      return { g, pi, gx, gy, exact, pending, score: exact - pending * 0.25, clipped, shadow, hidden: skipped };
+      // A clipped fit has no pending ink. Only its matches on the open page
+      // count towards identification. Edge composites still count in the score.
+      return { g, pi, gx, gy, exact, pending, offEdge, score: exact - pending * 0.25 - offEdge, clipped, shadow, hidden: skipped,
+        visible: exact - (edgeN - skippedEdges) };
     };
     // SHADOW anchors: a column-edge cell (the bar's left or right AA column)
     // whose page byte is not the bar's own — a glyph under the bar is showing
@@ -1935,6 +2276,7 @@
     let failGuard = -1;                     // right edge of the last failed blob
     let flVis = null, flGen = 0;            // flood visited map (module scratch, generation-stamped)
     const accepted = new Set();                          // "ch@pen" — never re-accept
+    let edgeLeft = 0;                                    // cells of bars' edges the glyphs over them do not explain
     let cursor = xFrom, shadowCursor = xFrom;
     let chainPenQ = null;                   // expected next pen (¼-px units) after an accept
     const mk = scratchMk;                   // chain-probe column masks, cols col-2..col+1
@@ -2058,10 +2400,9 @@
           }
       }
       // A clipped candidate is accepted only when it is the only CHARACTER
-      // in the pool that explains every visible pixel — uniqueness is the
-      // whole guard: little ink fits many glyphs and is refused as ambiguous,
-      // never guessed; a full leaked column plus its composite in the edge
-      // fits one.
+      // in the pool that explains every visible pixel. A narrow pool can
+      // leave a single candidate even on one pixel. Preserve the reading
+      // but flag that weak evidence when emitting the glyph below.
       if (!best && clipped.length) {
         const chs = new Set(clipped.map(r => r.g.ch));
         if (chs.size === 1)
@@ -2258,6 +2599,7 @@
       // value; pending pixels take the glyph-over-canvas prediction so the next
       // glyph composites against it
       const { g, pi, gx, gy } = best;
+      edgeLeft += best.offEdge;
       fcLive = false;                          // state is the set's own from here on
       for (const p of g.ink) {
         const rr = (p / g.w) | 0, cc = p % g.w;
@@ -2294,7 +2636,8 @@
         console.log(`    accept '${g.ch}' pen ${pi + g.phx} exact ${best.exact} pend ${best.pending} (anchor ${col})` +
           (best.clipped ? ` CLIPPED ${best.hidden} px under a box${best.shadow ? ', SHADOW only' : ''}` : ''));
       glyphs.push({ ch: g.ch, pen: pi + g.phx, adv: g.adv, exact: best.exact, pending: best.pending,
-        ...(g.src ? { src: g.src } : {}), ...(best.clipped ? { clip: best.hidden } : {}),
+        ...(g.src ? { src: g.src } : {}),
+        ...(best.clipped ? { clip: best.hidden, visible: best.visible, unproven: best.visible < 3 } : {}),
         ...(best.shadow ? { shadow: true } : {}) });
       accepted.add(`${g.ch}@${pi + g.phx}`);
       chainPenQ = Math.round((pi + g.phx + g.adv) * 4);  // expected next pen on the ¼-px lattice
@@ -2310,10 +2653,48 @@
     // remnant's letters are DISCONNECTED components and only the first touches
     // the box — touch chains through the previous fragment when the gap is
     // under a space width.
-    let lastFragRight = -1;
+    // The word under a bar stands on the bar's rows, and so does what is left of
+    // it. An `i` or a `.` that reaches up from the bar of the NEXT line is text,
+    // whole and in plain sight: taken for a fragment it was not counted, and
+    // `jeevacat on@gma l com` certified (2026-12-27). A remnant above or below the
+    // bar also ends AT it; a `.` with white paper between it and the bar is text.
+    // And it is the rest of a letter most of which is hidden. A blot of three
+    // open pixels or more can be asked: some letter of the pool has to fit it with
+    // more than half of its ink under the bar, and none with less. What fits
+    // nothing, or fits a sign in plain sight, was not read, and says so: a `>` with
+    // a column under the bar was passed over, and its line certified (EFTA00381241).
+    const restOfHidden = dead => {
+      const own = new Set();
+      for (const k of dead) { const i = (k & 0xffff) * W + (k >> 16); if (!mask[i]) own.add(i); }
+      if (own.size < 3) return true;
+      // (a strip one pixel thick that lies against the bar with every pixel is the
+      // bar's own border, or the rim of what it hides)
+      if ([1, -1, W, -W].some(d => [...own].every(i => mask[i + d] === 2 && !own.has(i - d)))) return true;
+      const at = [...own].reduce((a, i) => (Math.abs(page.gray[i] - 128) < Math.abs(page.gray[a] - 128) ? i : a)), ax = at % W, ay = (at - ax) / W;
+      let hiddenOne = false;
+      for (const g of cands) for (let k0 = 0; k0 < g.inkC.length; k0++) {
+        if (baseline + g.dy + g.inkR[k0] !== ay) continue;
+        const gx = ax - g.inkC[k0], gy = baseline + g.dy;
+        if (gx < 0 || gx + g.w > W || gy < 0 || gy + g.h > page.h) continue;
+        let n = 0, hidden = 0, fits = true;
+        for (let k = 0; fits && k < g.inkC.length; k++) {
+          const x = gx + g.inkC[k], y = gy + g.inkR[k], i = y * W + x;
+          if (mask[i]) { hidden++; continue; }
+          if (own.has(i)) { if (okAt(i, g.inkB[k], TOL)) n++; else fits = false; continue; }
+          const inside = x >= xFrom && x < xTo && y >= y0 && y < y1, ci = (y - y0) * bw + (x - xFrom);
+          if (inside && canvas[ci] !== 255 && !skip[ci]) continue;                       // a neighbour's ink
+          fits = okAt(i, g.inkB[k], TOL);
+        }
+        if (!fits || n < own.size) continue;
+        if (hidden <= g.inkC.length * 0.5) return false;
+        hiddenOne = true;
+      }
+      return hiddenOne;
+    };
+    let lastFragRight = -1, lastHalos = [];
     const failPix = new Map();                     // fail col -> dead pixels (x<<16|y, page coords)
     for (const r of records) {
-      let minX = Infinity, maxX = -1, touch = false;
+      let minX = Infinity, maxX = -1, minY = Infinity, maxY = -1;
       const dead = [];
       for (const k of r.comp) {
         const px = k >> 16, py = k & 0xffff;
@@ -2322,7 +2703,8 @@
         dead.push(k);
         if (px < minX) minX = px;
         if (px > maxX) maxX = px;
-        if (!touch && inHalo(px, py)) touch = true;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
       }
       if (maxX < 0) continue;                            // fully read by later tries
       // …or the rule's own after all (see opts.rules). At fail time a piece of
@@ -2340,10 +2722,22 @@
         for (const k of dead) { const py = k & 0xffff; if (py < sy0) sy0 = py; if (py > sy1) sy1 = py; }
         if (rules.some(q => sy0 >= q.y0 && sy1 < q.y1 && minX <= q.x1 + 24 && maxX >= q.x0 - 24)) continue;
       }
-      const frag = maxX - minX < 13 &&
-        (touch || (lastFragRight >= 0 && minX - lastFragRight <= 4));
-      if (frag) {
-        lastFragRight = Math.max(lastFragRight, maxX);
+      let of = maxX - minX < 13 && halos ? halos.filter(h => dead.some(k => (k >> 16) >= h[0] && (k >> 16) < h[1] && (k & 0xffff) >= h[2] && (k & 0xffff) < h[3])) : [];
+      if (!of.length && lastFragRight >= 0 && minX - lastFragRight <= 4) of = lastHalos;
+      // (halos are the bar ±3 rows, and its soft edge is one of them: a tip above
+      // the bar ends on the row before that edge)
+      // a table's line runs through the window, or from one object to the next, which
+      // no letter does; its stub beside a dark cell is that cell's, as it was
+      // (it goes on there, under an object or as ink: a remnant can be as tall as the
+      // band, and ends with it)
+      const goesOn = (from, y) => y < 0 || y >= page.h || dead.some(k => (k & 0xffff) === from && (mask[y * W + (k >> 16)] || page.gray[y * W + (k >> 16)] !== 255));
+      const through = maxX - minX < 3 && dead.length >= maxY - minY + 1 && goesOn(minY, minY - 1) && goesOn(maxY, maxY + 1);
+      // …and what hangs under the baseline from this line's own bar is the tail of
+      // a hidden letter, however long
+      if (!through) of = of.filter(h => maxY > h[2] && minY < h[3] - 1 && minY >= h[2] &&
+        (maxY < h[3] || (minY > baseline && h[2] + 3 <= baseline - 4 && h[3] - 3 > baseline - 4)));
+      if (maxX - minX < 13 && of.length && (through || restOfHidden(dead))) {
+        lastFragRight = Math.max(lastFragRight, maxX); lastHalos = of;
         if (!frags.length || r.col > frags[frags.length - 1] + 4) frags.push(r.col);
       } else if (!fails.length || r.col > fails[fails.length - 1] + 4) {
         fails.push(r.col);
@@ -2367,7 +2761,7 @@
     // could not reproduce byte-exactly? unexpl[] already carries the running
     // count (masked cells are pre-seeded to canvas=page, so they never
     // register), so the residual is just its sum — no second full-window scan.
-    let residual = 0;
+    let residual = edgeLeft;
     for (let x = 0; x < bw; x++) residual += unexpl[x];
     // A PAD HIDES NO GLYPH (2026-10-11). A lone rule's pad rows are
     // don't-care (LAWS §9), so a glyph mostly inside them that no candidate
@@ -2402,10 +2796,24 @@
     if (!pooled && page.lost && glyphs.length) {
       const last = glyphs[glyphs.length - 1];
       const gx0 = Math.max(xFrom, Math.floor(glyphs[0].pen)), gx1 = Math.min(xTo, Math.ceil(last.pen + last.adv));
-      let lostInk = 0;
-      // (not under an object: a bar's own edge column can carry a tint)
-      for (let y = cTop; y < cBot; y++) for (let x = gx0; x < gx1; x++) if (page.lost[y * W + x] && !mask[y * W + x]) lostInk++;
-      if (lostInk >= 4) residual += lostInk;
+      // …and right beside the line: `A. Kellerhals` certified without its dark blue
+      // `Erika`, and lines with an emoji at the end without it (2026-12-28). On the
+      // letters' own rows, up to 30 px from the first and the last; what is taller than
+      // a line (2) is not the line's. Three pixels are enough there: the arm of a `+`
+      // before a bar. A small sign (3) in the line counts on those rows only: the `:` of
+      // a `mailto:` that a bar cuts, not the tail of a `g` hidden under the bar.
+      // (Nothing under an object: a bar's own edge column can carry a tint.)
+      const end = Math.ceil(last.pen + last.adv);
+      let inside = 0, beside = 0, small = 0;
+      for (let y = cTop; y < cBot; y++) {
+        const own = y >= baseline - 10 && y < baseline;
+        for (let x = own ? Math.max(0, gx0 - 30) : gx0, to = own ? Math.min(W, end + 30) : gx1; x < to; x++) {
+          const v = page.lost[y * W + x];
+          if (!v || mask[y * W + x]) continue;
+          if (x < gx0 || x >= gx1) { if (v !== 2) beside++; } else if (v !== 3) inside++; else if (own) small++;
+        }
+      }
+      for (const [n, least] of [[inside, 4], [beside, 3], [small, 3]]) if (n >= least) residual += n;
     }
     return { glyphs, fails, frags, failPix, colourFails, residual, canvas, y0, y1, xFrom, xTo };
   }
@@ -2464,6 +2872,281 @@
   function probeBaseline0(page, mask, set, phy, baseline, x0, x1, TOL, quant, bandTop, explained, bandBot, opts = null) {
     const line = scanLine(page, mask, set, phy, baseline, x0, Math.min(x1, x0 + 160), 4, 2, TOL, quant, null, bandTop, explained, bandBot, opts);
     return line.glyphs.reduce((s, g) => s + g.exact, 0) - line.fails.length * 20;
+  }
+
+  // ---- the producer's palette step, forwards (docs/LAWS.md §4, "The palette step is libimagequant") ----
+  // A palette page is not each ideal pixel at its nearest entry. The producer
+  // reduced it with libimagequant (the library in pngquant): colours are
+  // compared in a gamma space, and what an entry misses a pixel by is passed on
+  // to its neighbours, row by row in zig-zag — but only where it is noticeable,
+  // and the less the busier the picture is there. Black text has entries for
+  // nearly every gray, misses by one at most, and passes nothing on. A pen's
+  // ramp has entries 3 to 5 apart, misses by two, and now and then a pixel is
+  // one entry off: white paper beside an i-dot stored as 254,254,254.
+  //
+  // This redraws rows of a page through that step, from ideal colours. Written
+  // from the published method; every constant is checked against pages
+  // (601 prints of one e-mail footer, 598 reproduced to the last pixel).
+  const LIQ_POWER = 0.5499 / 0.45455, LIQ_NOTICEABLE = 2 / 65536, LIQ_LEVEL = 15 / 16;
+  const liqLut = Float64Array.from({ length: 256 }, (_, v) => Math.fround(Math.pow(v / 255, LIQ_POWER)));
+
+  // the page's palette, read off its own pixels: null when it is no palette page
+  function pagePalette(page) {
+    if (page._palette !== undefined) return page._palette;
+    const { w, h } = page, n = w * h, rgb = page.rgb ?? null, gray = page.gray;
+    if (!rgb && page.converted) return (page._palette = null);   // coloured ink, and its colours not at hand
+    const index = new Uint8Array(n), known = new Map(), colours = [];
+    let last = -1, lastI = 0;
+    for (let i = 0; i < n; i++) {
+      const c = rgb ? rgb[3 * i] << 16 | rgb[3 * i + 1] << 8 | rgb[3 * i + 2] : gray[i] * 0x010101;
+      if (c !== last) {
+        let k = known.get(c);
+        if (k === undefined) {
+          if (colours.length === 256) return (page._palette = null);
+          known.set(c, k = colours.length); colours.push(c);
+        }
+        last = c; lastI = k;
+      }
+      index[i] = lastI;
+    }
+    if (!known.has(0xffffff)) return (page._palette = null);
+    const f = new Float64Array(3 * colours.length);
+    colours.forEach((c, k) => { f[3 * k] = liqLut[c >> 16]; f[3 * k + 1] = liqLut[c >> 8 & 255]; f[3 * k + 2] = liqLut[c & 255]; });
+    const nearest = (r, g, b) => {
+      let best = 0, bd = Infinity;
+      for (let k = 0; k < f.length; k += 3) {
+        const x = f[k] - r, y = f[k + 1] - g, z = f[k + 2] - b, d = x * x + y * y + z * z;
+        if (d < bd) { bd = d; best = k; }
+      }
+      return best / 3;
+    };
+    return (page._palette = { index, colours, f, nearest, plain: known });
+  }
+
+  // ideal: Int32Array of 0xrrggbb, W wide, whose first row is the page's row
+  // y0 (the zig-zag runs left to right on even rows of the page). Returns the
+  // palette index of every pixel. Give it a dozen rows more than are wanted:
+  // the contrast map looks that far.
+  function producerPalette(palette, ideal, W, y0) {
+    const N = ideal.length, H = N / W, { f, nearest, plain } = palette, first = new Uint8Array(N);
+    let lastC = -1, lastK = 0;
+    for (let i = 0; i < N; i++) {
+      const c = ideal[i];
+      if (c !== lastC) {
+        let k = plain.get(c);
+        if (k === undefined) plain.set(c, k = nearest(liqLut[c >> 16], liqLut[c >> 8 & 255], liqLut[c & 255]));
+        lastC = c; lastK = k;
+      }
+      first[i] = lastK;
+    }
+    // How strongly a pixel takes an error over: little at edges and in noise,
+    // more in a long run of one entry. Asked of a few pixels in a hundred, so
+    // each step of the map is worked out where it is asked for, and kept.
+    const keep = () => new Int16Array(N).fill(-1);
+    const rawEdge = keep(), rawNoise = keep();
+    const contrast = i => {
+      const x = i % W, l = x ? i - 1 : i, r = x < W - 1 ? i + 1 : i, u = i >= W ? i - W : i, d = i + W < N ? i + W : i;
+      let across = 0, down = 0;
+      for (let s = 16; s >= 0; s -= 8) {
+        const v = 2 * liqLut[ideal[i] >> s & 255];
+        across = Math.max(across, Math.abs(liqLut[ideal[l] >> s & 255] + liqLut[ideal[r] >> s & 255] - v));
+        down = Math.max(down, Math.abs(liqLut[ideal[u] >> s & 255] + liqLut[ideal[d] >> s & 255] - v));
+      }
+      const edge = Math.max(across, down);
+      let z = 1 - Math.max(edge - Math.abs(across - down) * 0.5, Math.min(across, down));
+      z *= z; z *= z;
+      rawNoise[i] = Math.min(255, 85 + z * 171); rawEdge[i] = Math.max(0, Math.min(255, 255 - edge * 256));
+    };
+    const edge0 = i => { if (rawEdge[i] < 0) contrast(i); return rawEdge[i]; };
+    const noise0 = i => { if (rawNoise[i] < 0) contrast(i); return rawNoise[i]; };
+    const five = (below, pick) => {                    // the most or the least of a pixel and its four neighbours
+      const a = keep();
+      return i => {
+        if (a[i] >= 0) return a[i];
+        const x = i % W;
+        return (a[i] = pick(below(i), below(x ? i - 1 : i), below(x < W - 1 ? i + 1 : i), below(i >= W ? i - W : i), below(i + W < N ? i + W : i)));
+      };
+    };
+    const grow = below => five(below, Math.max), shrink = below => five(below, Math.min);
+    const blur = (below, down) => {
+      const a = keep();
+      return i => {
+        if (a[i] >= 0) return a[i];
+        const x = i % W, y = (i - x) / W;
+        let s = 0;
+        for (let k = -3; k < 3; k++) s += down ? below(Math.max(0, Math.min(H - 1, y + k)) * W + x) : below(y * W + Math.max(0, Math.min(W - 1, x + k)));
+        a[i] = s / 6;
+        return a[i];
+      };
+    };
+    const noise = shrink(shrink(shrink(grow(blur(blur(grow(grow(noise0)), false), true))))), edges = grow(shrink(edge0));
+    // a run's first pixel is weighed with the run before it: the library
+    // counts one too far, and so do the pages
+    const rows = [];
+    const inRun = i => {
+      const x = i % W, y = (i - x) / W, o = i - x;
+      if (rows[y]) return rows[y][x];
+      const weight = rows[y] = new Float64Array(W);
+      for (let to = 1, from = 0, entry = first[o]; to < W; to++) {
+        if (first[o + to] === entry && to < W - 1) continue;
+        let n = 10 * (to - from);
+        for (let k = from; k < to; k++) n += (o && first[o - W + k] === entry ? 15 : 0) + (o + W < N && first[o + W + k] === entry ? 15 : 0);
+        for (; from <= to; from++) weight[from] = 1 - 20 / (20 + n);
+        entry = first[o + to];
+      }
+      return weight[x];
+    };
+    const level = i => Math.trunc((Math.min(edges(i), noise(i)) + 128) * (255 / 383) * inRun(i)) / 255 * LIQ_LEVEL;
+
+    // the errors, zig-zag: 7/16 ahead, 3, 5 and 1/16 in the next row
+    const out = new Uint8Array(N);
+    let here = new Float64Array(3 * (W + 2)), next = new Float64Array(3 * (W + 2));
+    for (let y = 0; y < H; y++) {
+      next.fill(0);
+      const back = (y0 + y) & 1, step = back ? -3 : 3;
+      for (let k = 0; k < W; k++) {
+        const x = back ? W - 1 - k : k, i = y * W + x, e = 3 * (x + 1), c = ideal[i];
+        let r = liqLut[c >> 16], g = liqLut[c >> 8 & 255], b = liqLut[c & 255], q = first[i];
+        const hr = here[e], hg = here[e + 1], hb = here[e + 2], h2 = hr * hr + hg * hg + hb * hb;
+        if (h2 * LIQ_LEVEL * LIQ_LEVEL >= LIQ_NOTICEABLE) {       // else no level makes it noticeable
+          const s = level(i);
+          if (h2 * s * s >= LIQ_NOTICEABLE) { r += hr * s; g += hg * s; b += hb * s; q = nearest(r, g, b); }
+        }
+        out[i] = q;
+        const dr = r - f[3 * q], dg = g - f[3 * q + 1], db = b - f[3 * q + 2];
+        if (dr === 0 && dg === 0 && db === 0) continue;
+        const a = e + step, z = e - step;
+        here[a] += dr * 7 / 16; here[a + 1] += dg * 7 / 16; here[a + 2] += db * 7 / 16;
+        next[z] += dr * 3 / 16; next[z + 1] += dg * 3 / 16; next[z + 2] += db * 3 / 16;
+        next[e] += dr * 5 / 16; next[e + 1] += dg * 5 / 16; next[e + 2] += db * 5 / 16;
+        next[a] += dr / 16; next[a + 1] += dg / 16; next[a + 2] += db / 16;
+      }
+      [here, next] = [next, here];
+    }
+    return out;
+  }
+
+  // the raster a read glyph was accepted with
+  function rasterOf(set, phy, q) {
+    const all = (set._byKey ??= new Map());
+    let m = all.get(phy);
+    if (!m) {
+      all.set(phy, m = new Map());
+      for (const g of set.byPhy.get(phy) ?? []) { const k = `${g.ch}@${g.phx}@${g.src ?? ''}`; if (!m.has(k)) m.set(k, g); }
+    }
+    return m.get(`${q.ch}@${q.pen - Math.floor(q.pen)}@${q.src ?? ''}`) ?? null;
+  }
+
+  // The rows of line L drawn from its glyphs, in their pens' colours, over what
+  // the page shows elsewhere; and the pixels whose colour the reader could not
+  // accept but the palette step gives exactly. Returns null, or
+  // { proven: Map(pixel -> the black-ink byte that belongs there), open: how many
+  // pixels neither accepts } over the rows this line answers for.
+  function redrawLine(page, mask, explained, L, set, phy, baseline, yFrom, yTo, quant) {
+    const palette = pagePalette(page);
+    if (!palette) return null;
+    const W = page.w, y0 = Math.max(0, L.y0 - 12), y1 = Math.min(page.h, L.y1 + 12), at = y0 * W;
+    const ideal = new Int32Array((y1 - y0) * W), ink = new Uint8Array(ideal.length).fill(255);
+    for (let i = 0; i < ideal.length; i++) ideal[i] = palette.colours[palette.index[at + i]];
+    const own = i => !mask[i] && !explained[i];
+    // a bar's soft edge over a letter: the bar was drawn last, and what is left of
+    // the letter's colour went through the palette like everything else
+    const edgeOf = mask._edge ? i => (mask[i] === 2 && !explained[i] && mask._edge[i] >= 160 ? mask._edge[i] : 0) : () => 0, edged = new Map();
+    for (let y = L.y0; y < L.y1; y++) for (let x = L.xFrom; x < L.xTo; x++) if (own(y * W + x)) ideal[y * W + x - at] = 0xffffff;
+    const pens = page.pens ?? [], penAt = page.penAt ?? null;
+    for (const q of L.glyphs) {
+      const pi = Math.floor(q.pen), g = rasterOf(set, phy, q);
+      if (!g) return null;
+      const gx = pi + g.dx, gy = baseline + g.dy, votes = new Map();
+      if (penAt) for (let k = 0; k < g.inkC.length; k++) {
+        const i = (gy + g.inkR[k]) * W + gx + g.inkC[k];
+        if (g.inkB[k] < 160 && i >= 0 && i < penAt.length) votes.set(penAt[i], (votes.get(penAt[i]) ?? 0) + 1);
+      }
+      const pen = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0, C = pen ? pens[pen - 1] : [0, 0, 0];
+      for (let k = 0; k < g.inkC.length; k++) {
+        const x = gx + g.inkC[k], y = gy + g.inkR[k];
+        if (x < 0 || x >= W || y < y0 || y >= y1) continue;
+        if (!own(y * W + x)) {
+          const v = edgeOf(y * W + x);
+          if (!v) continue;
+          if (!edged.has(y * W + x)) { edged.set(y * W + x, v); ideal[y * W + x - at] = 0xffffff; }
+        }
+        const i = y * W + x - at, a = g.inkA[k], e = a + (a >> 7), c = ideal[i];
+        const mix = (d, s) => ((s - d) * e + (d << 8)) >> 8;
+        ideal[i] = mix(c >> 16, C[0]) << 16 | mix(c >> 8 & 255, C[1]) << 8 | mix(c & 255, C[2]);
+        ink[i] = (ink[i] * (256 - e)) >> 8;
+      }
+    }
+    for (const [p, v] of edged) {
+      const i = p - at, c = ideal[i], ks = edgeKs(quant, v), k = ks.find(k => (255 * k) >> 8 === v) ?? ks[0];
+      ideal[i] = ((c >> 16) * k) >> 8 << 16 | ((c >> 8 & 255) * k) >> 8 << 8 | ((c & 255) * k) >> 8;
+      ink[i] = (ink[i] * k) >> 8;
+    }
+    const out = producerPalette(palette, ideal, W, y0), ok = acceptor(page, quant).ok, proven = new Map();
+    let open = 0;
+    for (let y = Math.max(L.y0, yFrom); y < Math.min(L.y1, yTo); y++) for (let x = L.xFrom; x < L.xTo; x++) {
+      const i = y * W + x;
+      if (!(own(i) || edged.has(i)) || ok(i, ink[i - at], 0)) continue;
+      if (out[i - at] === palette.index[i]) proven.set(i, ink[i - at]); else open++;
+    }
+    return { proven, open };
+  }
+
+  // A line the strict scan left open on a palette page. Its glyphs, or those a
+  // looser scan proposes, are redrawn through the palette step; pixels that come
+  // out exactly as the page has them may take their ideal byte, and the STRICT
+  // scan reads the line again. What it returns stands only if it leaves less
+  // open and its own redrawing still gives every pixel it leaned on. A proposal
+  // certifies nothing, and a line that was clean never comes here.
+  function settleLine(page, mask, explained, L, set, phy, baseline, yFrom, yTo, quant, rescan) {
+    if (L.fails.length > 6 || !L.glyphs.length || !pagePalette(page)) return null;
+    // (the producer with the linear law has another palette step)
+    if (L.glyphs.some(q => { const g = rasterOf(set, phy, q); return !g || (g.lin ?? set.linear); })) return null;
+    const redraw = P => redrawLine(page, mask, explained, P, set, phy, baseline, yFrom, yTo, quant);
+    // For a proposal, a pixel all but white is paper: moved ones often stand in
+    // front of a letter, where the scan would stumble over them and take the
+    // letter's first columns for a blot.
+    const paler = tol => {
+      const gray = page.gray.slice(), converted = page.converted ? page.converted.slice() : null;
+      for (let i = L.y0 * page.w; i < L.y1 * page.w; i++) if (gray[i] >= 255 - tol) { gray[i] = 255; if (converted) converted[i] = 0; }
+      return { ...page, gray, converted };
+    };
+    // One look; more only where it finds a moved pixel. (On 200 documents the
+    // others settled 3 of some 1,700 lines where a first look had found none.)
+    // A line with every letter needs no proposal.
+    const proposals = L.fails.length ? [() => rescan(paler(2), 2), () => rescan(paler(1), 1), () => rescan(page, 1), () => rescan(page, 2)] : [() => L];
+    let best = null;
+    for (const propose of proposals) {
+      const r = redraw(propose());
+      if (!r || (propose === proposals[0] && !r.proven.size)) return null;
+      if (!r.proven.size) continue;
+      const n = page.w * page.h, q = quant ? v => quant[v] : v => v;
+      const converted = page.converted ? page.converted.slice() : new Uint8Array(n);
+      const bandLo = page.bandLo ? page.bandLo.slice() : new Uint8Array(n), bandHi = page.bandHi ? page.bandHi.slice() : new Uint8Array(n);
+      for (const [i, v] of r.proven) {
+        let lo = v, hi = v;
+        if (converted[i]) { lo = Math.min(v, bandLo[i]); hi = Math.max(v, bandHi[i]); }
+        else for (let p = 0; p < 256; p++) if (q(p) === page.gray[i]) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
+        converted[i] = 1; bandLo[i] = lo; bandHi[i] = hi;
+      }
+      const S = rescan({ ...page, converted, bandLo, bandHi }, 0);
+      const was = best ?? L;
+      if (S.fails.length > was.fails.length || (S.fails.length === was.fails.length && S.residual >= was.residual)) continue;
+      const whole = !S.fails.length && !S.residual;
+      // Short of the whole line it may only fill gaps: every letter stays where
+      // it was and no more ink is left over. Fewer □ alone is no gain: a few
+      // signs that happen to fit can swallow a word a wrong face cannot read.
+      if (!whole) {
+        const have = new Set(S.glyphs.map(g => `${g.ch}@${g.pen}`));
+        if (S.residual > was.residual || !was.glyphs.every(g => have.has(`${g.ch}@${g.pen}`))) continue;
+      }
+      const again = redraw(S);
+      if (!again || [...r.proven.keys()].some(i => !again.proven.has(i))) continue;
+      S.dithered = r.proven.size;                      // reported: so many pixels rest on the redrawing
+      best = S;
+      if (whole) break;
+    }
+    return best;
   }
 
   // ---- spaces from measured gaps ----
@@ -2557,7 +3240,10 @@
       .map(o => [o.x0 - 2, o.x1 + 2, o.y0 - 3, o.y1 + 3]);
     // rules whose broken-off pieces the scan may absorb (scanLine opts.rules):
     // rules that are not a box's thin slice
-    const scanOpts = { rules: objects.filter(o => o.type === 'rule' && !isBoxSlice(o)), shadow: !!opts?.shadow };
+    // (a slice touches its box; a link's underline with paper between it and the
+    // next line's bar does not, and its pieces between two descenders are its own)
+    const touchesBox = o => objects.some(b => b.type === 'box' && o.y1 >= b.y0 && o.y0 <= b.y1 && Math.min(o.x1, b.x1) > Math.max(o.x0, b.x0));
+    const scanOpts = { rules: objects.filter(o => o.type === 'rule' && !touchesBox(o)), shadow: !!opts?.shadow };
     const bands = det.bands;
     const lines = [];
     // ink already explained by an earlier line's scan window: a line without
@@ -2899,8 +3585,18 @@
           }
         }
       }
+      // Where the ink of a line ends at a bar the window goes on under it, by the
+      // width of a letter: a `p` with its stem in sight did not fit into it, and was
+      // no candidate (EFTA00393815). As far as there is white paper above and below.
+      let xl = Math.max(0, x0 - 2), xr = Math.min(page.w, x1 + 4);
+      if (halos.length) {
+        const wT = Math.max(0, pick.yb - pick.set.maxAsc), wB = Math.min(page.h, pick.yb + pick.set.maxDesc);
+        const under = x => { let bar = false; for (let y = wT; y < wB; y++) { const i = y * page.w + x; if (mask[i] === 2) bar = true; else if (page.gray[i] !== 255 && !mask[i]) return false; } return bar; };
+        for (let n = 0; n < 24 && xr < page.w && under(xr); n++) xr++;
+        for (let n = 0; n < 24 && xl > 0 && under(xl - 1); n++) xl--;
+      }
       let L = scanLine(page, mask, pick.set, pick.phy, pick.yb,
-        Math.max(0, x0 - 2), Math.min(page.w, x1 + 4), Infinity, Infinity, tol, quant, halos, top, explained, clampBot, scanOpts);
+        xl, xr, Infinity, Infinity, tol, quant, halos, top, explained, clampBot, scanOpts);
       // CAPITALS SIDE BY SIDE ARE NOT A RULE. The flat tops of T, E, F, Z,
       // 5 and 7 standing next to each other ("+7Tf7TFR" in a line of base64)
       // join into one 40-px dark run on the CAP LINE, and detectObjects
@@ -2917,7 +3613,7 @@
       if (capRules.length) {
         const m2 = unmaskRules(mask, capRules, page);
         const L2 = scanLine(page, m2, pick.set, pick.phy, pick.yb,
-          Math.max(0, x0 - 2), Math.min(page.w, x1 + 4), Infinity, Infinity, tol, quant, halos, top, explained, clampBot,
+          xl, xr, Infinity, Infinity, tol, quant, halos, top, explained, clampBot,
           { ...scanOpts, rules: scanOpts.rules.filter(r => !capRules.includes(r)) });
         if (L2.glyphs.length && L2.fails.length <= L.fails.length && L2.glyphs.length >= L.glyphs.length) {
           L = L2;
@@ -2930,6 +3626,9 @@
       // reads zero glyphs in its own narrow span; the explained-by-below filter
       // must get the chance to drop it once the real line reads the ink).
       if (!L.glyphs.length) { pushUnread(); continue; }
+      if (!tol && (L.fails.length || L.residual))
+        L = settleLine(page, mask, explained, L, pick.set, pick.phy, pick.yb, top, clampBot ?? page.h, quant,
+          (pg, t) => scanLine(pg, mask, pick.set, pick.phy, pick.yb, L.xFrom, L.xTo, Infinity, Infinity, t, quant, halos, top, explained, clampBot, scanOpts)) ?? L;
       // A BELOW-band pick whose explained ink lies mostly BELOW the band is
       // the same phantom wearing glyphs: an 'i'-dot band pins the line below
       // through the window and reads that line's 'i'. Real below-band picks
@@ -2964,11 +3663,39 @@
       // span — text under the bar is deliberately not transcribed, so glyph
       // fragments and □s inside it are noise, not content (underlines sit
       // below the baseline and don't match)
+      // It has to run THROUGH ink, some column of it dark above and below. A table
+      // border under the dates of the next column (their baseline 9 rows higher)
+      // struck them out, and the row lost `12/19/2013 $0 $21,150` without a □
+      // (EFTA00173953 p25).
+      // And it is ONE stroke: its own byte is the lightest in its row, wherever no
+      // letter crosses it. The tops of bold or narrow letters join to a dark run of
+      // 40 px too, but with the lighter seams between them (at most 15 % of the
+      // row at its light end, a drawn line 43 % and more: 57 such rules in 32
+      // documents); a word went that way with not a □ (EFTA01252255).
+      const drawn = ob => {
+        for (let y = ob.y0; y < ob.y1; y++) {
+          const v = page.gray.slice(y * page.w + ob.x0, y * page.w + ob.x1).sort(), light = v[Math.floor(0.95 * (v.length - 1))];
+          if (v.filter(g => Math.abs(g - light) <= 8).length >= 0.3 * v.length) return true;
+        }
+        return false;
+      };
+      const through = ob => {
+        if (!drawn(ob)) return false;
+        if (ob.y0 < 2 || ob.y1 + 1 >= page.h) return true;
+        let open = false;
+        for (let x = ob.x0; x < ob.x1; x++) {
+          const a = (ob.y0 - 2) * page.w + x, b = (ob.y1 + 1) * page.w + x;
+          if (mask[a] === 1 || mask[a] === 2 || mask[b] === 1 || mask[b] === 2) continue;   // another object's cell says nothing
+          open = true;
+          if (page.gray[a] < 255 && page.gray[b] < 255) return true;
+        }
+        return !open;
+      };
       const strikes = lineObjects.filter(ob => ob.type === 'rule' &&
         ob.y0 >= pick.yb - 10 && ob.y1 <= pick.yb - 2 &&
         // a thin top/bottom edge segment of a redaction box is not a strike
         !objects.some(b => b.type === 'box' && ob.y1 >= b.y0 - 2 && ob.y0 <= b.y1 + 2 &&
-          Math.min(ob.x1, b.x1) > Math.max(ob.x0, b.x0)));
+          Math.min(ob.x1, b.x1) > Math.max(ob.x0, b.x0)) && through(ob));
       if (strikes.length) {
         L.glyphs = L.glyphs.filter(g => !strikes.some(sb => g.pen < sb.x1 + 2 && g.pen + g.adv > sb.x0 - 1));
         L.fails = L.fails.filter(c => !strikes.some(sb => c >= sb.x0 - 4 && c < sb.x1 + 4));
@@ -2989,7 +3716,8 @@
       // 1, up to maxDesc higher), every set and phase, and read as a line of
       // its own when a probe reads and the scan over the run leaves fewer □
       // than the run had. A run nothing reads keeps its □ and costs a few
-      // probes. Runs touching a redaction halo are the box's own (fragments).
+      // probes. One blot touching a redaction halo is no cell; more of them can be:
+      // `███> Gia ███` beside a label on another row (EFTA01219078).
       // ONE glyph is not a cell — measured, not assumed: letting a lone
       // glyph-sized fail qualify read the memo's count columns (p24 49 □ →
       // 17) and cost the 300-document A/B two documents twice over (with
@@ -3010,7 +3738,7 @@
         }
         for (const r of runs) {
           if (r.n < 2 && r.x1 - r.x0 + 1 < 14) continue;
-          if (halos.some(hl => r.x1 >= hl[0] && r.x0 < hl[1] && r.y1 >= hl[2] && r.y0 < hl[3])) continue;
+          if (r.n < 2 && halos.some(hl => r.x1 >= hl[0] && r.x0 < hl[1] && r.y1 >= hl[2] && r.y0 < hl[3])) continue;
           // a cell stands beside the line's own glyphs, never among them: a
           // run inside the read text (a missing dot, an underline sliver, the
           // regular words of a line a BOLD-only rung read the label of) is
@@ -3162,7 +3890,12 @@
   // channel (JPEG jitter) — measured bimodal: 0.87–1.0 on every text
   // component of three documents, 0.15 on the DOJ seal — and is converted
   // with that pen; anything else is whitened.
-  function colourInk(w, h, rgb, stride, indexed = false) {
+  //
+  // pictures: missingPictures' icons, taken off before a colour is looked at. A
+  // blue letter that touches the icon is one blob with it, no pen explains the
+  // blob, and the letter went with it: `Build.com` read `uild.com`, certified
+  // (EFTA00434221). Their colours still count as entries of the page's palette.
+  function colourInk(w, h, rgb, stride, indexed = false, pictures = null) {
     const N = w * h;
     const gray = new Uint8Array(N), spread = new Uint8Array(N), converted = new Uint8Array(N);
     let anyCol = false;
@@ -3174,6 +3907,8 @@
       gray[i] = Math.round((r + g + b) / 3);           // neutral / jittered: back to gray
       if (spread[i] >= 4) anyCol = true;
     }
+    const icon = pictures?.length ? new Uint8Array(N) : null;
+    if (icon) for (const { x, y } of pictures) for (let r = y; r < y + 16; r++) { icon.fill(1, r * w + x, r * w + x + 16); gray.fill(255, r * w + x, r * w + x + 16); }
     if (!anyCol) return { gray, converted, convertedN: 0, removed: 0, pens: [], bandLo: null, bandHi: null };
     const pred = (C, e) => (65280 - (255 - C) * e) >> 8;
     // coverage that best reproduces (r,g,b) under pen C: [e, max channel error]
@@ -3193,7 +3928,7 @@
     };
     const hist = new Map();                            // fully covered saturated colours
     for (let i = 0, o = 0; i < N; i++, o += stride)
-      if (spread[i] >= 32 && 255 - gray[i] >= 128) {
+      if (spread[i] >= 32 && 255 - gray[i] >= 128) {              // (an icon's cells are white here)
         const k = (rgb[o] << 16) | (rgb[o + 1] << 8) | rgb[o + 2];
         hist.set(k, (hist.get(k) || 0) + 1);
       }
@@ -3241,12 +3976,12 @@
     const penOf = new Map();                           // converted pixel -> the pen that explained it
     const orphans = [];                                // tiny whitened components, revisited below
     const lostCores = [];                              // whitened components with a text's dark core
-    const graphics = [];
+    const graphics = [], wide = new Set();             // …and the big whitened components
     let removed = 0, convertedN = 0;
     const whitened = new Uint8Array(w * h);      // colour no pen explained (a graphic's) — detectObjects reads it
     const stack = [];
     for (let s0 = 0; s0 < N; s0++) {
-      if (spread[s0] < 4 || comp[s0] >= 0) continue;
+      if (spread[s0] < 4 || comp[s0] >= 0 || (icon !== null && icon[s0] === 1)) continue;
       if (tinted && tinted.has((rgb[s0 * stride] << 16) | (rgb[s0 * stride + 1] << 8) | rgb[s0 * stride + 2])) continue;
       const members = [];
       comp[s0] = s0; stack.push(s0);
@@ -3257,7 +3992,7 @@
           const nx = x + dx, ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
           const k = ny * w + nx;
-          if (comp[k] < 0 && spread[k] >= 1) { comp[k] = s0; stack.push(k); }
+          if (comp[k] < 0 && spread[k] >= 1 && (icon === null || icon[k] === 0)) { comp[k] = s0; stack.push(k); }
         }
       }
       // the one pen that explains this component — judged on its DARK pixels
@@ -3285,6 +4020,7 @@
         }
       } else {
         for (const i of members) { gray[i] = 255; removed++; whitened[i] = 1; }
+        if (members.length >= 1024) wide.add(s0);
         // A dense, connected area of many colours that no single pen
         // explains can leave neutral flecks inside its perimeter. Keep
         // its extent for detectObjects, without erasing any other pixels.
@@ -3301,7 +4037,9 @@
               members.length * 3 >= (x1 - x0 + 1) * (y1 - y0 + 1))
             graphics.push({ x0, x1, y0, y1 });
         }
-        if (core.length >= 4) lostCores.push(core);
+        // (three count unless they lie in one straight strip, which is what a bar
+        // leaves of a letter under it: the `:` of `mailto:` cut by a bar)
+        if (core.length >= 4 || (core.length === 3 && !core.every(i => ((i / w) | 0) === ((core[0] / w) | 0)) && !core.every(i => i % w === core[0] % w))) lostCores.push(core);
         // …unless it is a DOT. The dark-core rule above needs four dark
         // pixels, and the dot of an 'i', a period or a colon has one or two:
         // on a blue link they were whitened while the word around them was
@@ -3310,14 +4048,24 @@
         // detectObjects' dust rule makes ("an ellipsis dot 10px from the word
         // but 4px from its sibling dot is text") — so it is revisited below
         // with the pen of the ink next to it, and still has to fit that pen.
-        if (members.length <= 12) orphans.push(members);
+        // …and an `=`'s lower bar, 18 to 20 pixels of which none is dark enough
+        // for a core (164 in a blue pen): it was wiped off the page, and the
+        // upper bar alone is no letter. It has to have real ink, so that the
+        // halo of a compressed page stays out.
+        if (members.length <= 12 || (members.length <= 24 && members.some(i => rgb[i * stride] <= 200 || rgb[i * stride + 1] <= 200 || rgb[i * stride + 2] <= 200))) orphans.push(members);
       }
     }
+    // A sign between two spaces is further off: the hyphen of `arrive - about`, the
+    // colon of `PHONE :` went from certified lines (2026-12-28). With a dark pixel
+    // to fit the pen by, look 12 px along the rows.
+    const orphanFits = (C, members) => members.every(i => { const o = i * stride; return fitE(C, rgb[o], rgb[o + 1], rgb[o + 2])[1] <= 1; });
     for (const members of orphans) {
       let pi = -1;                                     // the pen of the nearest converted ink
-      for (const i of members) {
+      const far = members.some(i => gray[i] === 255 && (rgb[i * stride] + rgb[i * stride + 1] + rgb[i * stride + 2]) / 3 <= 191) ? 12 : 3;
+      for (const reach of far > 3 ? [3, far] : [3]) for (const i of members) {
+        if (pi >= 0) break;
         const x = i % w, y = (i / w) | 0;
-        for (let dy = -3; dy <= 3 && pi < 0; dy++) for (let dx = -3; dx <= 3; dx++) {
+        for (let dy = -3; dy <= 3 && pi < 0; dy++) for (let dx = -reach; dx <= reach; dx++) {
           const nx = x + dx, ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
           const k = ny * w + nx;
@@ -3327,9 +4075,7 @@
       }
       if (pi < 0) continue;
       const C = pens[pi].C;
-      let fits = true;
-      for (const i of members) { const o = i * stride; if (fitE(C, rgb[o], rgb[o + 1], rgb[o + 2])[1] > 1) { fits = false; break; } }
-      if (!fits) continue;
+      if (!orphanFits(C, members)) continue;
       for (const i of members) {
         const o = i * stride;
         gray[i] = (255 * (256 - fitE(C, rgb[o], rgb[o + 1], rgb[o + 2])[0])) >> 8;
@@ -3337,13 +4083,51 @@
         penOf.set(i, pi);
       }
     }
+    // BLACK WITH A TINT is a bar's body over coloured text (0,0,4 in the row
+    // where a bar covers a link by 98 %): beside three black neutral pixels it
+    // stays the black it is. Wiped to white it cut the row off its bar.
+    if (removed) {
+      const back = [];
+      for (let i = 0; i < N; i++) {
+        if (!whitened[i] || converted[i]) continue;
+        const o = i * stride, x = i % w;
+        // NO COLOUR OF ITS OWN: spread under 4 is a gray's entry in the palette.
+        // Beside neutral ink it is that ink's: 248,248,249 for the 248 in the tip of
+        // a `<` is no part of the blue that shows through the bar next to it, only
+        // the flood went on into it. Wiped, it refuted the sign (EFTA00670498).
+        if (spread[i] < 4 && !wide.has(comp[i])) {
+          let kept = false;
+          for (let dy = -1; dy <= 1 && !kept; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const j = i + dy * w + dx;
+            if (x + dx >= 0 && x + dx < w && j >= 0 && j < N && !spread[j] && gray[j] > 0 && gray[j] < 255) { kept = true; break; }
+          }
+          if (kept) { back.push(i); continue; }
+        }
+        if (rgb[o] > 40 || rgb[o + 1] > 40 || rgb[o + 2] > 40) continue;
+        let black = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const j = i + dy * w + dx;
+          if (x + dx >= 0 && x + dx < w && j >= 0 && j < N && !whitened[j] && !converted[j] && gray[j] <= 40) black++;
+        }
+        if (black >= 3) back.push(i);
+      }
+      for (const i of back) { const o = i * stride; gray[i] = Math.round((rgb[o] + rgb[o + 1] + rgb[o + 2]) / 3); whitened[i] = 0; removed--; }
+    }
     // LOST INK (2026-10-11): a whitened component with a text's dark core
     // (four pixels or more) is colour no pen explains — a word in a colour
     // too rare to be a pen, a thin link whose pen never shows fully covered.
     // Whitened, it left its line certified without it; scanLine counts the
     // core between a line's glyphs as residual (page.lost).
+    // …as 2 if it is 30 px tall or more: a logo, a frame, a coloured quote bar. That
+    // is no letter and no emoji of the line it stands beside. As 3 if it is only three
+    // pixels round a corner: a dot, or the tail of a letter hidden under a bar.
     let lost = null;
-    for (const core of lostCores) for (const i of core) if (!converted[i]) (lost ??= new Uint8Array(N))[i] = 1;
+    for (const core of lostCores) {
+      let top = h, bot = 0;
+      for (const i of core) { const y = (i / w) | 0; if (y < top) top = y; if (y > bot) bot = y; }
+      const as = bot - top + 1 >= 30 ? 2 : core.length === 3 ? 3 : 1;
+      for (const i of core) if (!converted[i] && gray[i] === 255) (lost ??= new Uint8Array(N))[i] = as;
+    }
     // ---- the acceptance band (see the header) ----
     let bandLo = null, bandHi = null;
     if (convertedN) {
@@ -3410,7 +4194,9 @@
         }
       }
     }
-    return { gray, converted, convertedN, removed, bandLo, bandHi, whitened, lost, graphics,
+    let penAt = null;                                  // the pen each converted pixel was read through, 1 up; 0 = none
+    if (penOf.size) { penAt = new Uint8Array(N); for (const [i, pi] of penOf) penAt[i] = pi + 1; }
+    return { gray, converted, convertedN, removed, bandLo, bandHi, whitened, lost, graphics, penAt,
       pens: pens.map(p => [p.C[0], p.C[1], p.C[2], p.c]) };
   }
 
@@ -3430,7 +4216,7 @@
   }
 
   const api = { unionSets, quantMap, rgbQuantMap, detectObjects, barShapes, findBands, anchorGroups, boxBetween,
-    CHAIN_PROBES, scanLine, probeBaseline, spaceCalib, readPage, colourInk, snapConverted };
+    CHAIN_PROBES, scanLine, probeBaseline, spaceCalib, readPage, colourInk, snapConverted, pagePalette, producerPalette, missingPictures, MISSING_PICTURE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OCREngine = api;
 })(typeof self !== 'undefined' ? self : this);
