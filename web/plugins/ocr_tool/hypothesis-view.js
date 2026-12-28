@@ -76,7 +76,7 @@ function hvKernTable(pageNum, spaceAdv) {
     for (const cp of b.baseCharPositions) {
       if (cp.ligTail) continue;
       const ch = cp.lig || cp.c;
-      if (ch === ' ' || ch === '□' || !ch) { glyphs.push({ ch: ' ', pen: b.x + cp.x, adv: cp.w || 0 }); continue; }
+      if (ch === ' ' || ch === '□' || !ch || cp.unproven) { glyphs.push({ ch: ' ', pen: b.x + cp.x, adv: cp.w || 0 }); continue; }
       glyphs.push({ ch, pen: b.x + cp.x, adv: cp.w || 0 });
     }
     lines.push({ glyphs: glyphs.filter(g => g.ch !== ' ') });
@@ -128,7 +128,7 @@ async function hvFace(set) {
 // holds the bullet and nothing else: no name is drawn in it.
 function hvNameSet(box, leftChars, rightChars, setInfo) {
   const setAt = c => (c?.cp.src && setInfo.byName.get(c.cp.src)) || setInfo.primary;
-  const beside = [leftChars[leftChars.length - 1], rightChars[0]].filter(Boolean).map(setAt);
+  const beside = [leftChars[leftChars.length - 1], rightChars[0]].filter(c => c && !c.cp.unproven).map(setAt);
   const first = beside[0] || setInfo.primary;
   const styled = set => { const st = pvStyleOf(set); if (!st) return !pvLacking(set, 'e').length; return !!st.bold === !!box.bold && !!st.italic === !!box.italic; };
   const hit = [first, ...beside].find(styled);
@@ -153,7 +153,7 @@ async function hvFamilyKerned(pageNum, family) {
       const entries = (b.ocr.entries || []).filter(e => e.ch !== '□');
       for (let k = 1; k < entries.length; k++) {
         const a = entries[k - 1], c = entries[k], name = c.src || b.ocr.font.split('+')[0];
-        if (c.i !== a.i + 1 || (a.src || null) !== (c.src || null)) continue;
+        if (a.unproven || c.unproven || c.i !== a.i + 1 || (a.src || null) !== (c.src || null)) continue;
         const st = pvSetStyle(name);
         if (st?.family !== family) continue;
         if (!tables.has(name)) tables.set(name, (await window.FontCatalog?.metrics?.(family, st.bold, st.italic, b.sizePt * GEO.docPxPerPt()))?.kern || {});
@@ -315,7 +315,11 @@ async function ocrTestHypothesis(box, name) {
   // (the refiner's anchor where it has one: the neighbour's solved end, ocrWordPens)
   // A tab found when laying the line also rules that pen out for the pixel test.
   const detached = ri?.x === box.x && ri.w === box.w ? box.widthOpenSide : null;
-  const pen = side => ri?.[side]?.kind !== 'ink' && detached !== side && detached !== 'both';
+  // (nor from a letter of which fewer than three pixels are open, `unproven`:
+  // which letter it is, and so where it ends, is not known. The other side still
+  // places the pixels, and says nothing about a width.)
+  const doubt = { left: !!leftChars[leftChars.length - 1]?.cp.unproven, right: !!rightChars[0]?.cp.unproven };
+  const pen = side => !doubt[side] && ri?.[side]?.kind !== 'ink' && detached !== side && detached !== 'both';
   const penLeft = leftChars.length && pen('left') ? (ri?.left?.inkEdge ?? leftChars[leftChars.length - 1].x1) / sx : null;
   const penRight = rightChars.length && pen('right') ? (ri?.right?.inkEdge ?? rightChars[0].x0) / sx : null;
   if (penLeft == null && penRight == null) return hvReason(box, 'no pen on either side');
@@ -354,7 +358,7 @@ async function ocrTestHypothesis(box, name) {
         Math.abs(b.ocr.baseline - span.ocr.baseline) < reach && b.ocr.baseline !== span.ocr.baseline) draw(b);
 
   const line = { baseline: span.ocr.baseline, phy: span.ocr.phy || 0, tol: span.ocr.tol || 0,
-    spaceLine: spaceLine / sx, penLeft, penRight, gapLeft, gapRight, top: span.ocr.top, bot: span.ocr.bot,
+    spaceLine: spaceLine / sx, penLeft, penRight, gapLeft, gapRight, widthUnproven: doubt.left || doubt.right, top: span.ocr.top, bot: span.ocr.bot,
     metrics: hvKernTable(box.page, span.ocr.spaceAdv || spaceLine / sx) };
   const text = typeof utbApplyCase === 'function' ? utbApplyCase(name, box.uppercase) : box.uppercase ? name.toUpperCase() : name;
   // the law lays the name's own pairs; what is kerned across the gaps moves
@@ -715,7 +719,7 @@ function hvFaces(pageNum) {
 // a bar and at a change of face, ink or underline): its glyphs in page px at
 // their offsets in the line, and the stretches that were laid in one go
 // (OCRProducerRule.stretches). A box that is not certified ends a stretch, as
-// a bar does. → { glyphs: [{ ch, i, pen, adv, run, span }], text,
+// a bar does, and so does a letter at a bar that is not proven. → { glyphs: [{ ch, i, pen, adv, run, span }], text,
 // stretch(k) → [from, to) of the stretch glyph k is in }
 function hvLine(span, boxes) {
   const whole = span.lineId != null && span.ocr.at != null;
@@ -725,7 +729,7 @@ function hvLine(span, boxes) {
   for (const b of parts) {
     const first = b.ocr.font.split('+')[0], at = whole ? b.ocr.at : 0, sure = b.ocr.trusted ?? b.ocr.clean;
     if (b.ocr.afterBar || !sure) entries.push({ ch: '□' });
-    if (sure) for (const e of b.ocr.entries) entries.push(e.ch === '□' ? e : { ch: e.ch, i: at + e.i, pen: e.pen, adv: e.adv, run: e.src || first, span: b });
+    if (sure) for (const e of b.ocr.entries) entries.push(e.ch === '□' ? e : e.unproven ? { ch: '□' } : { ch: e.ch, i: at + e.i, pen: e.pen, adv: e.adv, run: e.src || first, span: b });
     if (!sure) entries.push({ ch: '□' });
   }
   const glyphs = [], bounds = [];

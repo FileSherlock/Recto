@@ -48,3 +48,20 @@ test('a load that fails lets everybody go, and the next one tries again', { skip
   await ctx.pvEnsureSets();
   assert.equal(ctx.ocrToolState.sets.length, 1);
 });
+
+test('a pixel the reader proved the palette step moved is no difference in the pixel view', { skip }, () => {
+  const ctx = page(async () => {});
+  ctx.state.docHash = 'doc';
+  const gray = new Float32Array(12).fill(255), own = { w: 4, h: 3, gray };
+  gray[6] = 254;
+  const seen = ctx.pvWithMoved(own, [[2, 1, 254, 255]]);
+  assert.deepEqual([seen.converted[6], seen.bandLo[6], seen.bandHi[6]], [1, 254, 255]);
+  assert.equal(own.converted, undefined, 'the page itself is left as it is');
+  assert.equal(seen.converted.reduce((a, b) => a + b), 1);
+  // a page worked out before its read came in is worked out again, any other is kept
+  const kept = vm.runInContext('pixelView.pages', ctx);
+  kept.set('doc|1', {}); kept.set('doc|2', {});
+  ctx.ocrMovedPixels(1, [[2, 1, 254, 255]]);
+  ctx.ocrMovedPixels(2, []);
+  assert.deepEqual([...kept.keys()], ['doc|2']);
+});

@@ -270,6 +270,18 @@ test('a line is put together again from its boxes: a label in another face is pa
   assert.equal(ctx.hvLine(label).glyphs.length, label.ocr.entries.length + after.ocr.entries.length);
 });
 
+test('a letter that is not proven ends a stretch and lends no pen, no pair and no face', { skip }, async () => {
+  const ctx = page({ laws: { reg16: law(true) }, boxes: [line('memo')] });
+  const [box] = ctx.utbState.boxes, whole = ctx.hvLine(box).glyphs.length, pens = ctx.ocrWordPens(box, 100, 132);
+  assert.ok(pens, 'the word is placed while all its letters stand');
+  box.ocr.entries.at(-1).unproven = true;
+  const { glyphs } = ctx.hvLine(box);
+  assert.equal(glyphs.length, whole - 1);
+  // its first letter in doubt, the word's start is not known at all
+  box.ocr.entries.at(-1).unproven = false; box.ocr.entries[0].unproven = true;
+  assert.equal(ctx.ocrWordPens(box, 100, 132), null);
+});
+
 test('the page says its rule, and the "<" before a bar is placed by label and value together', { skip }, () => {
   const { ctx, value } = layeredPage();
   const says = ctx.hvPageRule(1);

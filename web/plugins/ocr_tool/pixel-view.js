@@ -431,6 +431,24 @@ function pvLayerHidden(box) {
 // the reader's object mask (with box halos for the glyph diff, without them
 // for the residual — the reader counts residue inside a halo too).
 const PV_PAGES_KEPT = 6;
+// Pixels the producer's palette step moved: the reader certified their line by
+// redrawing it through that step, and names each with the black-ink bytes it may
+// stand for ([x, y, lo, hi], raster px; ocr-result.js). The Diff holds them to
+// the same: they join the page's acceptance band, like coloured ink. Told by
+// ocrAddBoxes for every page read or replayed.
+const pvMoved = new Map();                                 // `${docHash}|${page}` -> [[x, y, lo, hi]…]
+window.ocrMovedPixels = function (pageNum, moved) {
+  const key = `${state.docHash}|${pageNum}`;
+  if (!moved.length && !pvMoved.has(key)) return;
+  if (moved.length) pvMoved.set(key, moved); else pvMoved.delete(key);
+  if (pixelView.pages.delete(key)) pixelView.cache.clear();   // worked out without them
+};
+function pvWithMoved(page, moved) {
+  const n = page.w * page.h, own = a => (a ? a.slice() : new Uint8Array(n));
+  const converted = own(page.converted), bandLo = own(page.bandLo), bandHi = own(page.bandHi);
+  for (const [x, y, lo, hi] of moved) { const i = y * page.w + x; converted[i] = 1; bandLo[i] = lo; bandHi[i] = hi; }
+  return { ...page, converted, bandLo, bandHi };
+}
 function pvPageInfo(pageNum) {
   const key = `${state.docHash}|${pageNum}`;
   if (pixelView.pages.has(key)) {                          // the newest again (the cap below drops the oldest)
@@ -469,6 +487,12 @@ function pvPageInfo(pageNum) {
     info.rawMask = det.mask;
     info.mask = OCRRender.objectMask(det, page.w, page.h);
   } catch (e) { console.warn('pixel view: detectObjects', e); }
+  if (pvMoved.has(key)) {
+    pvQuant(info);                                         // the reader's map, taken before these pixels are no grays
+    info.page = pvWithMoved(info.page, pvMoved.get(key));
+  }
+  // the page's colours were for the objects; the comparisons need none (3.4 MB)
+  if (info.page.rgb) info.page = { ...info.page, rgb: null, penAt: null };
   pixelView.pages.set(key, info);
   // ~2.6 MB a page: the last few pages visited are kept, an older one is
   // worked out again when it is shown again (every visited page was kept)

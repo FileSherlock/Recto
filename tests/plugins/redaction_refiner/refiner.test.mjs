@@ -456,6 +456,53 @@ test('a comma the bar covers most of is still the neighbour — and the edge is 
   assert.equal(box3.refineInfo.exact, true);
 });
 
+test('nothing is measured from a letter of which fewer than three pixels show', async () => {
+  const doubtful = (text, at) => charsFor(text).map((cp, i) => (i === at ? { ...cp, unproven: true } : cp));
+  const ocr = (text, x, at = -1) => span({ type: 'ocr', ocr: { clean: true }, text, x, w: widthPx(text, 12), baseCharPositions: doubtful(text, at) });
+  const run = async (left, right, x0, x1) => {
+    reset();
+    const box = { ...redaction(x0, x1), ink: { x0, x1 } };
+    utbState.boxes.push(...left, ...right, box);
+    let told = null; const hear = (e) => { told = e; };
+    (hooks['redaction:refined'] ||= []).push(hear);
+    await R.refineRedaction(box);
+    hooks['redaction:refined'].splice(hooks['redaction:refined'].indexOf(hear), 1);
+    return { box, i: box.refineInfo, told };
+  };
+  const and = ocr('and', 300), end = 100 + widthPx('Jean', 12);
+  // the word before the bar ends in one: it is the neighbour, and gives no pen
+  let { box, i } = await run([ocr('Jean', 100, 3)], [and], end - 5, 297);
+  assert.deepEqual([i.left.kind, i.left.reason, i.left.token], ['ink', 'unproven', 'Jean']);
+  assert.equal(i.right.kind, 'word');
+  assert.equal(i.exact, false);
+  near(box.x, end - 5, 1e-9, 'the edge is where the black ends');
+  // proven, the same letter is a pen
+  ({ box, i } = await run([ocr('Jean', 100)], [and], end - 5, 297));
+  assert.equal(i.left.kind, 'word');
+  near(box.x, end + SPACE, 0.01, 'a space after the word');
+  // the doubtful letter at the word's other end is none of this bar's business
+  ({ i } = await run([ocr('Jean', 100, 0)], [and], end + 1, 297));
+  assert.equal(i.exact, true);
+  // a mark: passed over, its width would be the name's — even with its pen's box all under the bar
+  const comma = (at) => [ocr(',', 290, at), ocr('Jean', 300)];
+  ({ box, i } = await run([ocr('and', 100)], comma(0), 125, 294.2));
+  assert.deepEqual([i.right.kind, i.right.reason, i.right.token], ['ink', 'unproven', ',']);
+  near(box.x + box.w, 294.2, 1e-9, 'the black\'s right edge');
+  assert.equal(i.exact, false);
+  // a letter by itself, mostly under the bar, is hidden text whichever letter it is:
+  // the bar is measured between the words around it, and the letter names nothing
+  const shown = await run([ocr('and', 100), ocr('S', 126, 0)], [ocr('to', 300)], 128, 297);
+  assert.deepEqual([shown.i.left.kind, shown.i.left.token, shown.i.exact], ['word', 'and', true]);
+  assert.deepEqual(shown.told.remnants, []);
+  const sure = await run([ocr('and', 100), ocr('S', 126)], [ocr('to', 300)], 128, 297);
+  assert.deepEqual(sure.told.remnants, [{ text: 'S', side: 'left' }]);
+  near(shown.box.x, sure.box.x, 1e-9, 'the same edge');
+  // nor does the row's space rest on its pen
+  const gap = (at) => { const s = ocr('to the end', 100, at); s.baseCharPositions.forEach((cp, k) => { if (k > 2) cp.x += 3; if (k > 6) cp.x += 3; }); return R.rowSpaceWidth([s], SPACE); };
+  near(gap(-1), SPACE + 3, 0.01, 'a justified row');
+  near(gap(0), SPACE + 3, 0.01, 'one gap less says the same');
+});
+
 test('a bar opening a sentence starts two spaces in when the page spaces sentences that way', async () => {
   // Rows elsewhere on the page: "incident.  The" and "seized.  There" with
   // two spaces; "Dr. Gregory" with one (an abbreviation, not a sentence end).

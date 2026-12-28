@@ -2443,7 +2443,9 @@ function rmTolChip(box) {
   if (range.under > range.over && Number.isFinite(range.under)) why.push(seenPadding() != null && range.under < Math.min(DETECTOR_PAD_MAX_PX, DETECTOR_PAD_EM * emPx(box))
     ? `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and that is the room this document's redactor leaves, measured on its bars between two words.`
     : `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and a redactor draws the box with room to spare.`);
-  if (ink.length) why.push(`The bar ends at its black ink on the ${ink.join(' and ')}: the nearest word there is further off than a space.`);
+  const far = ink.filter(s => ri[s].reason !== 'unproven'), unsure = ink.filter(s => ri[s].reason === 'unproven');
+  if (far.length) why.push(`The bar ends at its black ink on the ${far.join(' and ')}: the nearest word there is further off than a space.`);
+  if (unsure.length) why.push(`The bar ends at its black ink on the ${unsure.join(' and ')}: it covers nearly all of the letter there, too much to be sure which letter it is.`);
   if (margin.length) why.push(`The ink reaches the text column's ${margin.join(' and ')} edge: the name may end anywhere before it.`);
   const note = [ink.length ? `ink ${ink.join(' + ')}` : '', margin.length ? `${margin.join(' + ')} margin` : ''].filter(Boolean).join(' · ');
   return `<span class="rm-chip" title="${escAttr(why.join(' '))}">${known ? `±${+tol.toFixed(2)} px` : `black ${rmBarWidth(box).toFixed(2)} px`}${note ? ` · ${escAttr(note)}` : ''}</span>`;
@@ -2522,7 +2524,9 @@ function rmEdgeText(box, side) {
   switch (s.kind) {
     case 'column': return ['pen', `The bar opens its line: the hidden text starts where ${s.lines || 'the'} other lines of the page start, known to ±${+(s.slack || 0).toFixed(3)} px.`];
     case 'given': return ['pen', escAttr(s.says)];
-    case 'ink': return ['black', `The nearest word${s.token ? ` (${rmQuote(s.token)})` : ''} is ${+(s.gap || 0).toFixed(1)} px further off than a space — a tab or a column, not the hidden text's neighbour: the edge is where the black ends.`];
+    // (the refiner's neighbour is there, but the bar leaves one or two pixels of its letter)
+    case 'ink': if (s.reason === 'unproven') return ['black', `The bar covers nearly all of the letter ${other} it${s.token ? `, in ${rmQuote(s.token)}` : ''}: too little of it shows to be sure which letter it is, so nothing is measured from it. The edge is where the black ends.`];
+      return ['black', `The nearest word${s.token ? ` (${rmQuote(s.token)})` : ''} is ${+(s.gap || 0).toFixed(1)} px further off than a space — a tab or a column, not the hidden text's neighbour: the edge is where the black ends.`];
     case 'fragment': return ['pen', `${rmQuote(s.token)} is not a word on its own: read as part of ${rmQuote(s.word)}, whose other letters (${rmQuote(s.hidden)}) the bar hides with a space and the name.${box.widthRule ? ' Each name is also tried without them.' : ' A guess: not exact.'}${sliver}`];
     case 'punct': return ['pen', s.reason === 'abuts'
       ? `The mark ${rmQuote(s.token)} touches the hidden text: the edge is the mark's own.${sliver}`

@@ -424,7 +424,8 @@ A name fits when its measured width lies within the bar's **fit range**:
   on both sides (`box.widthHow.far`).
 - **Under** (narrower than the bar): the same, unless an edge is the
   **detector's** — no reader pen on that side (a line end, a bar bounded by a
-  sibling bar, an edge the ink held against a word a tab stop away —
+  sibling bar, an edge the ink held against a word a tab stop away, or beside
+  a letter too little of which shows to be sure of it (`reason: 'unproven'`) —
   `refineInfo.left/right.kind === 'ink'` — or no refiner at all) — in which
   case the bar ends where the black box ends, and the redactor drew that box
   with room to spare (4.4 px past *BLEDSOE* on the reference page). Then a

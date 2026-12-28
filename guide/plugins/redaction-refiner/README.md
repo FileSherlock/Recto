@@ -131,6 +131,26 @@ covered whole is hidden text. A neighbour read that way is marked
 bearing is less), and a partial pen makes the edge **not exact**: it is
 evidence, but not lattice-exact.
 
+### A letter of which almost nothing shows
+
+A bar can cover a letter so far that only one or two of its pixels are open. The reader
+keeps what fits and marks it `unproven` (`ocr_tool`): it may be another letter in a font
+the reader was not given. Nothing is measured from such a letter.
+
+- A **mark**, or a **word that ends in one** on the bar's side, stays the neighbour:
+  measured to the next word out, the gap would be another. But it gives no pen. The edge
+  is where the black ends, `kind: 'ink'` with `reason: 'unproven'`, never `exact`, and
+  the matcher says "Width unknown". The bar does not open its line either
+  (`kind: 'column'`).
+- A **letter by itself, mostly under the bar**, is hidden text whichever letter it is, as
+  before: the word next to it is the neighbour. If it is a remnant, the matcher is not
+  told of it, because it names no letter of the hidden name.
+- The row's space is not taken from a gap beside a word with such a letter.
+
+Until 2026-12-28 a doubtful letter was a pen like any other. On EFTA00985840 one or two
+pixels of the hidden address's `j` stood beside the black. It was taken for a word, a
+space was added, and the bar came out 148.5 px wide and "exact" where the black is 156.7.
+
 ### Which text layer
 
 When OCR has read the row, its words are used **in preference to** the embedded
@@ -311,7 +331,8 @@ may register abbreviations or words via `RedactionRefiner.addAbbreviations` and
   (`punct` / `word` / `fragment`, the token, the completion and its placement,
   `partial` when the bar covers part of the neighbour), which sides a sibling
   bar bounded (`blocked`), which sides the ink held against a distant
-  neighbour (`kind: 'ink'`) or run to the margin (`margin`), a left side that is
+  neighbour (`kind: 'ink'`, `reason: 'gap'`) or beside a letter that is not proven
+  (`reason: 'unproven'`) or run to the margin (`margin`), a left side that is
   the start the page's lines share (`kind: 'column'`), the `x`/`w` it
   produced, `slack` where both anchors were solved, and `exact` — true when both edges came from the reader's OCR
   pens read whole (never an ink edge, a fragment's guessed letters or a guessed second space), so the width is exact

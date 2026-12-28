@@ -165,16 +165,17 @@
         for (let s = 0; s < n; s++) chars.push({ c: ' ', x: gapStart + s * w - x0, w });
         spaceStart = null;
       }
+      const doubt = e.unproven ? { unproven: true } : null;   // read, but no evidence (ocr-result.js)
       const two = L.text.slice(ti, ti + 2);
       const isLig = (e.ch === 'ﬁ' && two === 'fi') || (e.ch === 'ﬂ' && two === 'fl');
       if (isLig) {
         // the page holds ONE ligature glyph: mark the pair so a pixel renderer
         // draws e.ch at the first pen and skips the tail (SVG text is unaffected)
-        chars.push({ c: two[0], x: e.pen - x0, w: e.adv / 2, lig: e.ch, src: e.src });
-        chars.push({ c: two[1], x: e.pen + e.adv / 2 - x0, w: e.adv / 2, ligTail: true });
+        chars.push({ c: two[0], x: e.pen - x0, w: e.adv / 2, lig: e.ch, src: e.src, ...doubt });
+        chars.push({ c: two[1], x: e.pen + e.adv / 2 - x0, w: e.adv / 2, ligTail: true, ...doubt });
         ti += 2;
       } else {
-        chars.push({ c: L.text[ti], x: e.pen - x0, w: e.adv, src: e.src });
+        chars.push({ c: L.text[ti], x: e.pen - x0, w: e.adv, src: e.src, ...doubt });
         ti += 1;
       }
       prevEnd = e.pen + e.adv;
@@ -196,7 +197,9 @@
     let n = 0;
     // the sets this page's lines with letters were certified in, by name (a
     // read that came from the worker or the cache has a set object per line)
-    const lettersOf = L => ((L.text || '').match(/[\p{L}\p{N}]/gu) || []).length;
+    // (a letter with fewer than three open pixels proves no face: `unproven`)
+    const LETTER = /[\p{L}\p{N}]/gu;
+    const lettersOf = L => ((L.text || '').match(LETTER) || []).length - (L.entries || []).reduce((n, e) => n + (e.unproven && e.ch.match(LETTER) ? txLen(e.ch) : 0), 0);
     const proven = new Set(res.lines.filter(L => L.clean && L.set && lettersOf(L) >= ((pass.tol || 0) <= 2 ? 1 : 3)).map(L => L.font));
     for (const L of res.lines) {
       n++;
@@ -310,7 +313,7 @@
       for (const seg of segs) {
         const first = seg[0], last = seg[seg.length - 1];
         const startOff = first.i, endOff = last.i + txLen(last.ch);
-        const stands = trusted || (near && !seg.some(e => e.ch === '□' && e !== bullet) && lettersOf({ text: seg.map(e => e.ch).join('') }) >= 3);
+        const stands = trusted || (near && !seg.some(e => e.ch === '□' && e !== bullet) && lettersOf({ text: seg.map(e => e.ch).join(''), entries: seg }) >= 3);
         const segLine = { text: L.text.slice(startOff, endOff),
           entries: seg.map(e => ({ ...e, i: e.i - startOff })) };
         const x0 = first.pen;
@@ -393,7 +396,7 @@
       const names = new Set([L.font.split('+')[0]]);
       for (const e of L.entries) if (e.src) names.add(e.src);
       for (const name of names) {
-        const own = L.entries.filter(e => e.ch !== '□' && (e.src || L.font.split('+')[0]) === name);
+        const own = L.entries.filter(e => e.ch !== '□' && !e.unproven && (e.src || L.font.split('+')[0]) === name);
         if (own.length < 2) continue;
         if (!bySet.has(name)) bySet.set(name, { sizePx, lines: [] });
         bySet.get(name).lines.push({ entries: own });

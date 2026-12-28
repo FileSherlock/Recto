@@ -24,6 +24,10 @@ function ocrSlimResult(res) {
     lines: (res.lines || []).map(L => { const src = srcAt(L); return {
       text: L.text, font: L.font, baseline: L.baseline, top: L.top, bot: L.bot,
       phy: L.phy ?? 0, clean: !!L.clean, residual: L.residual ?? 0,
+      // the pixels the producer's palette step moved, proven by redrawing the
+      // line through it: [x, y, lo, hi], the black-ink bytes each may stand for.
+      // The pixel view compares by them, or a certified line would differ
+      ...(L.moved?.length ? { moved: L.moved.map(m => Array.from(m)) } : {}),
       // the space this line was shaped with — its set's calibration on the
       // page (blindocr readPage), since a Times header and a Courier body
       // on one page have different spaces; absent in older caches
@@ -40,9 +44,12 @@ function ocrSlimResult(res) {
       // 303 of 1253 px wrong on an email header).
       // ink: the glyph's colour, stamped on the main thread after a read
       // (line-boxes.js inkColours) — black glyphs carry none
+      // unproven: a letter at a bar of which fewer than three pixels lie on the
+      // open page. It is read — nothing else in the pool fits — but it is no
+      // evidence, and nothing is measured from it
       entries: (L.entries || []).map(e => {
         const s = e.src ?? src.get(e.pen);
-        return { i: e.i, pen: e.pen, adv: e.adv, ch: e.ch, ...(s ? { src: s } : {}), ...(e.ink ? { ink: e.ink } : {}) };
+        return { i: e.i, pen: e.pen, adv: e.adv, ch: e.ch, ...(s ? { src: s } : {}), ...(e.ink ? { ink: e.ink } : {}), ...(e.unproven ? { unproven: true } : {}) };
       }),
     }; }),
     spaceAdv: res.spaceAdv ?? null,                    // page-calibrated space (the fallback for a line without its own)

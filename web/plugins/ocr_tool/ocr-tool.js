@@ -40,7 +40,7 @@ const OCR_WORKER_URL = assetURL('plugins/ocr_tool/ocr-worker.js');
 const OCR_CACHE_DIR = 'plugins/ocr_tool/cache/';       // shipped caches: <document sha256>.json
 const OCR_CACHE_DB = 'recto-ocr-cache';                // IndexedDB: this browser's own reads
 const OCR_CACHE_KEEP = 8;                              // documents kept there, most recent first
-const OCR_CACHE_VERSION = 4;   // bump when the slim payload shape changes (2: spaceAdv + entry src; 3: only black boxes are kept; 4: rules kept, entry ink)
+const OCR_CACHE_VERSION = 5;   // bump when the slim payload shape changes (2: spaceAdv + entry src; 3: only black boxes are kept; 4: rules kept, entry ink; 5: a line's moved pixels, unproven entries)
 const OCR_READ_STAMP = ocrReadStamp(window.RECTO_ASSETS);  // the engine, bundle and worker a read made now is read with (ocr-result.js)
 
 function setOcrStatus(msg) {
@@ -128,7 +128,9 @@ function ocrWorker() {
 // (PageEngine caches it and the pixel view reads the same buffer). The page
 // is whitenColored's whole product — the colour law's acceptance band
 // (bandLo/bandHi), the whitened map detectObjects reads, the lost ink
-// scanLine will not certify over — not just the grays: until 2026-10-11 only
+// scanLine will not certify over, and the page's own colours (rgb, pens,
+// penAt: a palette page's lines are redrawn through the producer's palette
+// step; pictures: the browser's missing-picture icons) — not just the grays: until 2026-10-11 only
 // `converted` went, and on the corpus's colour pages the worker left 203 □
 // where the same engine on the whole page leaves 114 (an e-mail's blue
 // links: 47 on one page, 0 with the band).
@@ -142,7 +144,8 @@ function ocrWorkerRead(w, page, opts) {
     ocrToolState.workerJob = { id, resolve, reject, progress: opts.progress };
     w.postMessage({ type: 'read', id, w: page.w, h: page.h, gray: page.gray,
       rgbQuant: page.rgbQuant || null, converted: page.converted || null, bandLo: page.bandLo || null, bandHi: page.bandHi || null,
-      whitened: page.whitened || null, graphics: page.graphics || null, lost: page.lost || null, setUrls: opts.setUrls,
+      whitened: page.whitened || null, graphics: page.graphics || null, lost: page.lost || null,
+      rgb: page.rgb || null, pens: page.pens || null, penAt: page.penAt || null, pictures: page.pictures || null, setUrls: opts.setUrls,
       passHint: opts.passHint, carry: opts.carry });
   });
 }
@@ -207,6 +210,7 @@ function ocrClearPage(pageNum) {
 // space (Doc.pageSize) — a page of another size than the one on screen
 // (Letter beside Legal) took the shown page's, and its boxes landed scaled.
 function ocrAddBoxes(pageNum, img, res, pass, size = null) {
+  window.ocrMovedPixels?.(pageNum, (res.lines || []).flatMap(L => L.moved || []));   // pixel-view.js
   const sx = (size?.width || state.pageWidth || img.naturalWidth) / img.naturalWidth;
   const sy = (size?.height || state.pageHeight || img.naturalHeight) / img.naturalHeight;
   const { boxes, tally } = OCRLineBoxes.pageBoxes(pageNum, res, pass, { sx, sy });

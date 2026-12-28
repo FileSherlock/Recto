@@ -2894,7 +2894,7 @@
   function pagePalette(page) {
     if (page._palette !== undefined) return page._palette;
     const { w, h } = page, n = w * h, rgb = page.rgb ?? null, gray = page.gray;
-    if (!rgb && page.converted) return (page._palette = null);   // coloured ink, and its colours not at hand
+    if (!rgb && (page.converted || page.whitened)) return (page._palette = null);   // coloured ink, read or taken off, and its colours not at hand
     const index = new Uint8Array(n), known = new Map(), colours = [];
     let last = -1, lastI = 0;
     for (let i = 0; i < n; i++) {
@@ -3122,12 +3122,13 @@
       if (!r.proven.size) continue;
       const n = page.w * page.h, q = quant ? v => quant[v] : v => v;
       const converted = page.converted ? page.converted.slice() : new Uint8Array(n);
-      const bandLo = page.bandLo ? page.bandLo.slice() : new Uint8Array(n), bandHi = page.bandHi ? page.bandHi.slice() : new Uint8Array(n);
+      const bandLo = page.bandLo ? page.bandLo.slice() : new Uint8Array(n), bandHi = page.bandHi ? page.bandHi.slice() : new Uint8Array(n), moved = [];
       for (const [i, v] of r.proven) {
         let lo = v, hi = v;
         if (converted[i]) { lo = Math.min(v, bandLo[i]); hi = Math.max(v, bandHi[i]); }
         else for (let p = 0; p < 256; p++) if (q(p) === page.gray[i]) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
         converted[i] = 1; bandLo[i] = lo; bandHi[i] = hi;
+        moved.push([i % page.w, Math.floor(i / page.w), lo, hi]);
       }
       const S = rescan({ ...page, converted, bandLo, bandHi }, 0);
       const was = best ?? L;
@@ -3143,6 +3144,7 @@
       const again = redraw(S);
       if (!again || [...r.proven.keys()].some(i => !again.proven.has(i))) continue;
       S.dithered = r.proven.size;                      // reported: so many pixels rest on the redrawing
+      S.moved = moved;                                 // …which ones, and the bytes each may stand for: [x, y, lo, hi]
       best = S;
       if (whole) break;
     }

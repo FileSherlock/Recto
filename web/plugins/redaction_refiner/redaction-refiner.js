@@ -541,8 +541,8 @@
           if (!c.trim()) { if (cur) { words.push(cur); cur = null; } continue; }
           const x0 = s.x + (cp.x || 0);
           const x1 = x0 + (cp.w || 0);
-          if (!cur) cur = { text: c, x0, x1, span: s };
-          else { cur.text += c; cur.x1 = Math.max(cur.x1, x1); }
+          if (!cur) cur = { text: c, x0, x1, span: s, doubt: { first: !!cp.unproven, last: !!cp.unproven } };
+          else { cur.text += c; cur.x1 = Math.max(cur.x1, x1); cur.doubt.last = !!cp.unproven; }
         }
         if (cur) words.push(cur);
       } else {
@@ -552,6 +552,16 @@
     }
     return words.sort((a, b) => a.x0 - b.x0);
   }
+
+  // Is the letter facing the bar one the reader is not sure of? Where a bar
+  // covers nearly all of a letter, fewer than three of its pixels are open, and
+  // one or two fit letters the reader was never given: it keeps the reading and
+  // marks it (`unproven`). It does not say where it ends. A mark, or a word that
+  // ends in such a letter, is still the neighbour — measured to the next word
+  // out the gap would be another — but gives no pen. A letter by itself, mostly
+  // under the bar, is the hidden text's whichever letter it is, and the word
+  // before it is the neighbour as ever.
+  const unprovenFacing = (word, side) => !!(side === 'left' ? word.doubt?.last : word.doubt?.first);
 
   // A sliver of the hidden name the bar failed to cover: a lone capital letter
   // (not a word — "A"/"I" stay articles/pronouns) touching or straddling the
@@ -601,9 +611,9 @@
       // neighbour as much as A's.
       if (side === 'left' ? wCentre <= leftLimit : wCentre >= rightLimit) continue;
       if (isRemnant(w, box, side)) {
-        remnants.push({ text: w.text, side });
         if (side === 'left') reach.left = Math.min(reach.left ?? Infinity, w.x0);
         else reach.right = Math.max(reach.right ?? -Infinity, w.x1);
+        remnants.push({ text: w.text, side, ...(unprovenFacing(w, side) ? { unproven: true } : {}) });
         continue;
       }
       const width = w.x1 - w.x0;
@@ -613,8 +623,10 @@
       // the comma after a name ("[Lesley Groff,] Jean"), and a mark the reader
       // still saw part of belongs to the visible text — it is the neighbour,
       // partly covered — until it is covered whole.
+      // (one that is not proven stays the neighbour however little of it shows:
+      // passed over, its width would be the name's)
       const punctOnly = PUNCT_ONLY_RE.test(w.text);
-      if (width > 0 && (punctOnly ? under >= width - 0.5 : under > width * 0.5)) continue;
+      if (width > 0 && (punctOnly ? under >= width - 0.5 && !unprovenFacing(w, side) : under > width * 0.5)) continue;
       w.under = Math.max(0, under);
       if (side === 'left') {
         if (!left || w.x1 > left.x1) left = w;
@@ -625,7 +637,7 @@
     // where a reader knows the two words' true ends (its ocrWordPens: solved
     // from all their glyphs), they are the anchors, not the snapped pens
     if (source === 'ocr' && typeof window.ocrWordPens === 'function')
-      for (const w of [left, right]) if (w) w.pens = window.ocrWordPens(w.span, w.x0, w.x1);
+      for (const [w, side] of [[left, 'left'], [right, 'right']]) if (w && !unprovenFacing(w, side)) w.pens = window.ocrWordPens(w.span, w.x0, w.x1);
     return { left, right, remnants, reach, blocked, source, spans };
   }
 
@@ -668,16 +680,17 @@
     for (const s of spans) {
       const cps = s.baseCharPositions;
       if (!Array.isArray(cps)) continue;
-      let start = null, adv = 0, n = 0, gave = false;
+      let start = null, adv = 0, n = 0, gave = false, doubt = false;   // doubt: a letter of the word is not proven
       for (const cp of cps) {
         if ((cp.c || '') === ' ') { if (start != null) n++; continue; }
         if (start != null && n > 0) {                 // the first glyph after a gap
           const w = (cp.x - (start + adv)) / n;
-          if (w > 0) { gaps.push(w); gave = true; }
+          if (w > 0 && !doubt && !cp.unproven) { gaps.push(w); gave = true; }
           start = null;
         }
-        if (start == null) { start = cp.x; adv = 0; n = 0; }
+        if (start == null) { start = cp.x; adv = 0; n = 0; doubt = false; }
         adv += cp.w || 0;
+        doubt ||= !!cp.unproven;
       }
       if (gave) chains++;
     }
@@ -796,11 +809,25 @@
     return { ...base, edge: wordEdge, kind: 'word', reason: 'no-fitting-completion' };
   }
 
+  // The side of a neighbour whose facing letter is not proven: no pen, the edge
+  // is where the black ends (kind 'ink', as for a neighbour too far off), out to
+  // the letter where that may be the hidden text showing past the black.
+  async function blackEdge(box, word, side, nb) {
+    const ink = box.ink || { x0: box.x, x1: box.x + box.w };
+    const edge = side === 'left' ? Math.min(ink.x0, nb.reach.left ?? Infinity) : Math.max(ink.x1, nb.reach.right ?? -Infinity);
+    return { edge, wordEdge: edge, inkEdge: side === 'left' ? word.x1 : word.x0, kind: 'ink', reason: 'unproven',
+      token: facingToken(word.text, side) || word.text, space: rowSpaceWidth(nb.spans, await naturalSpaceWidth(word.span)), partial: false };
+  }
+  // One side of the bar, from its neighbour.
+  const sideEdge = async (box, word, side, nb) => (!word ? null
+    : unprovenFacing(word, side) ? blackEdge(box, word, side, nb)
+      : spacesByInk(box, await resolveEdge(box, word, side, nb.spans), side, nb.reach));
+
   function signatureOf(nb) {
-    const w = (x) => { const at = x && (x.pens || x); return x ? `${x.text}@${at.x0.toFixed(3)}-${at.x1.toFixed(3)}` : '-'; };
+    const w = (x, side) => { const at = x && (x.pens || x); return x ? `${x.text}@${at.x0.toFixed(3)}-${at.x1.toFixed(3)}${unprovenFacing(x, side) ? '?' : ''}` : '-'; };
     const r = nb.remnants.map((x) => `${x.side[0]}:${x.text}`).join(',');
     const b = `${nb.blocked.left ? 'L' : ''}${nb.blocked.right ? 'R' : ''}`;
-    return `${nb.source}|${w(nb.left)}|${w(nb.right)}|${r}|${b}|${dict.list.length}`;
+    return `${nb.source}|${w(nb.left, 'left')}|${w(nb.right, 'right')}|${r}|${b}|${dict.list.length}`;
   }
 
   // Refine one redaction box in place. Returns true when its geometry changed.
@@ -957,9 +984,7 @@
       if (userEdited && prev.source === nb.source) return false;   // keep the user's edit
     }
 
-    const bounds = inkBounds(box,
-      nb.left ? spacesByInk(box, await resolveEdge(box, nb.left, 'left', nb.spans), 'left', nb.reach) : null,
-      nb.right ? spacesByInk(box, await resolveEdge(box, nb.right, 'right', nb.spans), 'right', nb.reach) : null, nb.reach);
+    const bounds = inkBounds(box, await sideEdge(box, nb.left, 'left', nb), await sideEdge(box, nb.right, 'right', nb), nb.reach);
     let { left } = bounds;
     const { right } = bounds;
     if (gone()) return false;
@@ -969,7 +994,8 @@
     // one margin start at one place, and a reader that has laid the page's
     // lines knows that place far better than it knows any pen: the hidden
     // text starts there (kind 'column'). The black says where to look.
-    if ((!left || left.kind === 'ink') && right && !nb.blocked.left && nb.source === 'ocr' && box.ink && typeof window.ocrStartColumn === 'function') {
+    // (Behind a letter that is not proven it does not: the bar does not open the line.)
+    if ((!left || (left.kind === 'ink' && left.reason !== 'unproven')) && right && !nb.blocked.left && nb.source === 'ocr' && box.ink && typeof window.ocrStartColumn === 'function') {
       const col = window.ocrStartColumn(box, startReach());
       if (col) {
         left = { kind: 'column', reason: 'aligned', edge: col.x, wordEdge: col.x, inkEdge: col.x, space: 0, slack: col.slack, lines: col.lines, partial: false };
@@ -1021,7 +1047,7 @@
     // last letters and narrow its candidates accordingly.
     window.PDFHooks?.emit('redaction:refined', {
       boxId: box.id, source: nb.source, changed,
-      remnants: nb.remnants.map((x) => ({ ...x })),
+      remnants: nb.remnants.filter((x) => !x.unproven).map((x) => ({ ...x })),   // (an unproven letter names none of the name's)
     });
     return changed;
   }

@@ -18,7 +18,7 @@
 //
 // In:  { type: 'init', scripts: [url…] }         load engine + ocr-result.js
 //      { type: 'read', id, w, h, gray: Float32Array, rgbQuant?, converted?, bandLo?,
-//        bandHi?, whitened?, lost?: Uint8Array, graphics? (BlindOCR.whitenColored's page),
+//        bandHi?, whitened?, lost?: Uint8Array, graphics?, rgb?, pens?, penAt?, pictures? (BlindOCR.whitenColored's page),
 //        setUrls: [url…], passHint, carry: 'none' | 'new' | 'keep' }
 //      { type: 'cancel' }
 // Out: { type: 'ready' }
@@ -55,9 +55,11 @@ self.onmessage = async (e) => {
     if (m.carry === 'none') carry = null;
     else if (m.carry === 'new' || !carry) carry = {};
     // the page as whitenColored made it: the engine reads the colour law's
-    // band, the whitened map and the lost ink from it, as on the main thread
+    // band, the whitened map and the lost ink from it, as on the main thread —
+    // and the page's own colours (rgb, with the pens found in them), through
+    // which it redraws a line on a palette page, and where the icons stand
     const page = { w: m.w, h: m.h, gray: m.gray };
-    for (const k of ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost']) if (m[k]) page[k] = m[k];
+    for (const k of ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost', 'rgb', 'pens', 'penAt', 'pictures']) if (m[k]) page[k] = m[k];
     const { res, pass } = await BlindOCR.readPageAuto(page, sets, {
       passHint: m.passHint,
       carry,

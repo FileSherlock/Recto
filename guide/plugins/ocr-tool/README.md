@@ -91,7 +91,7 @@ read that fails the check.
   `node tools/recto-cache.mjs` does the same headless: it serves this site,
   waits for the read and writes the file. Stale files of old documents can
   be deleted.
-- `version` (`OCR_CACHE_VERSION`, currently 4 — the rules are kept beside the
+- `version` (`OCR_CACHE_VERSION`, currently 5: since then a line keeps its `moved` pixels and an entry its `unproven` mark; 4 — the rules are kept beside the
   bars, and an entry carries its glyph's `ink`; 3: only black boxes are kept;
   2: per-page `spaceAdv`, per-line `phy`, per-entry `src`) guards the payload
   shape; a file or a stored read with another version is ignored.
@@ -194,7 +194,7 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   the page as `BlindOCR.whitenColored` made it. This includes the palette
   map (`rgbQuant`), the bounds of dense multicolour graphics (`graphics`),
   the colour law's acceptance band (`bandLo`/`bandHi`), the `converted` and
-  `whitened` maps and the lost ink (`lost`). Until 2026-10-11 only `gray`
+  `whitened` maps, the lost ink (`lost`) and the page's own colours (below). Until 2026-10-11 only `gray`
   and `converted` crossed, so the app read coloured text more strictly than
   the engine does: an e-mail page's blue links were 47 □ in the browser and
   0 with the band (recto-eval's 12 colour pages: 203 □ against 114), and a
@@ -237,17 +237,33 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   to 8 levels from it (7 is the most seen), is black ink and starts no coloured
   shape. Before (2026-12-27), a letter lost such pixels to the colour clean-up and
   was left unread: 2,180 marks on the 69 pages of EFTA00173953, 1,603 since.
-- **Quote bars, signs at a bar, wiped colour** (tol0 3d433b7, synced 2026-12-28). The gray
-  bar a mail program draws beside one or two quoted lines is taken off the page before
-  it is read; it left a □ on each line. A sign in plain sight at a redaction bar (the `>`
-  of an address) is read or marked □, no longer passed over as the rest of a hidden
-  letter. Coloured ink the clean-up takes off right beside a line counts against that
-  line, so it is not called clean without its coloured word.
-  Two things the engine offers are not used here yet. `whitenColored` hands over no page
-  colours, so on a page with coloured text the engine cannot redraw a line through the
-  producer's palette step, nor mask the browser's missing-picture icon. And the slim
-  result drops the mark `unproven` (a letter at a bar with fewer than three open pixels),
-  so such a letter still serves as a neighbour when a bar is measured.
+- **Quote bars, signs at a bar, wiped colour** (synced 2026-12-28). The gray bar a mail
+  program draws beside one or two quoted lines is taken off the page before it is read;
+  it left a □ on each line. A sign in plain sight at a redaction bar (the `>` of an
+  address) is read or marked □, no longer passed over as the rest of a hidden letter.
+  Coloured ink the clean-up takes off right beside a line counts against that line, so
+  it is not called clean without its coloured word.
+- **The page's own colours** (since 2026-12-28). `whitenColored` hands the engine the
+  pixels as they are on the page (`rgb`), the inks found in them (`pens`, `penAt`) and
+  where the browser's missing-picture icon stands (`pictures`); the worker gets all
+  four. The colours go along only for a page of at most 256 colours. There a coloured
+  link can have a pixel one level off, which the producer's palette step made: the
+  engine redraws the line through that step, and a pixel that comes out exactly as on
+  the page is explained (tol0's `docs/LAWS.md` §4 and §16). On 39 pages of e-mail 17
+  more lines are certified at tolerance 0 and none is lost, for 3 % more CPU time.
+  A line that needed this names its pixels: `moved`, a list of `[x, y, lo, hi]`, the
+  gray values each may stand for. The slim read keeps them, and `ocrAddBoxes` tells the
+  pixel view (`ocrMovedPixels`), or a certified line would show red there.
+- **Letters that are not proven.** Where a bar covers nearly all of a letter, fewer than
+  three of its pixels are open. The engine keeps such a reading, because no other letter
+  in the pool fits, and marks it `unproven`: in a font it was not given, another letter
+  may fit as well. The mark travels on the read's entries and on `baseCharPositions`.
+  The letter stays in the text, and nothing is measured from it. It gives no pen to the
+  pixel test (the other side of the bar still places the text; `widthUnproven` says that
+  a width is not shown by it), ends a stretch when a line is laid again (`hvLine`), and
+  does not count for the producer's law, kerning, the bar's face, or whether a line
+  proves its font. What the bar's edge does then is the refiner's
+  (`guide/plugins/redaction-refiner/README.md`).
 - **Selecting fonts on each page.** Auto OCR looks for whole glyphs before
   trying the full font list on indexed pages and some grayscale pages. A gap
   at gray levels 127 and 128 between levels 126 and 129 suggests the linear
@@ -1173,7 +1189,8 @@ widths — with no Text panel it stays in the Settings panel.
   pens.
 - **Diff compares against the reader's page**: the viewer's `<img>` through
   `PageEngine` + `whitenColored`, through the page's palette map when the
-  line was read with a palette pass, and never under the reader's object
+  line was read with a palette pass, with the pixels the read proved moved
+  (`moved`) held to the values they may stand for, and never under the reader's object
   mask or box halos (`render.js objectMask`: `detectObjects` plus the ±2-column,
   ±3-row halo around every redaction box, where the reader forgives clipped
   glyph fragments; a descender dipping into a box's padding or a glyph

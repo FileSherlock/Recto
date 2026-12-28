@@ -103,6 +103,24 @@ function line(text, glyphs, more = {}) {
   return { text, font: 'times16', baseline: 200, top: 186, bot: 204, phy: 0, clean: true, residual: 0, fails: [], boxes: [], set, entries, ...more };
 }
 
+test('a letter with fewer than three open pixels is written, and proves nothing', { skip }, () => {
+  const doubt = L => { L.entries.at(-1).unproven = true; return L; };
+  const read = L => X.pageBoxes(1, { lines: [L], objects: [] }, { tol: 0 }, opts()).boxes[0];
+  // the mark goes to the character a bar would be measured from
+  const word = read(doubt(line('Jean', [...'Jean'].map(ch => ({ ch })))));
+  assert.equal(word.data.text, 'Jean');
+  assert.deepEqual(word.data.baseCharPositions.map(c => !!c.unproven), [false, false, false, true]);
+  assert.equal(word.ocr.trusted, true, 'three letters stand');
+  // both characters of a ligature
+  assert.deepEqual(read(doubt(line('ofi', [{ ch: 'o' }, { ch: 'ﬁ' }]))).data.baseCharPositions.map(c => !!c.unproven), [false, true, true]);
+  // alone it is no evidence of the page's face; proven, one letter is
+  assert.equal(read(line('J', [{ ch: 'J' }])).ocr.trusted, true);
+  assert.equal(read(doubt(line('J', [{ ch: 'J' }]))).ocr.trusted, false);
+  // and the producer's law is not learned from its pen
+  const learned = X.lawInputs({ lines: [doubt(line('Jean', [...'Jean'].map(ch => ({ ch }))))] });
+  assert.equal(learned.get('times16').lines[0].entries.map(e => e.ch).join(''), 'Jea');
+});
+
 test('an unread band is a red □ at its ink; an unclean line is orange', { skip }, () => {
   const res = { lines: [
     { text: '', font: null, baseline: 300, top: 290, bot: 305, fails: [120], boxes: [], set: null, entries: [] },

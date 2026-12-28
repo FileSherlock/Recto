@@ -151,17 +151,26 @@
       // coloured TEXT is read as the coverage it is, through its pen; what
       // no pen explains is whitened as before
       const rgbQuant = Engine.rgbQuantMap(rgba);
-      const c = Engine.colourInk(w, h, rgba, 4, !!rgbQuant);
+      // The page's own colours go along: the browser's missing-picture icon is
+      // looked for in them (LAWS §16), and on a palette page the engine redraws
+      // a line through the producer's palette step (§4), which needs every
+      // pixel's entry and the pens. A page of more colours has no such step.
+      const rgb = new Uint8Array(3 * n);
+      for (let i = 0, o = 0, p = 0; i < n; i++, o += 4) { rgb[p++] = rgba[o]; rgb[p++] = rgba[o + 1]; rgb[p++] = rgba[o + 2]; }
+      const pictures = Engine.missingPictures({ w, h, rgb });
+      const c = Engine.colourInk(w, h, rgba, 4, !!rgbQuant, pictures);
+      const own = { pictures, ...(rgbQuant ? { rgb, pens: c.pens, penAt: c.penAt ?? null } : {}) };
       if (!c.removed && !c.convertedN) {
         let same = true;
         for (let i = 0; i < n && same; i++) if (c.gray[i] !== g[i]) same = false;
-        if (same) return rgbQuant ? { ...page, rgbQuant } : page;
+        if (same) return rgbQuant ? { ...page, rgbQuant, ...own } : page;
       }
       return { w, h, gray: Float32Array.from(c.gray), rgbQuant, colorRemoved: c.removed, colorRead: c.convertedN,
         converted: c.convertedN ? c.converted : null, bandLo: c.bandLo, bandHi: c.bandHi,
         whitened: c.removed ? c.whitened : null,            // detectObjects: neutral residue inside whitened colour is a graphic's
         graphics: c.graphics?.length ? c.graphics : null,
-        lost: c.lost };                                     // scanLine: text-like colour no pen explains is not certified
+        lost: c.lost,                                       // scanLine: text-like colour no pen explains is not certified
+        ...own };
     }
     // no RGBA (cached page): fractional gray = non-neutral (sum-only law)
     const colored = new Uint8Array(n), stack = [];

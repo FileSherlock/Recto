@@ -15,8 +15,8 @@ import { WEB } from '../../../tools/build.mjs';
 
 const DIR = path.join(WEB, 'plugins', 'ocr_tool');
 const skip = !fs.existsSync(path.join(DIR, 'ocr-worker.js')) && 'plugin not installed';
-const FIELDS = ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost'];
-const sample = (k, i) => k === 'graphics' ? [{ x0: 0, x1: 1, y0: 0, y1: 0 }] :
+const FIELDS = ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost', 'rgb', 'pens', 'penAt', 'pictures'];
+const sample = (k, i) => k === 'graphics' ? [{ x0: 0, x1: 1, y0: 0, y1: 0 }] : k === 'pens' ? [[0, 0, 238, 9]] : k === 'pictures' ? [{ x: 3, y: 4 }] :
   new Uint8Array(k === 'rgbQuant' ? 256 : 2).fill(i);
 
 test('the worker hands the engine every product of whitenColored', { skip }, async () => {
@@ -57,4 +57,16 @@ test('the adapter posts every product of whitenColored to the worker', { skip },
   FIELDS.forEach((k, i) => { page[k] = sample(k, i); });
   ctx.ocrWorkerRead({ postMessage: m => sent.push(m) }, page, { setUrls: [], carry: 'none' });
   for (const k of FIELDS) assert.equal(sent[0][k], page[k], `message.${k}`);
+});
+
+test('a stored read keeps what a later look needs: moved pixels, and letters that are not proven', { skip }, () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(DIR, 'ocr-result.js'), 'utf8'), ctx);
+  const line = { text: 'ab', font: 'times16', baseline: 20, top: 8, bot: 24, clean: true, set: { maxAsc: 13, maxDesc: 4, sizePx: 16 }, glyphs: [], fails: [], boxes: [],
+    moved: [[99, 17, 254, 255]], entries: [{ i: 0, ch: 'a', pen: 10, adv: 7, unproven: false }, { i: 1, ch: 'b', pen: 17, adv: 8, clip: 40, visible: 2, unproven: true }] };
+  const slim = r => JSON.parse(JSON.stringify(ctx.ocrSlimResult(r))), once = slim({ lines: [line], objects: [] });
+  assert.deepEqual(once.lines[0].moved, [[99, 17, 254, 255]]);
+  assert.deepEqual(once.lines[0].entries.map(e => e.unproven), [undefined, true]);
+  assert.deepEqual(slim(once), once, 'a slim result slims to itself');
+  assert.equal('moved' in slim({ lines: [{ ...line, moved: undefined }], objects: [] }).lines[0], false);
 });

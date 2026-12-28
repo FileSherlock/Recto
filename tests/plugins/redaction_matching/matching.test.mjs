@@ -1981,6 +1981,13 @@ test('a width needs two fixed points: with one, or none, it is said to be unknow
   assert.equal(over.split('Width unknown').length, 2);
   assert.match(over, /Width unknown<\/span>\s*<span class="rm-over-n">2</);
   assert.match(over, /Exact<\/span>\s*<span class="rm-over-n">1</);
+  // a letter beside the bar of which too little shows: it is there, so it is not said to be far off
+  const doubt = mk({ left: { kind: 'ink', reason: 'unproven', token: 'Jean', space: 4 }, right: word });
+  assert.equal(rmWidthKnown(doubt), false);
+  assert.match(rmEdgeText(doubt, 'left')[1], /covers nearly all of the letter before it, in “Jean”: too little of it shows/);
+  assert.doesNotMatch(rmEdgeText(doubt, 'left')[1] + rmTolChip(doubt), /further off|undefined|NaN/);
+  assert.match(rmTolChip(doubt), /covers nearly all of the letter there/);
+  assert.match(rmTolChip(mk({ left: ink, right: word })), /further off than a space/);
   // two more reasons the page's writer may give
   assert.match(rmEdgeText(mk(one['the margin'], { widthOpen: 'short' }), 'right')[1], /black ends before the line's edge/);
   assert.match(rmEdgeText(mk(one['nothing before it'], { widthOpen: 'tab' }), 'left')[1], /stands at a tab stop/);
