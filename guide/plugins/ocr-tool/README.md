@@ -254,6 +254,19 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   A line that needed this names its pixels: `moved`, a list of `[x, y, lo, hi]`, the
   gray values each may stand for. The slim read keeps them, and `ocrAddBoxes` tells the
   pixel view (`ocrMovedPixels`), or a certified line would show red there.
+- **An account of all ink** (synced 2026-12-29). The clean-up used to drop some typed text
+  with not a word: rows of dashes or stars (`---------- Forwarded message ----------`),
+  underscores that join to one stroke (`Dated: ________`), a sign it took for a line's
+  crumb. Such rows are read now. And the last step of every page holds all its ink against
+  the finished lines: what no letter, block, drawn line or bar's edge explains opens the
+  line it belongs to (it counts in `residual`) or becomes an open row without a baseline,
+  so a photograph or a logo is one too. No letter changes by it. It needs the page as it is
+  shown: a page of more than 256 colours has no `rgb` for the reader, so `whitenColored`'s
+  `shown` goes to the worker as well, and without it the account does not run on such a
+  page. An open row more than twice as tall as the page's lines has no say in how tall a
+  line is (`box-rules.js`), or a photograph would make a redaction bar "shorter than a
+  line". What still goes without a word is in tol0's `docs/LAWS.md` §18. Gray, blue and
+  small text that tol0 reads with its font lookup is not read here: the app has no lookup.
 - **Letters that are not proven.** Where a bar covers nearly all of a letter, fewer than
   three of its pixels are open. The engine keeps such a reading, because no other letter
   in the pool fits, and marks it `unproven`: in a font it was not given, another letter

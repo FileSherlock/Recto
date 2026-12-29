@@ -492,7 +492,7 @@ function pvPageInfo(pageNum) {
     info.page = pvWithMoved(info.page, pvMoved.get(key));
   }
   // the page's colours were for the objects; the comparisons need none (3.4 MB)
-  if (info.page.rgb) info.page = { ...info.page, rgb: null, penAt: null };
+  if (info.page.rgb || info.page.shown) info.page = { ...info.page, rgb: null, shown: null, penAt: null };
   pixelView.pages.set(key, info);
   // ~2.6 MB a page: the last few pages visited are kept, an older one is
   // worked out again when it is shown again (every visited page was kept)

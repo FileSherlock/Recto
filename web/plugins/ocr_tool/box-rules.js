@@ -105,8 +105,22 @@
   // take (the median band, top to bottom) — single-spaced text has its pitch
   // within that (a pitch of 18 on bands of 14), loosely spaced text does not.
   const LINE_BAND = 1.3;
+  // (a row without a baseline can be a photograph or a logo, which the engine's account leaves as one open row: one taller than
+  // two of the page's lines is no line of text. The small ones stay: small print nobody read says how tall small print is,
+  // and a bar over it is no taller, EFTA00394408 p1)
+  function lineBands(lines) {
+    const mid = a => a.sort((p, q) => p - q)[a.length >> 1], all = (lines || []).filter(L => L.bot > L.top), text = all.filter(L => Number.isFinite(L.baseline)).map(L => L.bot - L.top);
+    const most = text.length ? 2 * mid(text) : Infinity;
+    return all.filter(L => Number.isFinite(L.baseline) || L.bot - L.top <= most).map(L => L.bot - L.top).sort((p, q) => p - q);
+  }
+  // Is the bar as tall as the very row it stands on? Then it is not shorter than a line, however tall the page's other lines are
+  // (12 rows of black on small print nobody read, under a mail's 16-px header: EFTA00394408 p1)
+  function onItsRow(lines, ob) {
+    const h = ob.y1 - ob.y0;
+    return (lines || []).some(L => { const t = L.bot - L.top; return t >= 5 && h >= GRID_MIN_H * t && Math.min(ob.y1, L.bot) - Math.max(ob.y0, L.top) >= 0.6 * Math.min(h, t); });
+  }
   function lineHeight(lines, g) {
-    const bands = (lines || []).map(L => L.bot - L.top).filter(h => h > 0).sort((p, q) => p - q);
+    const bands = lineBands(lines);
     const band = bands.length ? bands[bands.length >> 1] : 0;
     return band ? Math.min(g.pitch, LINE_BAND * band) : g.pitch;
   }
@@ -134,9 +148,9 @@
       // text and is never shorter than GRID_MIN_H of a line; a thick rule is
       // (a 4-pt rule under a few lines read black once a box's last row was
       // no longer counted inside it)
-      const bands = (lines || []).map(L => L.bot - L.top).filter(h => h > 0).sort((p, q) => p - q);
+      const bands = lineBands(lines);
       const band = bands.length ? bands[bands.length >> 1] : 0;
-      if (band && ob.y1 - ob.y0 < GRID_MIN_H * band && !atText) return { ...out, keep: false, why: 'shorter than a line' };
+      if (band && ob.y1 - ob.y0 < GRID_MIN_H * band && !atText && !onItsRow(lines, ob)) return { ...out, keep: false, why: 'shorter than a line' };
       return out;
     }
     const h = ob.y1 - ob.y0, w = ob.x1 - ob.x0;
@@ -150,7 +164,7 @@
     // set with double spacing the pitch is two and three lines' height, and a
     // bar over one line of it was "shorter than a line" (the vector golden's
     // 22-row bar at a pitch of 49, once its headings were read too).
-    if (h < GRID_MIN_H * lineHeight(lines, g) && !atText) return { ...out, keep: false, why: 'shorter than a line' };
+    if (h < GRID_MIN_H * lineHeight(lines, g) && !atText && !onItsRow(lines, ob)) return { ...out, keep: false, why: 'shorter than a line' };
     if (a.onLine >= ON_LINE || a.gap <= GRID_GAP * g.pitch) return out;
     return { ...out, keep: false, why: 'away from the text' };
   }

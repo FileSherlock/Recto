@@ -59,7 +59,7 @@ self.onmessage = async (e) => {
     // and the page's own colours (rgb, with the pens found in them), through
     // which it redraws a line on a palette page, and where the icons stand
     const page = { w: m.w, h: m.h, gray: m.gray };
-    for (const k of ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost', 'rgb', 'pens', 'penAt', 'pictures']) if (m[k]) page[k] = m[k];
+    for (const k of ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost', 'rgb', 'shown', 'pens', 'penAt', 'pictures']) if (m[k]) page[k] = m[k];
     const { res, pass } = await BlindOCR.readPageAuto(page, sets, {
       passHint: m.passHint,
       carry,

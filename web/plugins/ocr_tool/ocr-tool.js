@@ -145,7 +145,7 @@ function ocrWorkerRead(w, page, opts) {
     w.postMessage({ type: 'read', id, w: page.w, h: page.h, gray: page.gray,
       rgbQuant: page.rgbQuant || null, converted: page.converted || null, bandLo: page.bandLo || null, bandHi: page.bandHi || null,
       whitened: page.whitened || null, graphics: page.graphics || null, lost: page.lost || null,
-      rgb: page.rgb || null, pens: page.pens || null, penAt: page.penAt || null, pictures: page.pictures || null, setUrls: opts.setUrls,
+      rgb: page.rgb || null, pens: page.pens || null, penAt: page.penAt || null, shown: page.shown || null, pictures: page.pictures || null, setUrls: opts.setUrls,
       passHint: opts.passHint, carry: opts.carry });
   });
 }

@@ -159,7 +159,7 @@
       for (let i = 0, o = 0, p = 0; i < n; i++, o += 4) { rgb[p++] = rgba[o]; rgb[p++] = rgba[o + 1]; rgb[p++] = rgba[o + 2]; }
       const pictures = Engine.missingPictures({ w, h, rgb });
       const c = Engine.colourInk(w, h, rgba, 4, !!rgbQuant, pictures);
-      const own = { pictures, ...(rgbQuant ? { rgb, pens: c.pens, penAt: c.penAt ?? null } : {}) };
+      const own = { pictures, ...(rgbQuant ? { rgb, pens: c.pens, penAt: c.penAt ?? null } : { shown: rgb }) };      // (shown: for the account of all ink only)
       if (!c.removed && !c.convertedN) {
         let same = true;
         for (let i = 0; i < n && same; i++) if (c.gray[i] !== g[i]) same = false;
@@ -440,6 +440,11 @@
   // (cross-page baseline hints); it is scoped per pass config here so a
   // hint can never carry one pass's machinery (a union pool, a palette
   // read) into a stricter pass and weaken its certificate label.
+  //
+  // What a rung leaves unread: its □s, and one more for a row nobody read. A row of colour that was taken off, or
+  // of what the cleanup masks (`unsaid`), is not counted: no rung brings it back, so on a page that has one no rung would be good enough to stop at,
+  // and a tolerant one could win over a full exact read (EFTA00320308 p21: 7 rungs for 1).
+  const unreadIn = lines => lines.reduce((n, L) => n + (L.wiped || (L.unsaid && !L.set) ? 0 : L.fails.length + (!L.set && !L.fragOnly ? 1 : 0)), 0);
   async function readPageAuto(page, sets, opts) {
     const key = p => `${p.tol}|${p.quant ? 1 : 0}|${p.union ? 1 : 0}`;
     const hint = opts?.passHint;
@@ -466,8 +471,7 @@
         quant: pass.quant, union: !local && pass.union, formFields: local && pass.union, carry,
         progress: opts?.progress && ((d, t) => opts.progress(pass, d, t)) });
       if (opts?.onPass) opts.onPass(pass, r, Date.now() - t0);
-      const fails = r.lines.reduce((s, L) => s + L.fails.length, 0) +
-        r.lines.filter(L => !L.set && !L.fragOnly).length;
+      const fails = unreadIn(r.lines);
       const glyphs = r.lines.reduce((s, L) => s + L.glyphs.length, 0);
       return { res: r, pass, fails, glyphs };
     }
@@ -485,7 +489,7 @@
           // labelled ±1 read if it completes the page without losing ink.
           if (fails && fails * 200 <= glyphs) {
             const retry = await run({ ...pass, tol: 1 }, true);
-            if (!retry.fails && retry.glyphs >= glyphs && retry.res.lines.every(l => l.clean))
+            if (!retry.fails && retry.glyphs >= glyphs && retry.res.lines.every(l => l.clean || l.wiped || (l.unsaid && (!l.set || (!l.fails.length && l.residual === l.unsaidInk)))))
               return { res: retry.res, pass: retry.pass };
           }
           return { res: r, pass };
@@ -506,7 +510,7 @@
     return { res: best.res, pass: best.pass };
   }
 
-  const api = { loadSets, readPage, readPageAuto, blindPasses, passLabel, boxBetween: Engine.boxBetween,
+  const api = { loadSets, readPage, readPageAuto, unreadIn, blindPasses, passLabel, boxBetween: Engine.boxBetween,
     detectObjects: Engine.detectObjects, findBands: Engine.findBands,
     scanLine: Engine.scanLine, whitenColored, quantMap: Engine.quantMap, snapConverted: Engine.snapConverted,
     unionSets: Engine.unionSets, parseBundleDir, materializeSet };

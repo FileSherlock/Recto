@@ -15,7 +15,7 @@ import { WEB } from '../../../tools/build.mjs';
 
 const DIR = path.join(WEB, 'plugins', 'ocr_tool');
 const skip = !fs.existsSync(path.join(DIR, 'ocr-worker.js')) && 'plugin not installed';
-const FIELDS = ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost', 'rgb', 'pens', 'penAt', 'pictures'];
+const FIELDS = ['rgbQuant', 'converted', 'bandLo', 'bandHi', 'whitened', 'graphics', 'lost', 'rgb', 'shown', 'pens', 'penAt', 'pictures'];
 const sample = (k, i) => k === 'graphics' ? [{ x0: 0, x1: 1, y0: 0, y1: 0 }] : k === 'pens' ? [[0, 0, 238, 9]] : k === 'pictures' ? [{ x: 3, y: 4 }] :
   new Uint8Array(k === 'rgbQuant' ? 256 : 2).fill(i);
 
