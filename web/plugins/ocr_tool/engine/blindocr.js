@@ -129,7 +129,9 @@
       if (bin) { url = bin; names = rest; all = !rest.length; }
       else { url = list[0].replace(/[^/]*$/, 'glyphs.bin'); names = rest; }
     }
-    const r = await fetch(url, { cache: 'no-store' });
+    // An address with a content hash (Recto's ?v=…) never changes what it holds: the browser may keep it.
+    // Without one the bundle of a rebuilt set would be read from the cache, so it is asked for again.
+    const r = await fetch(url, { cache: /[?&]v=/.test(url) ? 'default' : 'no-store' });
     if (!r.ok) throw new Error(`glyph bundle fetch failed: ${url} (${r.status})`);
     const bundle = parseBundleDir(new Uint8Array(await r.arrayBuffer()));
     const out = [];
