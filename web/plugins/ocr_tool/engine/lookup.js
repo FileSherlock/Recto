@@ -786,14 +786,17 @@
     // A row of underscores and the line it stands on. `_` is drawn two rows under the baseline: where no other letter hangs down, a row
     // of paper makes a band of its own of it. Read alone, the two `_` of `Je_Travel_Instructions.docx` came out once more as a line, and
     // `_____/` or `> _____` as two. So the two bands are read again as one, with the fonts that read them, and that read takes their
-    // place if it has every letter of both, none more, and nothing open
+    // place if it has every letter of both, none more but a `_`, and nothing open
+    // (Read alone a `_` can be a `–` as well, seven rows further down: the one behind a Courier link was certified as that. On the rows of a `_` it is asked as one)
+    const DASH = /^[-_–—]$/;
     for (let j = 1; j < bands.length; j++) {
       const i = j - 1, low = best.get(j) ?? [], up = best.get(i) ?? [], was = [...up, ...low];
-      if (bands[j][1] - bands[j][0] > 4 || bands[j][0] - bands[i][1] > 8 || !low.some(L => !L.fragOnly) || low.some(L => L.set && L.glyphs.some(g => g.ch !== '_')) || !up.some(M => M.set && bands[j][0] >= M.baseline && bands[j][0] - M.baseline <= 5)) continue;
+      if (bands[j][1] - bands[j][0] > 4 || bands[j][0] - bands[i][1] > 8 || !low.some(L => !L.fragOnly) || low.some(L => L.set && L.glyphs.some(g => !DASH.test(g.ch))) || !up.some(M => M.set && bands[j][0] >= M.baseline && bands[j][0] - M.baseline <= 5)) continue;
       const names = [...new Set(was.flatMap(L => (L.set?.parts ?? (L.set ? [L.set] : [])).map(q => q.name)))], own = R => R.filter(L => L.set).flatMap(L => L.glyphs.map(g => ({ y: L.baseline, ch: g.ch, pen: g.pen })));
       const { lines: now } = await Engine.readPage({ ...page, _det: { ...det, bands: [[bands[i][0], bands[j][1]]], part: true } }, [pooled(names)], { tol: 0, quant, progress: opts.progress, propose: opts.propose });
-      const all = !was.some(open), had = own(was.filter(L => L.set && L.clean)), got = own(now), has = (R, p) => R.some(q => p.ch === q.ch && p.pen === q.pen && Math.abs(p.y - q.y) <= 1);
-      if (!now.some(L => L.set) || now.some(open) || !had.every(p => has(got, p)) || (all && (now.length >= was.length || !got.every(p => has(had, p))))) continue;
+      const all = !was.some(open), had = own(was.filter(L => L.set && L.clean)), got = own(now), dashes = new Set(low.flatMap(L => (L.set ? L.glyphs.filter(g => g.ch !== '_').map(g => g.pen) : [])));
+      const like = p => p.ch !== '_' && DASH.test(p.ch) && dashes.has(p.pen) && p.y > bands[i][1], has = (R, p) => R.some(q => (p.ch === q.ch && p.pen === q.pen && Math.abs(p.y - q.y) <= 1) || ((like(p) ? q.ch === '_' : like(q) && p.ch === '_') && Math.abs(p.pen - q.pen) < 6));
+      if (!now.some(L => L.set) || now.some(open) || !had.every(p => has(got, p)) || (all && (now.length >= was.length || !got.every(p => p.ch === '_' || has(had, p))))) continue;
       best.set(i, now); best.set(j, []); from.set(i, 'with its underscores');
     }
 
@@ -856,7 +859,7 @@
     // (…and where they stay two lines, what other lines on its baseline hold letter for letter is no line of its own)
     read = read.filter(L => !(L.set && L.clean && L.glyphs.length && L.glyphs.every(g => g.ch === '_') && L.glyphs.every(g => read.some(M => M !== L && M.set && M.baseline === L.baseline
       && M.glyphs.some(q => q.ch !== '_') && M.glyphs.some(q => q.ch === g.ch && Math.abs(q.pen - g.pen) < 0.5)))));
-    if (!page._det?.part) onceSaid(page, det.mask, read);
+    if (!page._det?.part) { onceSaid(page, det.mask, read); Engine.crossed(page, det.mask, read, quant); }
     const t6 = now();
     // (colour no pen explains is an open row too, and so is what the account of all ink leaves)
     const said = Engine.withWiped(read, Engine.wipedRows(page, det, read)), lines = page._det?.part ? said : Engine.withAccount(page, said, det.objects);

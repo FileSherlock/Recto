@@ -959,6 +959,14 @@
       "file": "timesi.ttf",
       "sizePx": 12,
       "plain": false
+    },
+    "ariali16": {
+      "family": "Arial",
+      "bold": false,
+      "italic": true,
+      "file": "ariali.ttf",
+      "sizePx": 16,
+      "plain": true
     }
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = OCR_SET_FONTS;
