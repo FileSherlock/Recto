@@ -16,7 +16,7 @@
   const REST = [{ tol: 1 }, { tol: 2 }, { tol: 2, union: true }];
   const POOR = 6;                       // Poor means more than one unread item per six letters.
   const SAMPLE = 4;                     // Initial number of poor rows to sample
-  const SAMPLE_MS = 10000;              // Shared sampling budget in milliseconds
+  const SAMPLE_MS = 10000;              // Sampling budget in ms. At 6000 a busy machine lost EFTA00588907 p1.
   const READS = 12;                     // Stop sampling early at this score.
   const LATE = new Error('the sample is over its time');
 
@@ -135,6 +135,7 @@
     // Retry only when poor rows number at least half the certified lines. Smaller groups
     // showed no gain.
     if (!rungs.length || !poor.length || 2 * poor.length < lines.filter(certified).length) return best;
+    if (opts.sample !== 0 && !typeset(page, det.mask)) return best;
 
     const read = tolerantReader(page, library, opts);
     const sizes = opts.sample === 0 ? null : await sampleSizes(poor, library, read, opts);
@@ -221,6 +222,47 @@
     return x1 - x0 >= 2 * high && 5 * paper >= (x1 - x0 + 1) * high - bar;
   }
 
+  /** Tell typeset text from scans and pictures before the slow passes. Typeset letters stand
+   * on pure white and return with the same pixels. Return false if under 60% of the paper 2–3
+   * px beside black ink is pure white, or if under 5% of at least 100 letter-sized shapes
+   * repeat. Shorter texts can lack repeats. The 1,103 mostly certified pages among 1,684
+   * (seeds 424243 and 70001) had at least 67% and 7%. The rule met 111 pages, none of them
+   * helped by a tolerance. White on the whole page says little: 235 of 309 pages without a
+   * certified line have over 90%. */
+  function typeset(page, mask) {
+    const { w, h, gray } = page, n = w * h;
+    let beside = 0, white = 0;
+    for (let y = 0; y < h; y++) for (let x = 3, i = y * w + 3; x < w - 3; x++, i++) {
+      if (gray[i] >= 128 || mask[i]) continue;
+      for (const d of [-3, -2, 2, 3]) if (gray[i + d] >= 200 && !mask[i + d]) { beside++; if (gray[i + d] === 255) white++; }
+    }
+    if (white < 0.6 * beside) return false;
+
+    const seen = new Uint8Array(n), count = new Map(), px = [];
+    let shapes = 0;
+    for (let s = 0; s < n; s++) {
+      if (gray[s] === 255 || seen[s] || mask[s]) continue;
+      let x0 = w, x1 = 0, y0 = h, y1 = 0;
+      px.length = 0; px.push(s); seen[s] = 1;
+      for (let k = 0; k < px.length; k++) {
+        const x = px[k] % w, y = (px[k] - x) / w;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        for (let v = Math.max(0, y - 1); v <= Math.min(h - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(w - 1, x + 1); u++) {
+          const j = v * w + u;
+          if (!seen[j] && gray[j] !== 255 && !mask[j]) { seen[j] = 1; px.push(j); }
+        }
+      }
+      const wide = x1 - x0 + 1, high = y1 - y0 + 1;
+      if (high < 6 || high > 60 || wide < 3 || wide > 200 || px.length < 20) continue;
+      shapes++;
+      let key = wide * 64 + high;
+      for (const i of px.sort((a, b) => a - b)) key = Math.imul(key ^ ((i / w | 0) - y0) * 211 + i % w - x0, 16777619) ^ gray[i];
+      count.set(key, (count.get(key) ?? 0) + 1);
+    }
+    let again = 0; for (const k of count.values()) if (k > 1) again += k;
+    return shapes < 100 || again >= 0.05 * shapes;
+  }
+
   // Assume two lines reuse ink if their baselines differ by under 8 px and glyph advances
   // overlap by more than 1 px.
   function sameInk(L, M) {
@@ -277,7 +319,7 @@
     return out;
   }
 
-  const api = { readPageAuto, merge, textLike };
+  const api = { readPageAuto, merge, textLike, typeset };
   if (node) module.exports = api;
   else root.OCRReadLookup = api;
 })(typeof self !== 'undefined' ? self : this);
