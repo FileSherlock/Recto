@@ -1,11 +1,10 @@
 # Frontend — JavaScript Module Reference
 
-Recto is a single-page application in vanilla JavaScript, and the page is all there is:
-opening a document, rasterizing pages, extracting text, measuring text and detecting masks
-all run in the browser. Nothing is transpiled or bundled. `tools/build.mjs` assembles
-`web/index.html` from `web/core/index.template.html` and each plugin's
-[`plugin.json`](../api-reference/api-reference.md#pluginjson--the-plugin-manifest); the
-scripts are plain `<script>` tags in a fixed order.
+Use the load order below to check which globals a script can use at startup.
+`tools/build.mjs` combines `web/core/index.template.html` with the plugins'
+[manifests](../api-reference/api-reference.md#pluginjson--the-plugin-manifest) to
+generate `web/index.html`. The browser loads plain script tags in order, without a
+bundler or transpiler.
 
 ## Loading Order
 

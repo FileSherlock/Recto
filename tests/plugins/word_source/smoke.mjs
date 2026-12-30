@@ -1,6 +1,5 @@
-// The Word document behind a page, in the real app: a PDF with letters where
-// Word put them is opened, recognised, laid as Frame text, typed into, taken
-// back and written as a Word file.
+// Open a PDF in the app, recognize its Word layout and convert it to Frame text.
+// Test typing, undo and Word export.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

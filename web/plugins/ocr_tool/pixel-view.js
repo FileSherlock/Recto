@@ -1,42 +1,19 @@
-// pixel-view.js — MuPDF pixel view (Recto-owned adapter, like ocr-tool.js).
+// Draw text boxes with engine/render.js and the reader's glyphs. Snap
+// x to ¼ px and the baseline to whole pixels. Keep the drawing rules in
+// tol0. This adapter selects sets and positions, tints the raster and
+// compares it with the page.
 //
-// Draws every text box the way mupdf would have rasterized it onto this page:
-// the reader's own glyph bitmaps (glyphs.bin — already downloaded for OCR),
-// on mupdf's ¼-px pen lattice, on a whole-pixel baseline, composited through
-// the certified blend law. The laws live in engine/render.js (synced verbatim
-// from tol0, where `npm run certify:render` proves them against real mupdf).
-// This file only decides WHICH set draws a box, WHERE its pens are, and how
-// the raster is tinted and diffed.
+// Find the switches under Display in the Text panel or under Settings.
+//   #ocr-pixel-view   Replace SVG text with raster text. Ink darkness
+//                     controls opacity.
+//   #ocr-pixel-diff   Show matches faintly, differences in red and
+//                     unexplained page ink in orange.
 //
-// Two switches (settings.html — the Text panel's Display section, or the
-// Settings panel without one):
-//   MuPDF pixels (#ocr-pixel-view)  raster instead of SVG text, tinted like
-//                                   the SVG text would be, alpha = ink darkness
-//   Diff         (#ocr-pixel-diff)  matching ink pixels faint; pixels that
-//                                   DIFFER from the page solid red; page ink
-//                                   the OCR left UNEXPLAINED solid orange —
-//                                   zero red and zero orange means the line
-//                                   IS the page
-//
-// The Diff compares exactly what the reader compared: the viewer's page
-// raster through the same PageEngine buffer and colour whitening, through
-// the page's palette map when the line was read with a palette pass, and
-// NEVER under the reader's object mask or box halos (redaction boxes, rules,
-// their padded rows and the ±2-column halo around a box — a descender dipping
-// into a box's padding, or a glyph half-swallowed by the redactor, is
-// `masked`, not a mismatch). Then it runs the reader's residual the other
-// way round: page ink inside the line's band that no drawn glyph explains
-// (a quote mark the reader never transcribed) is reported as `unexplained`.
-// So "exact" here means what "byte-clean" means in the reader: tolerance 0.
-// A line read at ±n is held to ±n and counted apart, as "within ±n". An
-// orange line the reader was unsure about shows exactly which ink it missed.
-//
-// Attaches to text_tool through ONE guarded seam: svg-renderer.js calls
-// window.utbPixelRender(box, xs, baseline) for every box it draws and shows
-// the returned raster instead of its <text>; null means "draw as always".
-// window.utbPixelRenderOn() and the 'pixels:changed' hook say whether it is
-// drawing (the Text panel locks what it cannot draw).
-// Nothing in text_tool or the core knows this file exists.
+// Compare the same PageEngine buffer, colour handling and palette as
+// the reader. Ignore masked objects, padded rule rows and the two-column
+// halo around boxes. A missing quote within the band counts as unexplained
+// ink. Check the tolerance even when no red or orange appears. A line
+// that matches within ±n stays separate from exact results.
 
 const pixelView = {
   on: false,

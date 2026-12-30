@@ -1,11 +1,9 @@
 # image_adjust — Affinity's adjustments of the page view
 
-`web/plugins/image_adjust/` shows a document's pages through Affinity-style adjustment
-layers: **Invert**, **Curves**, **Levels**, **Brightness / Contrast** and **Threshold**, each
-computed as Affinity 3 computes it for an 8-bit RGB document. It is for reading scans —
-invert them, raise their contrast, stretch the darkest tones to see what a poor redaction
-left. **The document is never changed**: `Doc`, the other plugins and their analyses keep
-reading the page's own pixels.
+Use **Invert**, **Curves**, **Levels**, **Brightness / Contrast** or **Threshold** to
+make a scan easier to read. The adjustments follow Affinity 3's 8-bit RGB
+calculations. They affect only the display. `Doc` and other plugins continue to use
+the original pixels.
 
 The button starts under More tools.
 

@@ -1,8 +1,6 @@
-// inline-edit.js
-// Double-click an embedded or harfbuzz text span to edit its text inline.
-// Uses a <foreignObject> overlay with a styled <input> that matches the
-// span's font / size / color for a WYSIWYG experience.
-// Redaction spans are excluded (their text is machine-managed).
+// On double-click, place an HTML input in an SVG foreignObject over the text.
+// Match its font, size and colour. The editor manages redaction labels
+// separately.
 
 (function initInlineEdit() {
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -11,7 +9,7 @@
   // ── Enter inline edit ─────────────────────────────────────────
 
   function enterInlineEdit(box) {
-    // Guard: only embedded / harfbuzz spans are editable
+    // Keep redaction labels out of inline editing.
     if (box.type === 'redaction') return;
     // Artistic / Frame text is edited in place by story-edit.js
     if (box.textMode) { window.enterStoryEdit?.(box); return; }

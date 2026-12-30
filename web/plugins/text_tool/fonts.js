@@ -1,21 +1,6 @@
-// fonts.js — the font catalogue on the browser side.
-//
-// Fetches generated/fonts.json (assets/fonts/fonts.json + which files are
-// installed, written by the build),
-// then does the three things every face needs done once:
-//   1. @font-face rules for every installed style, so SVG text in
-//      font-family "Nimbus Roman" is drawn with the actual URW file — the
-//      face MuPDF rendered the scan with — instead of whatever the OS picks;
-//   2. the Text panel's font menu (#fabric-font-family), one option per
-//      family, MuPDF's own faces first;
-//   3. window.FontCatalog for everyone else: has(), familyForPdfName(),
-//      select(family, sizePt), metrics(), fileUrl().
-//
-// Two generic events choose the default face, so no plugin is named here:
-//   document:loaded   — the core's declared PDF fonts (pdfFonts) and sampled
-//                       body size (sizePt) set the initial selection;
-//   typography:detected ({ fontFamily, sizePt, source }) — an analysis plugin
-//                       that measured the page (an OCR read, say) overrides it.
+// Load generated/fonts.json to identify available font files.
+// Keep catalogue entries for missing faces so the UI can show their
+// status. Use the same files for browser drawing and HarfBuzz measurement.
 (function () {
   const catalog = { families: [], byFamily: new Map(), default: 'Times New Roman', staticBase: 'assets/fonts/', ready: null };
 

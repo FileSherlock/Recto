@@ -1,5 +1,5 @@
-// tools/recto-cli.mjs as a program: the JSON envelope, exit codes, errors,
-// --text, --lang, --fail-on, schema. What an agent or a CI job relies on.
+// Check the command-line interface that scripts and CI jobs depend on. Cover JSON
+// structure, exit codes, errors, --text, --lang, --fail-on and schema.
 //
 //   node --test "tests/cli/*.test.mjs"
 

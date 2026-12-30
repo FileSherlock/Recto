@@ -1,9 +1,9 @@
 /* =========================================================
    Doc — the document service
    =========================================================
-   Opening a document, its pages, pixels and raw text — all in the browser.
-   This is the ONLY file that talks to pdf-worker.js (the module worker that owns
-   MuPDF and the open PDF); the viewer and every plugin go through `Doc`:
+   Use Doc for metadata, page images, pixel data and raw text.
+   Only this service sends requests to pdf-worker.js. The worker
+   owns MuPDF and the open document.
 
      Doc.open(fileOrBlobOrArrayBuffer, name, { early })
          → { sha256, numPages, pageWidth, pageHeight, pxPerPt, pdfFonts,

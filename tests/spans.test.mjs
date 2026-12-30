@@ -1,7 +1,6 @@
-// web/plugins/embedded_text_viewer/extract.js against the recorded reference
-// spans: for every golden PDF page the spans — full (per-character positions)
-// and lean — equal the recording's to within 1e-6, in the page's pixel space
-// (Doc.pageSize, as etv-fetch.js passes it).
+// Compare full and compact spans from embedded_text_viewer/extract.js with each
+// reference PDF page. Check positions in Doc.pageSize coordinates within 1e-6.
+// Full spans include individual character positions.
 //
 // scan-tall was recorded in a cropped 816 × 1056 space; its pixel space is now
 // the whole scan, 816 × 1078 (tests/golden/README.md, "Departures"). Its spans

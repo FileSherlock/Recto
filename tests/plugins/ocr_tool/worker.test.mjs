@@ -1,8 +1,8 @@
-// ocr_tool's read worker gets the page whitenColored made — the colour law's
-// band, the whitened map and the lost ink — not just the grays. Until
-// 2026-10-11 only `converted` crossed: on recto-eval's colour pages the
-// worker read 203 □ where the same engine on the whole page reads 114.
-// Skipped when the plugin is not installed.
+// Check that the worker receives all fields from `whitenColored`,
+// including the colour range, whitening map and lost ink. With just
+// gray pixels and the `converted` field, the worker left 203 clusters (□) unread
+// on recto-eval's colour pages. With all fields it left 114. Skip
+// these tests if the plugin is absent.
 //
 //   node --test "tests/**/*.test.mjs"
 

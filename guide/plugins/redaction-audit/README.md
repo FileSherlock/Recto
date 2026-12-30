@@ -1,16 +1,29 @@
 # Pre-release redaction audit (`redaction_audit`)
 
-Checks an open PDF before release — right in the browser, in a dedicated WebAssembly worker — and lists what a reader of the file could still learn and how to fix it: which redaction tool touched the file (from Form XObject fingerprints and baseline geometry, even after metadata is wiped), text or clickable links left under a bar, unapplied redaction marks, earlier incremental-save revisions, embedded font subset residues, measurable bar widths (with single-word and two-word fit counts, directory contexts and equal-width bar links), metadata, comments, attachments and hidden layers.
+Before releasing a PDF, open **Redaction Audit**. The browser worker checks for text
+and links under bars, unapplied marks, earlier revisions, embedded glyphs, metadata,
+comments, attachments and hidden layers. It also checks bar geometry and PDF objects
+for signs of the redaction tool. Measurable widths can reveal patterns through fit
+counts for words and pairs, directory context and links between bars of equal width.
 
-Like `tools/recto-cli.mjs audit` and `triage`, it upholds the pre-release check contract: **it reports counts, geometry, finding codes and fixes only — never hidden text, metadata values, link URIs or candidate words.** Nothing leaves the browser.
+The audit runs locally. As on the [command line](../../cli/README.md),
+the report omits hidden text, link addresses and candidate words.
+Check the JSON before sharing it. It can include visible text beside
+a bar and the PDF's `Producer` and `Creator` strings.
 
-| File | What it is |
+When adding a card, use `textContent` for strings from the PDF.
+Never pass them to `innerHTML` because they can contain markup.
+
+| File in `web/plugins/redaction_audit/` | Responsibility |
 |---|---|
-| `web/plugins/redaction_audit/engine/*.mjs` | The pure-JS audit & triage engine (`page-walk`, `pdf-objects`, `findings`, `redactor`, `encoded-text`, `edge-traces`, `analyze`, `audit`, `triage`), kept byte-identical to `tools/cli/*.mjs` (`tests/plugins/redaction_audit/core.test.mjs`), plus `wordlist-parse.mjs` |
-| `web/plugins/redaction_audit/audit-worker.js` | Dedicated `{ type: 'module' }` Web Worker owning its own MuPDF + HarfBuzz WebAssembly instances and optional `MaskCore` (supporting both `audit` and zero-text `triage`), terminated when a document closes so WASM heap memory returns to the OS |
-| `web/plugins/redaction_audit/redaction-audit.js` | Docked side panel, EN/DE switch, redactor tool badge, low-bar baseline tags, JSON report export, risk filter pills, bar cards, SVG page overlays and `window.RedactionAudit.triage()` |
-| `web/plugins/redaction_audit/panel.html` | `#ra-panel` (`data-side-panel`) |
-| `web/plugins/redaction_audit/toolbar_button.html` | `#toggle-ra-tool` and its severity/count badge (`#ra-badge`) |
+| `engine/*.mjs` | Run audit and triage. The shared modules must match `tools/cli/` byte for byte. `wordlist-parse.mjs` handles word lists in the browser. |
+| `audit-worker.js` | Run both checks with MuPDF, HarfBuzz and, when available, `MaskCore`. Closing a document stops the worker and releases WebAssembly memory. |
+| `redaction-audit.js` | Manage the panel, language, badges, risk filters, bar cards, page overlays, JSON export and `window.RedactionAudit.triage()`. |
+| `panel.html` | Define the docked `#ra-panel` with `data-side-panel`. |
+| `toolbar_button.html` | Define the toolbar button (`#toggle-ra-tool`) and its badge (`#ra-badge`). |
+
+Run `node --test tests/plugins/redaction_audit/core.test.mjs` to
+check the shared modules.
 
 ## The panel
 
@@ -25,7 +38,7 @@ Like `tools/recto-cli.mjs audit` and `triage`, it upholds the pre-release check 
 
 It is a docked side panel (`data-side-panel`, `order: 35`), 360 px wide by default and resizable by its left grip (or a bottom sheet on screens `≤ 768 px`), sharing the right side one at a time via `sidepanel:shown`. Its open state, language and overlay toggle are kept in `localStorage` (`recto.audit.open`, `recto.audit.lang`, `recto.audit.overlays`); by default it starts closed and spawns no worker until opened.
 
-The summary card displays the detected **Redactor tool** badge (e.g., `Adobe Acrobat (high)`, `Pdftools / 3-Heights (high)`, `PDF-XChange Editor (high)`) with a hover tooltip listing the structural Form XObject and baseline evidence; individual bar cards tag bars exhibiting Adobe Acrobat's 1-pt downward and 1-pt leftward shift (`low bar (-1 pt)`, `-1 pt left`). `window.RedactionAudit.triage()` runs the fast zero-text triage pass in the same worker.
+The summary card displays the detected **Redactor tool** badge (e.g., `Adobe Acrobat (high)`, `Pdftools / 3-Heights (high)`, `PDF-XChange Editor (high)`) with a hover tooltip listing the structural Form XObject and baseline evidence; individual bar cards tag bars exhibiting Adobe Acrobat's 1-pt downward and 1-pt leftward shift (`low bar (-1 pt)`, `-1 pt left`). `window.RedactionAudit.triage()` uses the same worker to check glyphs and bar widths. It omits page text from its result.
 
 Clicking any bar card (or a peer chip under `same width:`) turns to that bar's page via `goToPage`, scrolls the bar into view and pulses its SVG frame; clicking a bar's SVG frame on the page selects and scrolls to its card in the panel.
 

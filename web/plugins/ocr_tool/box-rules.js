@@ -1,46 +1,24 @@
-// box-rules.js — which of the reader's boxes are redactions. Recto-owned and
-// DOM-free: the page loads it as a classic script before ocr-tool.js, the node
-// tests import the same file; it defines globalThis.OCRBoxRules, nothing else.
+// Classify dark regions returned by the OCR engine. Load OCRBoxRules
+// before ocr-tool.js. The Node tests use the same DOM-free script.
 //
-// The engine's detectObjects (tol0, verbatim) calls any long near-solid dark
-// run a box, so a grey table cell, a logo's plate, a thick rule, a photograph
-// or a page border arrives here beside the redactions. Two questions sort them:
+// 1. Remove duplicate coverage. A separator can join two bars on some
+//    rows while leaving them separate on others. deoverlap replaces
+//    the enclosing box with only the parts outside the smaller boxes.
+// 2. Test the interior one pixel inside the antialiased rim. Require
+//    BLACK_FRACTION of pixels at or below BLACK_MAX. Keep the reader's
+//    decision when the box has no interior.
+// 3. Check the text grid only after MIN_ROWS distinct rows. Count unread
+//    bands too. With less evidence, retain every black box.
 //
-//   1. Is it black? A redaction is solid black ink: its interior, one pixel in
-//      from every side (past the AA rim), must be at least BLACK_FRACTION
-//      black — BLACK_MAX is a level scan noise stays under. A box too thin to
-//      have an interior keeps the reader's word.
-//   2. Is it where text is? A redaction covers text, so it sits on the page's
-//      text grid. Either visible text shares its rows — a line's band overlaps
-//      it by ON_LINE of its height, the other words of the line the name was
-//      on — or the whole line went under the bar and a line lies within
-//      GRID_GAP × pitch above or below it: one line's bar, or a block of
-//      lines. Either way it is at least GRID_MIN_H × pitch tall — a thick
-//      rule (5–8 rows, past the engine's 4-row rule limit) is shorter than
-//      any bar. A box narrower than the run rule's 40 px (stack-born) and
-//      taller than NARROW_TALL lines is a border or the junction of two
-//      lines' touching bars, not a bar a name could fit. The grid is trusted
-//      only from MIN_ROWS distinct text rows; a page with fewer — an image, a
-//      page the reader could not read — keeps every black box. Unread bands count as rows: they have a top, a bottom
-//      and a baseline like a read line.
+// A bar must overlap a line by ON_LINE of its height or fall within
+// GRID_GAP × pitch of one. Require height ≥ GRID_MIN_H × pitch to exclude
+// thick rules. For widths below 40 px, heights above NARROW_TALL lines
+// suggest a border or a junction between bars.
 //
-// Measured 2026-09-22 on the corpus (startup document, EFTA00382083 and
-// EFTA01011184 to page 20, the goldens) and on EFTA00173953 (23 bars, most of
-// them on unread bands): every real bar overlaps a line by 0.47–0.84 of its
-// height or lies 0–11 px from one, and is 0.78–1.27 lines tall; nothing real
-// is off the grid, and the rule drops nothing on those pages. What it drops:
-// a 5–8 px black rule (a line is taller), a black plate or photograph away
-// from the text, a page border along it, the 35 × 34 px junction piece the
-// touching Subject-block bars of EFTA00173953 leave (redaction ink, but no
-// name fits it).
-//
-// Before either question: bars that touch across a separator come out of the
-// engine's segmentation twice — the rows the separator's ink bridges make one
-// long run across two or three bars, and the rows it does not make each bar
-// on its own — so a box CONTAINING other boxes on its rows arrives beside its
-// pieces (EFTA00173953's Subject block: 291–615 beside 434–529 and 536–615).
-// The container is no bar; what it covers beyond its pieces, the first bar,
-// is. deoverlap() replaces every container by those remainders.
+// On the September 2026 sample, real bars overlapped a line by 47–84%
+// or lay within 0–11 px of one. Their heights ranged from 0.78 to 1.27
+// line pitches. The checks kept all sampled bars, including those on
+// unread rows in EFTA00173953, and excluded a 35 × 34 px junction.
 (function (root) {
   'use strict';
 

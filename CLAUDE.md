@@ -1,14 +1,18 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Use this guide when working on Recto with Claude Code.
 
 ## What this is
 
-Recto is an extensible PDF editor that runs entirely in the browser: open a PDF or scanned image, edit/add text with
-true font metrics (HarfBuzz shaping), mask regions, inspect embedded text. Vanilla JS + SVG + WebGL, MuPDF and
-HarfBuzz as WebAssembly. It is a static website — no server code, no build step beyond one scan script, no bundler,
-no JS package manager — and a user's document never leaves the browser. The site needs no Python: `tools/dev/*.py`
-are standalone maintenance scripts (font files, the refiner's word list), run by hand when their inputs change.
+Recto is a static PDF editor. Users can open PDFs and scanned images,
+inspect embedded text, edit or add text and mask regions. The document
+stays in the browser.
+
+The site uses JavaScript, SVG and WebGL. MuPDF and HarfBuzz run as
+WebAssembly. HarfBuzz supplies font metrics and shaping. A single script
+assembles the site. It needs no bundler, package manager, server-side
+application or Python runtime. Run the maintenance scripts in
+`tools/dev/*.py` manually when their inputs change.
 
 ## Commands
 
@@ -22,17 +26,20 @@ node tests/smoke/smoke.mjs              # browser smoke test over every golden d
 node tools/recto-cli.mjs audit <file.pdf> [--text]   # pre-release check of a PDF's redactions, JSON out (also: triage, profile, schema, help)
 ```
 
-Deploying is publishing `web/` on any static host after `node tools/build.mjs`; `.wasm` must be served as
-`application/wasm`. `web/index.html` and `web/generated/` are build output (gitignored).
+To deploy, run `node tools/build.mjs` and publish `web/` on a static
+host. Serve `.wasm` as `application/wasm`. Git ignores the build outputs
+`web/index.html` and `web/generated/`.
 
 ## Architecture: core + plugins, one manifest, one event bus
 
-The dividing line is strict: **the core (`web/core/`) opens the document, reports its typography, hands out page
-rasters one at a time, and runs no analysis.** Opening yields metadata only; pages are produced on demand, which is what
-lets multi-thousand-page files open in a fraction of a second. Every feature beyond that is a plugin — a
-self-contained folder under `web/plugins/` that can be deleted with no dangling reference, or dropped in to add the
-feature. Full docs live in `guide/` (start with `guide/architecture/architecture-overview.md` and
-`guide/tool-expansion-guide.md`).
+**The core in `web/core/` runs no analysis.** It opens the document,
+reports typography and supplies page rasters on demand. Opening returns
+only metadata, so even files with thousands of pages can open quickly.
+
+Put each additional feature in a self-contained folder under `web/plugins/`.
+Adding or removing the folder must leave no unresolved references. See
+the [architecture overview](guide/architecture/architecture-overview.md)
+and [plugin guide](guide/tool-expansion-guide.md).
 
 - **`plugin.json` — what a plugin contributes.** Name (= folder name), `order`, `styles`, the five HTML slots
   (`toolbar_button` → the left tool column, `options_bar` / `ribbon_bar` → the ribbon, `sidebar` → a right panel,
@@ -80,42 +87,66 @@ plugin may use a baseline plugin's global, guarded (`typeof Shaping !== 'undefin
 
 ## Command line (`tools/recto-cli.mjs`)
 
-The same engine without a browser, for people, scripts and AI agents: `profile` (how a PDF was made, what it carries
-besides the page), `audit` (every redaction bar: text still under it, a measurable width, the fit count against word
-lists, plus the document checks), `schema` (fields and the finding catalogue). One JSON envelope on stdout, stable
-finding codes, exit codes 0 / 1 error / 2 usage / 3 `--fail-on` reached. The code is `tools/cli/*.mjs` (node only, no
-DOM; it walks pages through a MuPDF device, reads glyph outlines with HarfBuzz and uses `webgl_mask`'s `MaskCore` for
-bars on scans); the tests are `tests/cli/`, on redacted PDFs they build in memory. Full reference:
-`guide/cli/README.md`. The audit's promise is part of the contract: it reports that something can be learned and how
-to fix it, never what a bar hides — no field may carry hidden text or candidate words (a test holds every fixture to
-that). It is meant for documents before release, one's own or with the owner's consent.
+Use the CLI to check a PDF before release. Check only your own documents
+or ones the owner has authorized you to check. Report what a reader
+might learn and how to fix the problem. **No output field may include
+hidden text or candidate words.** The CLI tests enforce this on every
+fixture.
+
+| Command | Use it to |
+|---|---|
+| `profile` | Check how the PDF was made and what else it contains. |
+| `triage` | Screen a file or folder for redaction risks. The check reads glyphs but leaves page text out of the result. |
+| `audit` | Check each bar for covered text, measurable width and fit counts against word lists. Include document checks. |
+| `schema` | Look up fields and stable finding codes. |
+
+By default the CLI writes one JSON object to stdout. Exit codes are 0
+for completion, 1 for an error, 2 for a usage error and 3 when a finding
+reaches `--fail-on`. See the [CLI reference](guide/cli/README.md).
+
+`tools/cli/*.mjs` runs in Node without the DOM. It walks pages with a
+MuPDF device, reads glyph outlines with HarfBuzz and uses the `webgl_mask`
+plugin's `MaskCore` to find bars on scans. Tests in `tests/cli/` build
+redacted PDFs in memory.
 
 ## Goldens and exactness
 
-`tests/golden/` holds recorded reference outputs (open metadata, decoded-pixel hashes of page rasters, spans, masks,
-font lists and metrics, widths — see its README). The suites hold the code to them: rasters and mask regions pixel for
-pixel, spans within 1e-6, HarfBuzz numbers to the last digit. **A change to anything the goldens cover is done when
-they pass, not when it looks right**; where a golden cannot be met, the page, the difference and the cause are
-written down (`tests/golden/README.md`, "Departures"). Page rasters are the page's own scan —
-its samples, never resampled or cropped, set upright with exact integer arithmetic — or a 96-dpi render of a page
-without one; plugins that read or redraw a page certify their result against those bytes.
+Compare changes with [the recorded outputs](tests/golden/README.md).
+These cover metadata, decoded pixels, spans, masks, font lists, metrics
+and widths. A change is complete only when the relevant tests pass.
+Require identical raster and mask pixels, span differences within 1e-6
+and exact HarfBuzz results. Document any unavoidable difference, the
+page and its cause in [Departures](tests/golden/README.md#departures).
 
-`web/vendor/` holds the pinned WebAssembly builds (MuPDF 1.28.0, harfbuzzjs 1.6.1 = HarfBuzz 14.4.0); read
-`web/vendor/README.md` before upgrading either — the core reads two MuPDF structs from the wasm heap, and the shaper
-applies the legacy `kern` table that the minimal HarfBuzz build leaves out. A plugin may carry files synced verbatim
-from another repository, or be developed in one as a whole (its README under `guide/plugins/` says which folders);
-those copies are never edited here — they change in that repository and are synced in. That repository's dev server
-is this one's with `--plugin` (`build({ overlay })`): the site's own page with its working copy in place of the copy here.
+Preserve the original scan samples. Rotate them upright with integer
+arithmetic without resampling or cropping. Render pages without a scan
+at 96 dpi. Plugins that read or redraw a page check their results against
+those bytes.
+
+Read [the vendor notes](web/vendor/README.md) before upgrading MuPDF
+1.28.0 or harfbuzzjs 1.6.1 (HarfBuzz 14.4.0). The core reads two MuPDF
+structures directly from the WebAssembly heap. The shaper supplies the
+legacy `kern` table omitted from the minimal HarfBuzz build.
+
+**Edit shared files in their source repository.** Check the plugin guide
+under `guide/plugins/` to see which files or entire plugins come from
+another repository. Sync the changes into Recto. To test a working copy
+before syncing, use the development server with `--plugin`. This uses
+the build's `overlay` option.
 
 ## Coordinate contract
 
-`web/core/geometry.js` (`window.GEO`) is the single source of truth (`web/core/pdf-document.js` carries the same
-constants for the worker). Two spaces: **image pixels at 96 DPI** (canonical geometry — box x/y/w/h, SVG viewBox) and
-**PDF points at 72 DPI** (canonical typography — `sizePt`). Font size converts to px exactly once, at the SVG render
-boundary. Every page has its own pixel space (`Doc.pageSize(n)`: what its raster shows — the scan's placement, or the
-page itself when it is rendered — at 96 DPI; 816 × 1056 for a US-Letter scan, 794 × 1123 for an A4 page);
-`state.pageWidth/pageHeight` are the shown page's, and px per pt is 96/72 on every page of a PDF (`GEO.docPxPerPt()`).
-Use the named constants; never re-derive `0.75`, `133`, `816`, etc.
+Use `window.GEO` from `web/core/geometry.js`. The worker uses the same
+constants in `web/core/pdf-document.js`.
+
+- **Geometry** uses image pixels at 96 dpi for box coordinates, sizes
+  and the SVG viewBox. Call `Doc.pageSize(n)` for the target page.
+  `state.pageWidth` and `state.pageHeight` describe only the displayed
+  page. A US Letter scan can be 816 × 1056 px and A4 can be 794 × 1123 px.
+- **Typography** uses PDF points, 72 per inch. Convert `sizePt` to
+  pixels once when rendering SVG. `GEO.docPxPerPt()` returns 96/72 on
+  every PDF page. Use the named constants wherever you need a conversion
+  or page size. Never derive 0.75, 133 or 816 again.
 
 ## Frontend conventions
 

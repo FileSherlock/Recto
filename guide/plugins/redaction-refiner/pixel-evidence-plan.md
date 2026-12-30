@@ -1,23 +1,20 @@
 # Verifying candidate names against the page pixels
 
-*Built 2026-09-05: `engine/hypothesis.js` in tol0 (synced verbatim), the seam
-`ocr_tool/hypothesis-view.js` in Recto, the corpus report `tools/verify-redactions.mjs`
-in tol0. This page keeps the idea, its limits and what building it taught; the full plan
-is in the history: `git show b9f661e:guide/plugins/redaction-refiner/pixel-evidence-plan.md`.*
+The implementation uses `engine/hypothesis.js` in tol0 and
+`ocr_tool/hypothesis-view.js` in Recto. Run the corpus check with
+`tools/verify-redactions.mjs` in tol0. For the original plan, see
+`git show b9f661e:guide/plugins/redaction-refiner/pixel-evidence-plan.md`.
 
 ## The premise: verify a list, never read a sliver
 
-A half-exposed glyph is not a letter. The left two columns of `A` are the left
-two columns of `Æ`; the visible top of `e` is the top of `é` minus an accent
-the bar may or may not have covered. The reader already knows this: LAWS §8
-accepts a glyph mostly under a box **only** when it is the *only* character in
-the whole pool that fits, and on the clip benchmark refusal is the common
-verdict (`open 1`: 15 right, 0 wrong, **360 refused** of 375 on Courier).
-Recognising letters from slivers is a search over 4,516 glyph records with
-almost no ink to constrain it. It cannot be made to work and this plan does
-not try.
+A visible fragment can belong to several letters. For example, `A` and
+`Æ` can share their first two columns. Under LAWS §8 the reader accepts
+a mostly hidden glyph only if one character in the entire pool fits.
+On the Courier benchmark with one open column, it accepted 15 of 375
+cases correctly and rejected the other 360. None were wrong.
 
-What *can* work is the same law run the other way round, over a short list:
+The test implemented on 5 September 2026 checks a short candidate
+list against visible pixels. It cannot establish an identity.
 
 > Given the names that already fit the bar by width, draw each one where the
 > refiner says the hidden name sits — the line's own glyph set, baseline and
@@ -113,14 +110,20 @@ they were found (each one first showed up as the *truth* being contradicted on
   the ¼-px lattice, the last glyph within 1¼ px of the accumulated advance
   (the two glyphs that carry evidence under a full-height bar); a pen the set
   cannot draw (a phase it lacks) never outranks a judged one.
-- **Only edge columns judge.** A bar's top and bottom rows carry the
-  neighbouring lines' descenders and ascenders and the corners where two bars
-  meet; over the box's own rows the column's bar byte is its maximum
-  corroborated by a second row — the reader's mode is fooled by a uniform
-  stem shadow, and the second unshadowed row may hold the bar over a glyph's
-  254 (a `d` stem left 196 once, 194 once) — and black under an edge is
-  destroyed: a black glyph pixel and another bar's body composite to the
-  same 0.
+- **Side edges.** Use the highest value in the column that a second
+  row supports. A uniform stem can make the most frequent value too
+  dark. Allow for level 254 under the bar (a `d` left 196 and 194).
+  Ignore black pixels because a glyph and another bar both give 0.
+  Shadow reads remain opt-in. The tester checks dark edges separately
+  with one byte of slack.
+- **Top and bottom edges.** Inside the bar’s sides and the text band,
+  exclude neighbouring ink. Require at least six samples and a majority
+  that agrees on the edge level. Padding hid letters’ tails in the memo
+  and reference samples. Most archive bars end on the text, where a
+  soft edge can give evidence. A tight bar can also split during
+  detection or leave only one row to estimate a column’s shade.
+  Follow tol0 `docs/LAWS.md` §8 to run `tools/hypothesis-bench.mjs`
+  with default padding and again with `--rows tight`.
 - **Unvoted flush lines are destroyed, not open.** When the hidden glyphs
   shadow most of an edge column (a bar no taller than its text) the reader's
   constancy vote fails and the column stays unpadded; the tester treats the
@@ -222,18 +225,3 @@ same bar twice on that page).
 Not built, by decision: document-level width comparison (the tester now
 contradicts an overrun; a name that ends early is the matcher's call, on
 `penFit`). Not built yet: the bar-padding prior.
-
-**The bar's own rows (2026-09-05, last).** The tester now judges a bar's top
-and bottom rows where they are this line's own — inside the box's columns,
-within the band, where no neighbouring line inks the cell, and only when the
-row's byte holds the majority of the row. It was built for the descenders (a
-bar padded one row below the baseline shadows a `g`), and measured: every
-real bar so far is padded past them (the memo's bars end a row below the
-band, the reference's thirteen rows below), so the rows carried nothing on
-any real document; on the bench they added 15 decoy contradictions on the
-Courier page at no cost to the truth. Bars drawn tight to their text
-(`--rows tight` on the bench) are the unsupported case, rows or no rows: the
-reader fragments the box and a column shadowed on every row but one has no
-corroborated byte. Recto's redaction boxes are drawn by hand or by the
-refiner and are padded; the row evidence waits for a producer that is not. Shadow reads stay opt-in in the reader; the tester judges
-dark edges on its own terms (a list, a byte of slack).

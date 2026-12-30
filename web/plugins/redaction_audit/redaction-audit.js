@@ -1,9 +1,7 @@
-// redaction-audit.js — Pre-release Redaction Audit panel and page overlays.
-//
-// Runs audit-worker.js (MuPDF + HarfBuzz + optional MaskCore in a dedicated
-// module worker) over Doc.bytes(). Reports what can still be learned from a
-// redacted PDF and how to fix it — never hidden text or candidate words.
-// Every string from the document goes into the DOM strictly via textContent.
+// Show the worker's findings in the panel and on the page. Treat PDF
+// strings as untrusted. Use `textContent` (as in `raEl`), never `innerHTML`.
+// Keep hidden text and candidate words out of both the panel and the
+// export. The JSON can include the PDF's `Producer` and `Creator` values.
 
 (function () {
   const PANEL_KEY = 'recto.audit.open';

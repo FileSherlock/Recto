@@ -2,13 +2,13 @@
 
 `web/plugins/word_source/` · optional · order 62
 
-The button stands in the column once the writer of a page is known; else it is under More tools.
+Open **Word source** in the tool column. Look under **More tools** until the plugin
+identifies the program that positioned the letters.
 
-A PDF saved from Word keeps nothing of the document it came from but where
-the letters stand. That is enough to find the document again. This plugin
-takes the lines of a page as they were read, asks the engine whether Word laid
-them, and if it did gives back what Word had: margins, paragraphs, alignment,
-indents, tab stops, bold and italic, and the exact place of every letter.
+The plugin tests whether Word's layout rules reproduce the measured letter positions.
+It uses those positions to infer margins, paragraphs, alignment, indents, tabs and
+styling. Treat the result as a reconstruction. Different source documents can produce
+the same visible layout.
 
 ## What it does
 

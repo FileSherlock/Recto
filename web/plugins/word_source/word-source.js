@@ -1,15 +1,11 @@
-// word-source.js — the Word document behind a page. When the page's text has
-// been read (the bus event 'text:read'; a PDF's own text as its pages show),
-// asks the engine whether Word laid it (engine/word-source.mjs, synced from
-// tol0, in a worker). Where it did:
-//   - every letter of the lines that came back stands where Word put it, finer
-//     than the page shows (box.laidCharX, text_tool draws it);
-//   - "Edit this page as Word text" puts the page's paragraphs over it as Frame
-//     text laid by the same rules: what is typed goes on as Word would have;
-//   - "Save as a Word file" writes the document, edits included, as .docx;
-//   - whoever measures a redaction bar may ask which texts leave the letters
-//     beside it where they are (WordSource.fitBar).
-// What boxes, rows and paragraphs become of each other is word-pages.js.
+// On text:read, ask a worker whether Word's layout reproduces the page.
+// The engine comes from tol0. word-pages.js converts boxes to rows and
+// recovered paragraphs back to boxes.
+//
+// Store precise positions in box.laidCharX for matching lines. Users can
+// edit reconstructed paragraphs as Frame text and export changes as DOCX.
+// WordSource.fitBar tests whether proposed text preserves the positions
+// of the visible letters.
 (function () {
   const WP = globalThis.WordPages, $ = id => document.getElementById(id);
   const HOME = 'plugins/word_source/', SAMPLE = 12;       // pages a long document is judged by

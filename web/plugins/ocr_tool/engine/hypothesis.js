@@ -1,60 +1,32 @@
-// hypothesis.js — verify a candidate STRING against the page under a
-// redaction bar. The reader's laws run forwards (render.js) with the bar
-// composited over the drawing exactly as the redactor did (LAWS §8, bar
-// last), then every page byte the bar did not destroy is compared.
+// Check a short list of candidates that already fit the bar's width.
+// Render each full string on the line's quarter-pixel grid, then draw the
+// bar on top (LAWS §8). A fragment alone cannot identify a letter. A and
+// Æ can share the same first two columns. Keep ties (METHOD rule 6).
 //
-// The premise (guide/plugins/redaction-refiner/pixel-evidence-plan.md): a
-// half-exposed glyph is not a letter — the left two columns of A are the
-// left two columns of Æ — so nothing here identifies a sliver. Given a SHORT
-// list of names that already fit the bar by width, each one is drawn in full
-// where the hidden name sits (the line's own set, baseline, y-phase and
-// ¼-px pens), and the page outside the bar's black body either contradicts
-// it or does not:
+// Verdicts
+//   consistent     All judged pixels match at the line's tolerance, no
+//                  ink remains unexplained and at least minInk pixels
+//                  support the match (default 2).
+//   contradicted   A pixel differs, ink remains unexplained, or the end
+//                  plus the gap exceeds the right pen by more than fitTol.
+//   no-evidence    Too little survives to compare, or a glyph is missing.
 //
-//   consistent    every judged pixel matches (to the line's own tolerance)
-//                 and no page ink in the window is left unexplained, on at
-//                 least minInk pixels of evidence (default 2: over a LIST the
-//                 contradictions do the guarding — on the reference bar the
-//                 right name fits 9 shadow pixels and every other name is
-//                 contradicted on the same 9; on a bar drawn to the name's
-//                 advance box the only clue is the last glyph's overhang,
-//                 the two pixels of an r's arm or an f's hook under the
-//                 edge, and the names that share them share the letter)
-//   contradicted  a judged pixel differs, page ink no glyph explains, or
-//                 the name overruns its right neighbour (reason 'width':
-//                 its end plus the gap passes the right pen by over fitTol)
-//   no-evidence   the bar left nothing to compare (or the set lacks a glyph)
+// Compare open pixels directly. For edges use (gb·k)>>8 where
+// (255·k)>>8 = edge. Linear sets use the product and a shift per light
+// contributor, allowing the producer's one-level ambiguity. Both dark
+// (<160) and light edges allow a byte of slack. On palette pages use
+// edgeRange. For the reference bar at level 74 the correct string
+// matched all nine shadow pixels. Alternatives matched only one or two.
 //
-// Two consistent names are a tie, and the tie is the answer (METHOD rule 6).
+// Ignore the solid body, edges ≤ 4·(tol+slack), seams between bars,
+// coloured pixels and pixels lighter than the bar. Count evidence only
+// when the observed shadow differs from the edge by more than the
+// acceptance width. White predicts the edge byte. Extra ink there
+// contradicts the candidate.
 //
-// What is judged, per pixel of the window (the bar model of detectObjects'
-// EDGE MODEL, mask._edge):
-//   open page          predicted byte vs page byte
-//   light edge (≥160)  (gb·k)>>8 with (255·k)>>8 = edge — the glyph's byte
-//                      scaled by the bar's alpha, bar drawn last; linear sets
-//                      use the product with one shift per light contributor
-//                      and the producer's 1-lighter ambiguity, as scanLine does
-//   dark edge (< 160)  the same composite, judged with ONE byte of slack:
-//                      box compositors slip a byte there (LAWS §8) — the
-//                      reader refuses that evidence for a single glyph, but
-//                      over a LIST a byte of slack is harmless: on the
-//                      reference bar the right name hits 9 of 9 shadow
-//                      pixels of a 74 edge and the wrong ones 1 or 2 of 9
-//                      (since 2026-12-22 a light edge has the byte too, and on
-//                      a palette page the bar's own byte is a range: edgeRange)
-//   edge ≤ 4·(tol+slack)  body: too dark to hold two levels apart
-//   lighter than the bar, still coloured, or on the seam of two bars: destroyed
-//   body               nothing — the ink is destroyed
-// A matched pixel counts as evidence only where the page shows a shadow
-// (its byte is further from the bar's than the acceptance width); a glyph's
-// faint pixel over the bar's own byte is not a measurement.
-// A white prediction under a light edge predicts the edge byte itself; page
-// ink there that the candidate does not draw is hidden ink the candidate
-// lacks — unexplained, hence contradicted.
-//
-// DOM-free like render.js: a browser global (root.OCRHypothesis) and a Node
-// module. Called by Recto's adapter only; the reader never calls it, so the
-// gate cannot move.
+// Expose OCRHypothesis in the browser and export it for Node. Recto
+// calls it separately from the reader. See Recto's refiner guide,
+// guide/plugins/redaction-refiner/pixel-evidence-plan.md.
 (function (root) {
   'use strict';
 

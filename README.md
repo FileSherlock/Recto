@@ -1,99 +1,82 @@
 # Recto
 
-An extensible PDF editor that runs entirely in the browser. Open a PDF or scanned image, edit
-and add real text with true font metrics, mask regions, and inspect embedded text — then
-extend it with drop-in plugins.
-
-Recto is a static website: a folder of files, no server-side code. MuPDF and HarfBuzz run as
-WebAssembly, analysis runs in workers, and **the document you open never leaves your
-browser**.
-
-## How it works
-
-Recto's core does one thing: it opens a document, renders its pages, and exposes a plugin
-API. Everything else is a plugin.
-
-- **`web/core/`** — the shell. Opens the document in a MuPDF worker, rasterizes pages on
-  demand, reports the document's typography, and hosts the viewer. It runs no analysis of its
-  own; it hands plugins the primitives (page pixels, raw structured text) through the `Doc`
-  service.
-- **`web/plugins/text_tool/`** — edit and add text with real font metrics (HarfBuzz-shaped
-  widths), and Affinity's Artistic and Frame text: rich text with the Character, Paragraph,
-  Text Frame and Typography settings, columns, drop caps, OpenType features — every setting in
-  one Text panel docked beside the page, with pair kerning and ligatures set as the page was.
-- **`web/plugins/embedded_text_viewer/`** — inspect the text already embedded in the PDF.
-- **`web/plugins/webgl_mask/`** — find the blacked-out regions of a scanned page and tint
-  them on the GPU.
-
-Optional plugins ship separately and are documented in [`guide/plugins/`](guide/plugins/) —
-nothing in the core or the list above depends on them.
-
-A plugin is a folder under `web/plugins/` with a `plugin.json`. **Drop a folder in to add a
-tool; drag it out to remove it.** The manifest declares the UI slots the plugin fills (toolbar
-button, ribbon bar, sidebar, scripts, styles); `tools/build.mjs` scans the manifests and
-writes the page. At run time the plugin subscribes to lifecycle events on the `PDFHooks` bus —
-so the core never calls a plugin by name (two exceptions, both guarded: `pdf-viewer.js` resets and redraws text_tool's boxes when a document is shown or closed (`utbState.reset`, `clearAllSVGLayers`, `renderAllTextLayers`), and the Add Box tool in `app.js` places its box through text_tool's `handleManualAddBox`), and removing one leaves nothing
-dangling.
-
-See [`guide/tool-expansion-guide.md`](guide/tool-expansion-guide.md) to write one.
+Open a PDF or scanned image in your browser to edit text, inspect embedded
+text or highlight black regions. Recto processes the file locally. MuPDF
+opens and renders pages. HarfBuzz measures the text you add.
 
 ## Run
 
-> **Requires:** [Node.js](https://nodejs.org/) (developed with Node 22). Node is needed for
-> the development server, the build and the tests only — there is nothing to install, and the
-> site itself needs no Node.
+Use [Node.js](https://nodejs.org/) 22 or newer for development, builds
+and tests. The site needs only a static host. From the repository root, run
 
 ```bash
-node tools/serve.mjs            # → http://localhost:5000
-node tools/serve.mjs 8080       # another port
-node tools/serve.mjs --no-isolate   # without the COOP/COEP headers
-node tools/serve.mjs --plugin <folder>   # a plugin folder from elsewhere in place of its copy in web/plugins/
+node tools/serve.mjs
 ```
 
-Then open <http://localhost:5000>. The server is a zero-dependency static file server for
-`web/` that also runs the build on every request for `index.html`, so a plugin folder dropped
-into or taken out of `web/plugins/` shows on reload. It serves `.wasm` as `application/wasm`
-and sends COOP/COEP headers (cross-origin isolation, which exposes memory measurement in the
-browser). It listens on `127.0.0.1` only and is meant for development. `--plugin <folder>` is
-for a plugin developed in a repository of its own: the page is built and served with that
-folder in place of `web/plugins/<name>/` (the `name` in its `plugin.json`, whatever the folder
-is called), and nothing is written into `web/`.
+Open <http://localhost:5000>. If `web/assets/pdfs/` contains a startup
+PDF, Recto opens it. Otherwise, choose a file. Reload the page after edits.
+The server rebuilds `index.html` on request and listens only on `127.0.0.1`.
 
-The PDF directly in `web/assets/pdfs/` is the startup document (a published page, and the same
-page with test bars); without one the app starts empty.
+| To change the development server | Add to the command |
+|---|---|
+| Use port 8080 | `8080` |
+| Test without cross-origin isolation headers | `--no-isolate` |
+| Try a plugin from another checkout without writing to `web/` | `--plugin <folder>` |
+
+## How it works
+
+The core in `web/core/` opens the document in a worker, reports its
+typography and loads pages on demand. Plugins request pixels and structured
+text through `Doc` and run their own analyses.
+
+| Baseline plugin | Use it to |
+|---|---|
+| `text_tool` | Add or edit text. Choose Artistic or Frame text and adjust formatting, columns and typography in the Text panel. |
+| `embedded_text_viewer` | Inspect the PDF's existing text layer. |
+| `webgl_mask` | Find black regions in scans and tint them on the GPU. |
+
+See [optional plugins](guide/plugins/) for other features. To add a tool,
+put its folder under `web/plugins/`. To remove it, move the folder out
+and rebuild. The [plugin guide](guide/tool-expansion-guide.md) explains
+how `plugin.json` defines the controls, scripts and styles.
+
+Plugins listen for `PDFHooks` events. Two core integrations also check
+for text tools directly. The viewer resets and redraws boxes, and
+Add Box calls `handleManualAddBox` when available.
 
 ## Test
 
 ```bash
-node --test "tests/**/*.test.mjs"   # every suite — a few seconds, no browser, no dependencies
+node --test "tests/**/*.test.mjs"   # run the Node suites without a browser
 node tests/smoke/smoke.mjs          # the whole site in headless Chrome, once per golden document
 ```
 
-The suites hold each computation to recorded reference outputs in `tests/golden/`: page
-rasters and mask regions pixel for pixel (the drawn masks to hashes recorded here), embedded-text
-spans within 1e-6, HarfBuzz widths to the last digit. They also check the generated page — script order, every control, and that a
-plugin which is not there leaves no trace. A suite skips a sample document that is not in
-the checkout (`tests/samples/` holds a 66 MB one).
+The suites compare results with [recorded outputs](tests/golden/README.md).
+Rasters and mask regions must match pixel for pixel. Spans may differ
+by up to 1e-6. HarfBuzz widths must match exactly. The page tests check
+script order, controls and removal of plugins. Missing sample files
+cause skips. The CLI tests build redacted PDFs in memory.
 
-`tests/cli/` builds its redacted PDFs in memory and checks the command line against them.
-
-The smoke test needs Chrome and `puppeteer-core`. The latter is not a dependency of this
-repository; the script looks for it in `./node_modules` and `../tol0/node_modules` and exits
-with code 2 when it finds neither.
+The smoke test needs Chrome and `puppeteer-core`. It checks
+`./node_modules` and `../tol0/node_modules` and exits with status 2
+if neither contains the package.
 
 ## Command line
 
 ```bash
 node tools/recto-cli.mjs audit letter.pdf --text      # before release: is every redaction sound?
-node tools/recto-cli.mjs triage folder/ --text        # fast zero-text check: redactor tool & intact widths
+node tools/recto-cli.mjs triage folder/ --text        # check the redaction tool and widths without quoting page text
 node tools/recto-cli.mjs profile letter.pdf           # how the PDF was made, what it carries besides the page
 node tools/recto-cli.mjs schema                       # every field and finding code, as JSON
 ```
 
-The same engine under node, with one JSON object out, stable finding codes and exit codes for CI
-(`--fail-on high`). The audit reports what a reader could still learn from a redacted PDF, and how
-to fix it: text left under a bar, a measurable width, letters a subset font kept, an earlier
-version in the file. It never says what a bar hides. Reference: [`guide/cli/`](guide/cli/README.md).
+Check your own documents before release or get the owner's permission.
+The audit flags risks such as text beneath a bar, measurable widths,
+retained font glyphs and earlier versions. It suggests fixes without
+quoting hidden text or listing candidate words.
+
+Omit `--text` for JSON. Use stable finding codes in scripts and
+`--fail-on high` to set a CI threshold. See [the CLI guide](guide/cli/README.md).
 
 ## Deploy
 
@@ -142,8 +125,8 @@ tests/
 guide/                   documentation
 ```
 
-A clean checkout is about 120 MB: `web/` 50 MB — fonts 24, plugins 15, MuPDF 10, HarfBuzz
-0.5, the startup PDF 0.6 — and `tests/` 69 MB, of which the sample documents are 66.
+For the larger test documents and the pages each suite checks, see
+[the sample list](tests/samples/README.md).
 
 ## Vendored binaries
 
@@ -170,12 +153,10 @@ menu marked *(not installed)*, and measurement falls back to the nearest install
 
 Recto is free software under the [GNU Affero General Public License, version 3](LICENSE).
 
-It has to be: the site ships MuPDF, which Artifex licenses under the GNU AGPL, and the AGPL
-extends to what is built with it — including the duty to offer the full source of a system
-that uses it, also when it is only used over a network. Make sure you can comply before you
-deploy or redistribute Recto. It comes as it is, with no warranty and no support. Whoever
-cannot work under the AGPL needs a commercial MuPDF licence from
-[Artifex](https://artifex.com/licensing) — that covers MuPDF, not Recto's own code.
+Review the AGPL source requirements before deploying or distributing
+Recto, including when people use it over a network. Recto comes without
+warranty or support. [Artifex](https://artifex.com/licensing) offers
+commercial licences for MuPDF. Those licences do not cover Recto's code.
 
 ## Documentation
 

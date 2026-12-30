@@ -1,20 +1,12 @@
-// blindocr.js — browser/Recto-facing shell around the shared OCR engine
-// (src/ocr-engine.js — same matcher core the bench uses, see there for the
-// scanning derivation). This file owns everything platform-specific to the
-// app: the glyphs.bin bundle loader (DataView, browser-native), colored-ink
-// removal from live canvas RGBA, same-pixel-size union-pool grouping, the
-// escalating multi-pass ladder, and box-positioned output shaping for the
-// UI (lineEntries). No layout constants anywhere in the pipeline.
+// Adapt ocr-engine.js to the browser. Load glyphs.bin with DataView,
+// recover coloured ink, group sets by pixel size and retry pages with
+// different settings. lineEntries positions the results for the UI.
 //
-// In-app certificate: a line is CLEAN when the scan explained every non-object
-// ink pixel of its band byte-exactly through the proven blend law
-// (dst = (dst·(256−e))>>8, e = cov + (cov>>7)) — L.fails.length === 0 and
-// L.residual === 0 (see ocr-engine.js readPage/scanLine).
+// At tolerance 0, a clean line needs no failed clusters and no residual
+// ink. See docs/LAWS.md §§2–3 and §18 for the page check.
 //
-// The glyph dictionary is ONE binary bundle — assets/glyphs/glyphs.bin,
-// every fontgen set (raw gray + true-alpha planes), built and byte-certified
-// from the committed .npz rasters by tools/export-glyphs.mjs (layout doc in
-// tools/glyph-bundle.mjs). Load with BlindOCR.loadSets().
+// BlindOCR.loadSets reads the gray and alpha planes exported by
+// tools/export-glyphs.mjs. See tools/glyph-bundle.mjs for the format.
 (function (root) {
   'use strict';
 

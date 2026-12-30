@@ -1,7 +1,7 @@
-// web/core/pdf-document.js on pages the corpus never has: what a page shows
-// and the pixel space it shows it in. The pages are built here with MuPDF, so
-// the truth is known — and where a page's raster must be what the page looks
-// like, it is held to MuPDF's own 96-dpi render of the page, pixel for pixel.
+// Build pages with known dimensions and content in MuPDF. Test how
+// web/core/pdf-document.js chooses the displayed image and its coordinates. Where
+// the raster must reproduce the displayed page, compare every pixel with MuPDF's
+// 96 dpi rendering.
 //
 //   node --test tests/*.test.mjs
 

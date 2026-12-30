@@ -1,17 +1,7 @@
-// base64-tool.js — the Attachments panel.
-//
-// Reads the base64 bodies in the document's OCR read (the wrapped-line body of
-// an email attachment), decodes them in the browser and shows each as a card in
-// a docked side panel: its type, the name its MIME headers declare, size, pages,
-// how far the file can be trusted, a preview for an image, View (a new tab, as
-// the type allows) and Download. Finding, decoding, typing, naming and judging
-// are b64-core.js (B64Core, no DOM); this file gathers the boxes and draws the panel.
-//
-// Text source: the OCR layer of the unified text box system (utbState, owned
-// by text_tool), and nothing else. The embedded layer is another OCR's text,
-// with nothing to say which of its characters are right, and one wrong
-// character is a wrong byte: it is never decoded, whichever layer is on screen.
-// All access is guarded so removing text_tool never throws.
+// Collect OCR lines for B64Core and show the decoded files in the
+// Attachments panel. Keep status and damage information with each file.
+// Let the detected type determine whether to preview, show plain text
+// or offer a download only.
 
 const b64State = {
   blocks: [],     // B64Core.examine's files, each with its thumb

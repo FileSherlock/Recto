@@ -1,10 +1,7 @@
-// web/plugins/image_adjust/adjust-core.js — Affinity's adjustments of the
-// page view as numbers: the curve Affinity evaluates, the other kernels, a
-// stack compiled into stages, and the stages applied to a raster's samples.
-// The expected values come from Affinity 3.3.1's own code and data: its
-// shipped presets' stored second derivatives, its kernels' formulas (see
-// guide/plugins/image-adjust/README.md). Skipped when the plugin is not
-// installed.
+// Test the curves, other filters and processing stages in adjust-core.js against
+// Affinity 3.3.1. Use the second derivatives stored in its presets and the filter
+// formulas in guide/plugins/image-adjust/README.md. Check the output pixels after
+// applying the stages. Skip if the plugin is absent.
 //
 //   node --test "tests/**/*.test.mjs"
 

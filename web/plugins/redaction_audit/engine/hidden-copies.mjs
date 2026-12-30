@@ -1,10 +1,5 @@
-// hidden-copies.mjs — copies of the text that a page does not show but the file
-// still carries: text painted over in white, text outside the visible page,
-// bookmark titles, replacement text inside a page's code, document properties,
-// and the scan under a drawn bar. Counted and placed, never quoted.
-//
-// A bookmark or a title mostly repeats what a page says openly. It matters when
-// it says more: `unseen` counts its words that stand on no page.
+// Look for text retained in the file but obscured on the page, including
+// text painted over in white. Report evidence without quoting the text.
 
 import { streamBytes, forEachResources } from './pdf-objects.mjs';
 

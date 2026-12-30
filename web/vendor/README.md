@@ -1,7 +1,7 @@
 # Vendored binaries
 
-Third-party builds the site loads at run time. They are copied in verbatim and
-pinned; nothing here is edited.
+Keep these pinned third-party builds unchanged. Before upgrading, check the version
+table and the dependencies on the WebAssembly memory layout below.
 
 | folder | what | version | from | licence |
 |---|---|---|---|---|

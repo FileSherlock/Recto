@@ -1,40 +1,28 @@
 # Optional Plugins
 
-Everything in this folder documents a plugin that **Recto does not need**. The core
-(`web/core/`) and the three baseline plugins — `text_tool`, `embedded_text_viewer`,
-`webgl_mask` — never reference anything documented here.
-
-That is the contract: **this folder is the only place in the guide that names an optional
-plugin.** If you ever find a baseline document naming one, that's a leak worth fixing.
-
-Every plugin, optional or not, is one self-contained folder under `web/plugins/`: a
-`plugin.json` manifest, its HTML fragments (`toolbar_button.html`, `options_bar.html`,
-`settings.html`, `sidebar_tools.html`, …) next to its scripts and styles, and whatever data it ships. There
-is no server side to any of them — every plugin here runs entirely in the browser.
+Use this directory for optional plugin documentation. Keep references
+to optional plugins out of the core, the three baseline plugins
+(`text_tool`, `embedded_text_viewer` and `webgl_mask`) and their guides.
 
 ## Installing a plugin
 
-Drag its folder into `web/plugins/` and reload. `tools/build.mjs` (which the dev server
-runs on every request for the page, and a deploy runs once) finds every folder that holds a
-`plugin.json` and inlines its fragments, styles and scripts into the page; `index.html`,
-the template and the build script are never edited. If the manifest names a file that is
-not there, the build fails and says which.
+1. Put the complete plugin folder under `web/plugins/`. Include the
+   manifest, HTML fragments, scripts, styles and data.
+2. Reload the development page or run `node tools/build.mjs` before
+   deploying. The build scans for `plugin.json` and reports missing files.
+3. Check that the controls appear. Leave the template, generated page
+   and build script unchanged.
 
 ## Removing a plugin
 
-Nothing else in the repo or the guide has to change:
+Move its folder out of `web/plugins/` and rebuild. For permanent removal
+also remove its tests and smoke steps under `tests/plugins/`, its guide
+and its entry below. Check the source repository first for synced files.
 
-1. Delete the plugin folder (e.g. `web/plugins/redaction_matching/`) and reload. The build
-   scans `web/plugins/` for folders holding a `plugin.json`, so it simply stops being found.
-2. Delete its tests folder, if it has one (e.g. `tests/plugins/redaction_matching/`) — a
-   plugin's own suites and browser-smoke steps travel with it.
-3. Delete its docs folder (e.g. `guide/plugins/redaction-matching/`).
-4. Delete its row from the table below.
-
-Verified by `tests/index-page.test.mjs` for every installed plugin: built without it, the
-page holds no reference to `plugins/<name>/` and the asset map no entry for it. With
-`redaction_matching` removed, no Name matching panel (`#tools-sidebar`) or its toggle button
-appears in the page — the panel, its CSS, and its wiring all live in the plugin.
+`tests/index-page.test.mjs` builds the page without each installed
+plugin and checks that its URLs disappear from the page and asset map.
+For example, removing `redaction_matching` removes the panel
+(`#tools-sidebar`), toggle and styles.
 
 ## Testing
 
@@ -175,7 +163,8 @@ WebAssembly instances over `Doc.bytes()`) in the browser and lists what can stil
 from an open PDF and how to fix it — text or clickable links left under a bar, unapplied
 redaction marks, incremental-save revisions, embedded subset font residues, measurable widths
 with word-list and two-word fit counts, directory contexts and equal-width bar correlations —
-without ever quoting hidden text, metadata values, link URIs or candidate words.
+without quoting hidden text, link addresses or candidate words. Exported JSON can
+include the PDF's `Producer` and `Creator` strings.
 
 | Plugin | Docs | What it does | Data it keeps |
 |---|---|---|---|

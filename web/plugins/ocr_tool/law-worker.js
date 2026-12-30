@@ -1,17 +1,16 @@
-// law-worker.js — the producer's law OFF the main thread (Recto-owned adapter,
-// like ocr-worker.js; the engine file it loads is still a verbatim tol0 copy).
+// Estimate the producer's layout rules in a separate worker. This keeps
+// the UI responsive and frees the OCR worker to read the next page.
+// Recto owns this adapter. The engine script comes from tol0.
 //
-// Why: render.js producerMetrics searches the laid size to 5e-6 for every
-// hypothesis (advances at 1/1000 em or the set's hmtx, kerned or not) — about
-// 130 scorings of every certified word per hypothesis, each quadratic in the
-// word's length. Measured 2026-09 on the startup document: about a second
-// per searched hypothesis on a Courier page (65 lines, ~4900 glyphs), after
-// EVERY page of a read and for every page of a cache replay — on the main
-// thread that froze scrolling and zooming for that long, page after page.
-// (Since 2026-09-20 the engine skips a search that cannot win, and such a
-// page costs ~12 ms; a page laid at another size still searches.) It is pure arithmetic on the
-// slim entries and the face's kern table, so it runs here, in a worker of its
-// own: the reader's worker stays free for the next page.
+// producerMetrics compares rounded PDF widths with font advances, with
+// and without kerning. A size search to 5e-6 can score each certified
+// word about 130 times per hypothesis. Cost grows with the square of the
+// word length. Only the compact line entries and kerning table are needed.
+//
+// On the startup Courier page (65 lines, about 4,900 glyphs), each search
+// took about a second, even during cache replay. Skipping searches that
+// cannot win cut this to about 12 ms for that page. Other sizes can still
+// require the full search.
 //
 // In:  { type: 'init', script: url }                  load engine/render.js
 //      { type: 'learn', id, lines, opts }             producerMetrics' own arguments

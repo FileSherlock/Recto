@@ -8,17 +8,12 @@
         els.toggleSidebarBtn.classList.toggle('active');
       });
 
-      // Right-panel toggles (e.g. the candidates "tools sidebar") are wired by
-      // the plugins that own those panels — the core knows of no right panel.
+      // Each plugin connects its own right panel to the controls.
 
-      // ── Tools: one at a time ──────────────────────────────────
-      // One switch for whatever the user has in hand. A tool is a button, and
-      // may have a contextual bar (an element with class "options-bar") and a
-      // cursor over the page; `onChange(on)` tells its plugin it was taken up
-      // or put down. Taking one up — or opening any contextual bar — puts the
-      // one before down, whichever plugins they belong to: two tools never
-      // answer the same press on the page, and no bar outlives its tool.
-      // The core never names a plugin's tool here.
+      // Keep one tool active. Each tool has a button and can also provide an
+      // options bar, a cursor and an onChange(on) callback. Selecting another
+      // tool or opening another bar deactivates the previous tool and closes
+      // its bar. Only the active tool should handle a press on the page.
       const _tools = new Map();          // id → { button, bar, cursor, onChange, onPage }
       const _subtoolbarButtons = [];
 

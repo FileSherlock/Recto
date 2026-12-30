@@ -1,23 +1,15 @@
-// Is a line of a page one that Word wrote, and with what start? The way back
-// from word-line.mjs: a line's letters and where they were seen, against
-// what a writer would have put there. Pure functions.
+// Test whether a Word layout model reproduces the observed letter
+// positions. Coordinates are in points.
+//   row = { y, glyphs: [{ c, i, x, run }], text, bars: [[x0, x1]] }
+//   i indexes text. Spaces have no glyph. x is the observed pen.
+//   run includes family, bold, italic and sizePt.
+//   explainRow(row, writer, { end, mode, cuts }) returns
+//   { exact, letters, placed, stretches: [{ from, to, x, length, edits, … }] }.
 //
-//   row   { y, glyphs: [{ c, i, x, run }], text, bars: [[x0, x1]] }, points
-//         i: the letter's place in text (blanks have no glyph), x: its pen as
-//         seen, run: { family, bold, italic, sizePt, … }
-//
-//   explainRow(row, writer, { end, mode, cuts }) ->
-//         { exact, letters, placed, stretches: [{ from, to, x, length, edits, … }] }
-//
-// A page shows a pen to a quarter pixel, so a letter is "placed" when the
-// writer's pen lies within an eighth of a pixel of the one seen, and a
-// hundredth more for a pen that lies halfway between two quarters. What a
-// line may choose is little: its start (a whole printer unit), and how many
-// times Word began a new piece of text where nothing on the page says so.
-// Those are the seams of the document's editing history. A wrong grid or a
-// wrong width table explains next to nothing: of 195 lines of a manual saved
-// by an older Word 190 come back, 2 with a grid one per cent off
-// (recto-eval, probes/word/SOURCE.md). That is what makes it a test.
+// Rounding to ¼ px allows ⅛ px error plus 0.01 px for ties. Vary the
+// start by whole printer units and allow for breaks between edits.
+// The correct model reproduced 190 of 195 lines in an older Word manual.
+// Changing the grid by 1% reproduced two (recto-eval, probes/word/SOURCE.md).
 import { justifyUnits, layoutUnits } from './word-layout.mjs';
 import { plainHolds, unknown, widthsOf } from './word-gap.mjs';
 import { WRITERS, countRuns, designWidth, gridOf, joinLetters, letter, mark, placeUnits, piecePens, printedPens, projectorOf, startsPiece, stretchPens, toUnits } from './word-line.mjs';
@@ -461,66 +453,49 @@ export const pensOf = ({ glyphs, units, u, edits }, profile) => profile.pdf === 
 
 // ── what a bar hides ──
 
-// Could this text stand under a bar? The line is laid again with it, and the
-// text can stand there if that leaves every letter beside the bar where it was
-// seen. A width alone says far less: a printer grid moves letters by up to a
-// unit and a half, Distiller spaces a stretch by what is in it, a filled line
-// shares its room over the hidden blanks too.
+// Test a candidate by laying out the line again. Every visible letter
+// must return to its measured position within slack. A width alone
+// misses printer rounding (up to 1.5 units), Distiller spacing and
+// justification across the hidden spaces.
 //
-// A bar with letters on one side only has a second point all the same where
-// the paragraph has one: a bar that opens its line starts where the paragraph's
-// lines start, and in a filled line a bar that closes it ends at the
-// paragraph's edge. What the text leaves of the line is shared by all blanks,
-// so the visible ones say how wide the hidden text is. In a line that is not
-// filled nothing says where the text ended, and there is nothing to ask.
+// First call hasRoom (word-gap.mjs) to test the line independently of
+// the candidates. A long list can contain a chance fit. A paragraph
+// can supply a missing anchor at the start of a line or the right edge
+// of a justified line. An unfilled line gives no end position.
 //
-// Whether the writer's rule holds for this line at all, and whether the line
-// is a filled one, is asked first: is there room for a text that leaves the
-// letters beside the bar where they are? That is calculated from the three
-// numbers a text leaves its line (hasRoom, word-gap.mjs); no text is made up for it.
-// The texts themselves never prove the line: in a long list one fits by chance,
-// and a line laid on its word would say so of no other. So what is said of a text does not depend on which others are asked.
+// Inputs
+//   row        One bar. All other letters must be known.
+//   at         Insertion index in row.glyphs. At 0 use start in points.
+//              At row.glyphs.length require a line filled to edge.
+//   texts      Candidates including surrounding spaces.
+//   run        Font settings for the hidden text.
+//   edge       Paragraph's right boundary.
+//   broken     Number of spaces at the line break.
+//   counted    Possible positions [{ at, from }] in Word's character
+//              count (countRuns). Leave empty if unknown.
+//   black      [from, to] of the bar. Compare the gap to visible spaces.
+//              Excess space suggests a tab and invalidates that anchor.
+//   justified  The paragraph may fill this line. Without visible spaces
+//              we cannot distinguish a stretched space from a tab.
+//   seams      Permitted edit boundaries, including those under the bar.
+//              Each resets the pen to the grid. Use zero without evidence.
+//   edited     Allow two boundaries in the room test when open lines
+//              show several edits each.
+//   tab        The start is a measured tab stop.
 //
-//   row     a line with one bar, everything else of it read
-//   at      the first glyph behind the bar, an index into row.glyphs. 0, no
-//           letters before the bar: start says where the line starts (points).
-//           row.glyphs.length, none behind it: the line is filled up to edge.
-//   texts   what may stand between those letters, blanks and all
-//   run     the face the hidden text is set in
-//   edge    the right edge of the paragraph
-//   broken  how many blanks the line was broken at
-//   counted [{ at, from }], where the line stands in Word's count of letters
-//           (countRuns): every place there may be, none where nobody knows
-//   black   [from, to], the bar itself. The hidden text lies under it, so a
-//           letter beside it is a place to measure from only if there is no more
-//           between them than the blanks the texts come with: else something
-//           else stands there, a tab most likely, and nothing says how wide the
-//           text is. How wide a blank is here the line's visible ones say
-//   justified  the paragraph may fill this line, up to an edge nobody may know.
-//           If it shows no blank, nothing tells a wide one from a tab
-//   seams   the document was edited: Word starts a new piece of text where somebody
-//           did, and with it the pen goes back to the grid. So many such seams may
-//           stand in the line (findEdits, as in an open one), under the black too,
-//           where nobody sees them: what they move is not the text's fault. 0 for a
-//           document that shows none: there a seam is only a way to make a text fit
-//   edited  its open lines need several each: two may also stand in the line while
-//           it is asked whether it has room
-//   tab     the start is a measured pen (a tab stop other lines show), not a margin
-//   -> { slack, offs, filled }, points: per text the letter standing furthest
-//      off, + where the text is too wide, - where it is too narrow; null for a
-//      text the face lacks or whose blanks cannot span the visible gaps.
-//      It fits up to the slack. filled: the
-//      line's blanks are stretched, null where either would do. { why: 'tab', side }:
-//      which letters cannot anchor the text ('left', 'right' or 'both'). null: not a line this
-//      can be asked of.
+// Return { slack, offs, filled } in points. Each offset is the largest
+// signed position error (+ too wide, − too narrow). A null offset means
+// a missing glyph or incompatible spaces. filled indicates stretched
+// spaces, or null if ambiguous. Return { why: 'tab', side } for an
+// unusable anchor (left, right or both), or null for an unsupported line.
 //
-// Tried on open lines of 57 documents with one or two known words hidden,
-// against names from public statistics (recto-eval, probes/word/PRINTED.md),
-// with .05 px of room. Inside a line 1,121 of 1,616 pass the check, the hidden
-// words fit on 98.2 % of them, and .94 % of names do; at the end of a filled
-// line 378 of 439, 99.7 % and 1.04 %; at a line's start 483 of 601, 99.2 % and
-// .92 %. Lines that are not filled, asked all the same: 75 of 355 pass, and the
-// hidden words fit on 45 % of those. So the paragraph has to say it first.
+// With 0.05 px allowance on 57 documents (recto-eval, probes/word/PRINTED.md)
+//   Position          Rows accepted   Known text fit   Other names fit
+//   Inside line       1,121/1,616          98.2%            0.94%
+//   Justified end       378/439            99.7%            1.04%
+//   Line start          483/601            99.2%            0.92%
+// Only 75/355 unfilled lines passed and just 45% retained the known text.
+// Check the paragraph before using the right edge.
 const SURE = .02 * .75;                                   // room beyond a clean letter's for the letters beside the bar, points: the page is read no better
 // Without a grid the lines of one document start up to this far from where
 // most of them do, points: the converters write them so.

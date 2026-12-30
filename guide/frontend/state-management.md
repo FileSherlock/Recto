@@ -1,9 +1,11 @@
 # State Management — `state.js`
 
-`web/core/state.js` defines two global objects used by all other frontend modules. It loads third — after `hooks.js` and `geometry.js`, whose `GEO` constants give the page size its defaults.
+Use `state` for viewer data and `els` for references to core controls.
+`web/core/state.js` defines both globals after `hooks.js` and `geometry.js` load.
+`GEO` supplies the default page dimensions.
 
-Both hold **core state only**. Plugin state lives in the plugin — the core object graph
-contains nothing that would dangle if a plugin folder were deleted.
+Keep plugin data in the plugin. Removing its folder should leave no dangling
+references in the core.
 
 ## `state` — Application State
 

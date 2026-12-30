@@ -1,11 +1,10 @@
 # How the page images were made — what is known, what to find out
 
-Step 2, which Word and its exact advances, is done: Word 365's rule is known exactly, the
-affidavit was printed by Word at 1200 dpi through Adobe's Distiller, and eighteen of 15,000
-random documents were printed one way or another (`../recto-eval/probes/word/`: `SOURCE.md`,
-`PRINTED.md`). The engine names the writer (`../tol0/engine/word-source.mjs`), and Recto measures
-bars by it. Where Word breaks a line, part of step 3, is known too (`BREAKS.md` there). The rest
-stands as planned: every step names how it is measured and when it is done.
+Step 2 identified Word 365 spacing and the affidavit's print path through Adobe
+Distiller at 1200 dpi. Of 15,000 random documents, 18 used a print path. Recto uses
+the writer identified by `../tol0/engine/word-source.mjs` to measure bars. Step 3
+also established how Word breaks lines. See `SOURCE.md`, `PRINTED.md` and `BREAKS.md`
+in `../recto-eval/probes/word/` for the measurements.
 
 ## The chain, as far as it is known
 

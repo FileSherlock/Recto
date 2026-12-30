@@ -1,15 +1,7 @@
-/* =========================================================
-      PDF Viewer — single-page, PNG-based (no PDF.js)
-      The document service (doc-service.js → a MuPDF worker)
-      opens the document in the browser and hands out each
-      page's raster — its own scan, or a 96-dpi render — on
-      demand as a blob: URL (Doc.pageImageURL) — opening yields
-      metadata only, so huge documents open instantly and the
-      browser only ever holds the pages it shows. Each page is
-      shown in its own pixel space (Doc.pageSize: 816×1056 for
-      a US-Letter scan), and all coordinates of a page are in
-      that space.
-      ========================================================= */
+/* Request each page from Doc as needed. Opening returns metadata.
+   Doc.pageImageURL supplies the scan or a 96 dpi rendering via a
+   blob URL. Use Doc.pageSize for this page's coordinate system.
+   Adjacent pages can have different dimensions. */
 
 // Open a document and bring it on screen. The first page shows as soon as the
 // document service knows the page geometry (its `early` call); the typography
@@ -239,5 +231,3 @@ function showPageError(pageNum, message) {
   box.append(icon, text);
   els.viewer.appendChild(box);
 }
-
-

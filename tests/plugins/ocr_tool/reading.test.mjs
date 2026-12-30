@@ -1,7 +1,6 @@
-// How a page is read (ocr-worker.js): by the font lookup with the glyph library,
-// and by the full ladder with glyphs.bin where the library fails — in the Worker
-// and, by the same function, on the page. And what ocr-tool.js says of it.
-// Skipped when the plugin is not installed.
+// Test font lookup with the library and fallback to glyphs.bin if loading fails.
+// Exercise the same function in the worker and on the page. Check how ocr-tool.js
+// reports each result. Skip if the plugin is absent.
 //
 //   node --test tests/plugins/ocr_tool/reading.test.mjs
 

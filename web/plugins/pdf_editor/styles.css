@@ -48,19 +48,18 @@
 .pe-action-btn:disabled { opacity: 0.4; cursor: default; }
 
 /* ── Real Embedded Text Editing over the PDF raster ───────────────────── */
-/* Edited embedded spans always stay visible even if the blue diagnostic
-   layer (#toggle-embedded-text) is hidden, and mask the old raster ink. */
+/* Keep edited spans visible over the old ink even when the user
+   hides the embedded text layer. */
 body.hide-embedded-text .utb-group[data-pe-edited="1"] {
   display: inline !important;
 }
 
-/* Edit mode is about the PDF's own text: its lines can be clicked even while
-   the layer is switched off, and the read layer over them is out of the way. */
+/* In edit mode, keep embedded lines clickable even if the layer is
+   hidden. Move the OCR layer out of the way. */
 body.pe-edit-mode .utb-group[data-type="embedded"] { display: inline !important; }
 body.pe-edit-mode .utb-group[data-type="ocr"] { display: none; }
 
-/* In Edit mode, hide noisy duplicate blue overlay fill on unedited spans so the
-   crisp PDF raster shows cleanly until hovered or edited. */
+/* Show the original PDF until the user hovers over or edits a span. */
 body.pe-edit-mode .utb-group[data-type="embedded"]:not([data-pe-edited="1"]):not(.editing) .utb-text {
   fill: transparent !important;
   cursor: text;

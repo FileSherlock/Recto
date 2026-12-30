@@ -1,9 +1,5 @@
-// pdf-editor.js — Real embedded PDF text editing, page rotation/deletion,
-// live Apply, and clean PDF saving (Ctrl+S).
-//
-// Modular & self-contained: talks to core only via Doc, PDFHooks, state,
-// openDocument/goToPage, and attaches to text_tool's utbState/renderBox via
-// guarded globals so dragging any plugin out never throws.
+// Edit embedded lines, rotate or delete pages and save with Ctrl+S.
+// Apply updates the open document. The worker writes the PDF.
 
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';

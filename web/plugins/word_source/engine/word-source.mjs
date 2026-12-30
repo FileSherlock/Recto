@@ -1,29 +1,18 @@
-// From a page that was read back to the Word document behind it.
+// Reconstruct Word paragraphs from page readings. Supply rows from
+// word-rows.mjs in reading order with coordinates in points.
+//   qualifies         Check page size and exclude email headers.
+//   marginsOf         Estimate the shared text column.
+//   whoWrote          Compare layout models and find the right edge.
+//   recoverPage       Rebuild paragraphs and letter positions.
+//   recoverDocument   Process pages supplied as [{ w, h, rows }].
+//   lineEnds          Infer paragraph constraints on a line's ends.
+//   tryBar            Test proposed text against the visible letters.
 //
-//   qualifies({ w, h, lines })     may this page be Word's at all?
-//   marginsOf(pages, { writer })   the text column its pages share
-//   whoWrote(rows, { edge, left, faces })   which writer lays the document's
-//                                  own lines, and up to which edge it fills them
-//   recoverPage(rows, { writer, margins })   paragraphs, and every letter where
-//                                  the writer puts it
-//   recoverDocument(pages)         all of it: [{ w, h, rows }] in, pages out
-//   lineEnds(paragraphs, p, n, left)  what a line's paragraph says of its ends
-//   tryBar(row, at, texts, found)  which texts may stand under a line's bar
-//
-// rows as in word-rows.mjs, top to bottom, points. Nothing here reads a
-// file, a font or a page: the caller brings the rows and takes the result,
-// so each step can be used, tested or replaced alone. word-docx.mjs turns
-// the result into a .docx, word-line.mjs lays it again.
-//
-// A page is Word's because its lines come back, not because it looks like
-// it. Where no writer brings them back but margins and line breaks are
-// Word's, the page is said to be Word's with an unknown writer, and its
-// letters stay where they were read.
-//
-// faces(run): what the run's font says of letters side by side, from whoever
-// has the font: { kern, openKern, ligature } as word-line.mjs takes them
-// (openKern: the pairs once ligatures are on), or null. With it a document is
-// also tried as a kerned one, which Word's own have been since 2023.
+// If only margins and breaks support Word, report an unknown writer
+// and retain the observed positions. Optionally supply faces(run) with
+// { kern, openKern, ligature } or null to test kerned layouts. openKern
+// applies when ligatures are enabled. Use word-line.mjs for layout and
+// word-docx.mjs for export. The caller handles files and fonts.
 import { WRITERS, countRuns, designWidth, inTables, kernedIn, layParagraph, letter, placeUnits, sameRun, shareLigature, toUnits } from './word-line.mjs';
 import { COVERS, EIGHTH, LABEL as LIST, SPREAD, STEPS, onStep, blankAfter, blankBefore, cutAtDash, evened, explainRow, lettersOf, likelyTwips, pensOf, plainPens, recount, recountBar, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
 

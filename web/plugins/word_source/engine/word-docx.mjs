@@ -1,37 +1,24 @@
-// A Word file from paragraphs. Pure JavaScript: no Node, no DOM, no Office.
+// Write .docx bytes from paragraphs, including those from word-source.mjs.
+// docx({ page, paragraphs, title, mode }) returns a Uint8Array.
+// Use twips (1/20 pt) for lengths and points for font sizes and bar widths.
 //
-//   docx({ page, paragraphs, title, mode }) -> Uint8Array, the bytes of a .docx
+// page       { width, height, left, right, top, bottom }
+// mode       Compatibility mode (default 15). Controls space compression
+//            in justified text.
+// paragraph  align (left, center, right, justify), left and right indents,
+//            first (negative for hanging indent), before and after spacing,
+//            line (exact pitch or null), tabs, newPage, filled and runs.
+// tabs       [{ at, kind, leader }]. Use left (default), center, right or
+//            decimal alignment. Use '.' for a dotted leader.
+// filled     Justify the final line if the paragraph continues on the next
+//            page. A manual break in Word leaves an empty line below it.
+// run        { text, family, size, bold, italic, underline, color, kern,
+//              ligatures, spacing, edit }. spacing adds twips per letter.
+//            Use \t for tabs and \n for line breaks. A run { bar: 32.25 }
+//            reserves 32.25 pt with an inline black image.
 //
-// This is the last step of the way back from a page to its source
-// (word-source.mjs recovers the paragraphs), and it is useful on its own.
-// All lengths are twips (1/20 pt), Word's own unit, sizes are points.
-//
-//   page        { width, height, left, right, top, bottom }
-//   paragraph   { align: 'left' | 'center' | 'right' | 'justify',
-//                 left, right, first     indents; first < 0 hangs
-//                 before, after          space, line: exact line pitch or null
-//                 tabs: [{ at, kind, leader }]   kind: left (default), center,
-//                                        right, decimal; leader: '.' for dots
-//                 newPage                starts a page
-//                 filled                 a justified one's last line is filled
-//                                        too: the paragraph went on beyond the
-//                                        page. Word fills a line ended by hand,
-//                                        which leaves an empty one below
-//                 runs }
-//   run         { text, family, size, bold, italic, underline, color,
-//                 kern, ligatures        letters kerned, the font's ligatures used
-//                 spacing                extra space per letter, twips
-//                 edit                   any number: see below }
-//   in a text   \t is a tab, \n a line break. A run { bar: 32.25 } is a
-//               redaction bar that many points wide: a black picture in the
-//               line, so what follows it starts where it does on the page.
-//   mode        Word's compatibility mode, 15 by default: it decides whether
-//               the blanks of a justified line may shrink
-//
-// `edit`: Word writes a new piece of text into the PDF wherever two
-// neighbouring runs come from different editing sessions, and a piece
-// starts on the layout again. So runs with different numbers are kept
-// apart (w:rsidR), and runs with one number are written alike.
+// Keep edit numbers distinct through w:rsidR. Word starts another PDF
+// piece at a change of editing session and resets its position there.
 const NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const W14 = 'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';

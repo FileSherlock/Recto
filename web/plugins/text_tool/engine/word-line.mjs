@@ -1,48 +1,38 @@
-// A paragraph laid as Word lays it, every letter where Word's "Save as PDF"
-// puts it: mixed runs, tabs, all four alignments. Pure functions. No font
-// file, no DOM, no Office. Points at the boundary, whatever the zoom.
+// Predict letter positions in a paragraph exported to PDF by Word.
+// Call layParagraph(paragraph, column, writer). Use points at the API
+// boundary regardless of zoom. Choose writer from WRITERS.
 //
-//   layParagraph(paragraph, column, writer)
-//     paragraph  { runs: [{ text, family, bold, italic, sizePt, edit, advance }],
-//                          a run { text: one no-break space, gap } is a thing
-//                          that wide in the line: a redaction bar, a picture;
-//                          fresh: the text behind it is laid anew;
-//                          kern, ligature: how the font sets letters side by
-//                          side (below), where the document has it do so;
-//                          in a text \t is a tab, U+2028 ends the line
-//                  align: 'left' | 'center' | 'right' | 'justify'
-//                         (or a text tool's 'justify-center', 'justify-all' …),
-//                  filled                  a justified one's last line is filled
-//                                          too: it goes on beyond the page
-//                  known                   lines of it that are known, texts:
-//                                          one that stands at a line's start,
-//                                          whole, is broken where it ends
-//                  left, right, first      indents, first < 0 hangs
-//                  tabs: [{ at, align: 'left' | 'center' | 'right' | 'decimal' }] }
-//                                          from the margin
-//     column     { origin, width }         the text column on the page
-//                { mode }                  the document's compatibility mode, where
-//                                          it is not the writer's usual one
-//                { every }                 between its default tab stops, 36
-//     writer     a name from WRITERS: which program's file it is
-//     -> { status: 'predicted', estimated,
-//          lines: [{ from, to, wrapped, pens, right, pieces, ligatures }] }
-//        or { status: 'unsupported', reason }
+// paragraph
+//   runs     [{ text, family, bold, italic, sizePt, edit, advance }]
+//            Use kern and ligature for pair settings. A nonbreaking
+//            space with gap reserves room for a picture or bar. fresh
+//            restarts layout after it. Use \t for tabs and U+2028 for
+//            explicit line breaks.
+//   align    left, center, right, justify or a text tool variant
+//   filled   Justify the last line when the paragraph continues.
+//   known    Break after a known line that matches at the line start.
+//   left, right, first   Indents. A negative first indent hangs.
+//   tabs     [{ at, align }] from the margin. Align left, center,
+//            right or decimal.
 //
-// from/to count characters of the paragraph (a wrapping blank belongs to the
-// line before), pens has one x per character, tabs and blanks included.
-// wrapped: the paragraph goes on, and where it does so by itself (no U+2028)
-// the last character is the blank or hyphen it was broken at, or a letter of
-// a word longer than the line. ligatures, where there are any: [[from, to]]
-// within the line, letters the font draws as one glyph, which stands at the
-// first; the others share its room by their own widths.
+// column
+//   origin, width   Position and width on the page.
+//   mode            Override the writer's default compatibility mode.
+//   every           Default tab interval (36 pt).
 //
-// Word lays a line twice. The exact layout decides where lines break. The
-// device layout, in whole printer units, decides where letters stand
-// (word-layout.mjs). The PDF then gets a line in pieces. A piece starts on
-// the device layout, inside it the file follows the font's stated widths
-// and corrects once 3 thousandths of an em are owed. All of this was read
-// off Word's own exports: recto-eval, probes/word/SOURCE.md.
+// Return { status: 'unsupported', reason } or
+// { status: 'predicted', estimated, lines }. Each line reports from, to,
+// wrapped, pens, right, pieces and ligatures. Offsets count paragraph
+// characters. A wrapping space belongs to the previous line. Each
+// character has a pen, including tabs and spaces. A wrap may also
+// follow a hyphen or split an oversized word. Ligature ranges [from, to]
+// are local to the line. Draw at the first letter and divide the space
+// according to the individual widths.
+//
+// Exact layout determines line breaks. Whole printer units determine
+// letter placement (word-layout.mjs). Each PDF piece starts on the
+// device grid and uses font widths until the error reaches 3/1000 em.
+// See recto-eval, probes/word/SOURCE.md.
 import { devicePoints, layoutUnits, justifyUnits, pdfPens, takesWord } from './word-layout.mjs';
 import { distillPens } from './distiller-line.mjs';
 import { chars, directWrite, classic, naturalAt50 } from './word-tables.mjs';

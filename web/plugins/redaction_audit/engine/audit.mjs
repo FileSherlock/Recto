@@ -1,21 +1,16 @@
-// audit.mjs — a pre-release check of a redacted PDF: every bar and the
-// document as a whole, scored by what a reader of the file could still learn.
+// Check the PDF and each redaction before release. Never return hidden
+// text or candidate words. Report counts and context codes for fits.
 //
-// A bar is read five ways:
-//   1. Is there text or a clickable link under it? (painted before it, dark on
-//      top of it, invisible OCR text, or a /Link /URI annotation)
-//   2. Can the width of what it hides be measured? Either the visible text on
-//      both sides stayed where it was, or the bar itself was cut to the
-//      removed characters (Acrobat draws it from the first glyph's origin to
-//      the last glyph's advance, shifted 1 pt).
-//   3. How many words (and two-word pairs) of a word list would fit that
-//      width, in the line's own font, with the font's own widths and only the
-//      characters its embedded subset still holds — plus whether the surrounding
-//      context (@domain, salutation, header org tag) narrows candidates to a
-//      directory. Only counts and context codes are reported — never a word.
-//   4. On a scan: do letters show through the bar's soft edge (edge-traces.mjs)?
-//   5. Does another measurable bar in the document share the same normalized
-//      width? Repeated occurrences let a reader intersect constraints.
+// For each bar, check five possible disclosures.
+// 1. Text or links remain under the bar, including invisible OCR text,
+//    overprinted glyphs and /Link annotations with a URI.
+// 2. Neighbouring positions or the bar itself reveal text width. Acrobat
+//    can use the original glyph span with a 1 pt shift.
+// 3. Few words or pairs fit the width in the embedded font subset. Check
+//    whether a domain, salutation or header narrows the context.
+// 4. Letters show through a scanned bar's soft edge (edge-traces.mjs).
+// 5. Other bars share this normalized width, so their constraints may
+//    reinforce one another.
 
 import { centerOf, printUnder } from './hidden-copies.mjs';
 import { analyzeDocument, openPdf } from './analyze.mjs';

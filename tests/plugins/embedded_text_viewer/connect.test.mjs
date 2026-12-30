@@ -1,6 +1,6 @@
-// The face a redaction bar takes from its row (etv-fetch.js, the connect
-// step): the nearest piece's — but a bold label is not the face of what it
-// labels. Skipped when the plugin is not installed.
+// Check how etv-fetch.js chooses a redaction's typeface from nearby text. A bold
+// field label can sit next to a value in a different face. Skip if the plugin is
+// absent.
 //
 //   node --test tests/plugins/embedded_text_viewer/connect.test.mjs
 import assert from 'node:assert/strict';

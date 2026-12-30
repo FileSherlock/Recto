@@ -1,5 +1,5 @@
-// web/plugins/text_tool/story-core.js — the rich-text model of Artistic and
-// Frame text — and the face metrics shaping.js reports for it.
+// Test the rich text model for Artistic and Frame text in text_tool/story-core.js
+// and the font metrics that shaping.js supplies.
 //
 //   node --test "tests/**/*.test.mjs"
 

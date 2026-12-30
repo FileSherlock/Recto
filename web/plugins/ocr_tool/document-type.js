@@ -1,28 +1,13 @@
-// document-type.js — what kind of document is open, as far as its text says.
-// Who laid a page decides what can be measured on it: a browser breaks lines
-// where they are full and leaves their ends ragged, Word may fill them up to an
-// edge, and a typewriter's letters are all as wide as each other. Whoever
-// measures or guesses text asks here (window.ocrDocumentType).
+// Infer the layout from the first lines, the document:source event,
+// the page rule and the fraction of fixed-width letters. These clues
+// determine whether margins or character counts can constrain a width.
 //
-//   OCRDocumentType.judge({ top, source, rule, fixed }) → { kind, by, browser }
-//     top     the first lines of the first page, text only
-//     source  what a plugin that knows word processors found ('document:source'
-//             on the bus): { source: 'word' | null, writer }
-//     rule    the rule the page's lines are laid by (hypothesis-view.js
-//             hvPageRule), or null
-//     fixed   the share of the letters set in a face of one width
-//     kind    'mail'        it starts with an e-mail's header
-//             'word'        Word laid its lines
-//             'typed'       a typewriter face throughout
-//             'page'        laid in whole lines, by a browser or the like
-//             null          nothing says
-//     by      the word processor that laid the lines, in words, or null
-//     browser its lines are laid the way a browser prints a page (no file says
-//             who made it; the pens do)
-//
-// An e-mail printed from Word's mail program is an e-mail first: its header
-// says what stands under a bar. DOM-free up to the last function; the node
-// tests load this very file.
+// OCRDocumentType.judge({ top, source, rule, fixed }) returns
+// { kind, by, browser }. kind is mail, word, typed, page or null.
+// An email header takes priority even when Word laid out the text.
+// by names the word processor when known. browser means the observed
+// positions fit browser printing. The file need not identify a browser.
+// window.ocrDocumentType exposes the result to other plugins.
 (function (root) {
   'use strict';
   const LABEL = /^\W{0,3}(from|to|cc|bcc|sent|date|subject|reply-to|importance|attachments)\s*:/i;

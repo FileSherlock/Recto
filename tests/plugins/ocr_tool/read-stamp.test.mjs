@@ -1,6 +1,6 @@
-// A stored read says what it was read with (ocrReadStamp, ocr-result.js), and
-// the shipped read of the startup document is the site's own: a sync of the
-// engine or the bundle makes it stale, and then every visitor reads live.
+// Check that the startup document's saved read matches ocrReadStamp in
+// ocr-result.js. A changed engine, worker or glyph file invalidates the result
+// and forces a new read.
 //
 //   node --test "tests/**/*.test.mjs"
 

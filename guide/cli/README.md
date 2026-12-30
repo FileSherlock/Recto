@@ -1,17 +1,22 @@
 # Command line: `recto-cli`
 
-`tools/recto-cli.mjs` runs Recto's engine without a browser. It uses MuPDF and HarfBuzz as WebAssembly, plus the black-region detector of `webgl_mask`. It answers two questions about a PDF: how was it made, and do its redactions hold? Each answer is one JSON object on stdout, so a person, a script, a CI job or an AI agent can act on it. Like the rest of Recto it needs node and nothing else: no install step, no dependencies, and nothing leaves the machine.
+Check a PDF locally before you release it. Use your own files or ask
+the owner for permission. The commands need Node.js and the files in
+this checkout. MuPDF, HarfBuzz and the mask detector run locally.
 
 ## What it is for
 
-It is a **pre-release check**. Use it on documents you are about to publish or hand out, or on documents whose owner asked for the check. It reports *that* something can still be learned, and how to fix it:
+Start with `node tools/recto-cli.mjs audit letter.pdf --text`. Replace
+`letter.pdf` with your file. Check the suggested fixes for text under
+bars, measurable gaps, retained glyphs and earlier file versions.
 
-- text left under a bar;
-- a gap whose width can be measured;
-- letters an embedded font kept;
-- an earlier version inside the file.
+Omit `--text` for a JSON object on stdout. Read `summary.overall` first,
+then `fixes`, then the affected entries in `bars`. Use `code` and
+`severity` in scripts. Translated descriptions can change.
 
-It never proposes what a bar hides. The fit count is a number, never a list of words, and no field of the output quotes hidden text. It is not a tool for un-redacting documents about other people.
+The audit reports risks and fit counts. It never quotes hidden text
+or suggests candidate words. Use `--no-context` to omit visible
+neighbouring text as well.
 
 ## Commands
 
@@ -27,7 +32,7 @@ node tools/recto-cli.mjs help
 |---|---|
 | `profile` | How the file was made, which redaction tool touched it, and what it carries besides the visible page. It covers producer path, redactor signature, page kinds, fonts and what their embedded subsets still hold, metadata, saved versions, comments, attachments, layers, thumbnails, tags, form values, scripts and unused objects. |
 | `audit` | Everything `profile` checks, plus every redaction bar on every page, each with a risk, vertical baseline geometry, the evidence and a fix. |
-| `triage` | Fast zero-text-reading check of one PDF or a folder of PDFs. Identifies the redaction tool (`tools/cli/redactor.mjs`: Adobe Acrobat's `0 TL` Form XObjects and 1-pt-low bars, PDF-XChange, macOS Preview, Apryse/PDFTron, Pdftools 3-Heights) and whether applied redactions left character widths intact (`tools/cli/triage.mjs`), without quoting any visible or hidden document text. |
+| `triage` | Reads glyphs in one PDF or a folder of PDFs. Identifies the redaction tool (`tools/cli/redactor.mjs`: Adobe Acrobat's `0 TL` Form XObjects and 1-pt-low bars, PDF-XChange, macOS Preview, Apryse/PDFTron, Pdftools 3-Heights) and whether applied redactions left character widths intact (`tools/cli/triage.mjs`), without quoting any visible or hidden document text. |
 | `schema` | The output's fields and the whole finding catalogue, as JSON. Read it once instead of guessing field names. |
 
 | Option | |

@@ -1,6 +1,6 @@
-// tools/cli/ (the audit behind `recto-cli audit`) on redacted PDFs built in
-// tests/cli/fixtures.mjs: each way a redaction goes wrong, one done right,
-// and the promise that the output never carries what a bar hides.
+// Test the audit on PDFs from tests/cli/fixtures.mjs. Check that it flags each
+// failure, accepts a correct redaction and never includes hidden text in the
+// output.
 //
 //   node --test "tests/cli/*.test.mjs"
 

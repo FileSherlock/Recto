@@ -1,35 +1,12 @@
-// text-studio.js — the Text panel (studio.html): every setting of text, in
-// one side panel docked at the right of the page.
+// Connect the Text panel in studio.html to the current selection.
+// Apply story settings to a range or insertion point during editing,
+// and to the whole story when only the box is selected. Use utbPlainChar
+// for character settings on plain boxes.
 //
-// It acts on what is selected — any box. Text the user added (Artistic and
-// Frame text, or a plain typed box, which becomes Artistic text the moment
-// the panel changes it) has every setting, through story-edit.js
-// (storyApplyChar / storyApplyPara / storyApplyFrame): the selection of the
-// text being edited, else all of the selected box's text. A box read from
-// the page or a redaction's label has one face, one size and its measured
-// glyph positions: the settings it has are set on the box itself
-// (toolbar.js utbPlainChar), the rest is locked. With nothing selected the
-// font and size are what new text takes (TextPanel.newText).
-//
-// Every control names its attribute in data-k ("char:<key>", "para:<key>",
-// "frame:<key>"); one generic pass shows the attributes of the target and
-// one generic handler applies a change. A key whose value differs inside the
-// selection shows blank ("mixed"). A colour that may be "none" has a
-// checkbox beside it (data-on).
-//
-// Locks: a setting the target or the drawing cannot have is greyed, with a
-// lock and the reason on hover (lockOf) — a line read from the page has no
-// paragraph settings; while a pixel renderer draws the text (the
-// utbPixelRender seam, which says so through window.utbPixelRenderOn and the
-// 'pixels:changed' hook), what it cannot draw (StoryCore.PIXEL_LIMITS) or
-// lays past (PIXEL_IGNORES) is locked.
-//
-// Display: the switches that change how the page's text is drawn sit at the
-// panel's foot — Space widths here, and any plugin's Settings section marked
-// data-text-panel, which moves in.
-//
-// The panel is docked: it never covers the page. The ¶ tool shows and hides
-// it; whether it is shown and which tab is kept in this browser.
+// Only one side panel is visible. Announce sidepanel:shown on opening
+// and hide on another panel's event. Save the tab and visibility locally.
+// See guide/ui-map.md for control IDs and guide/frontend/text-tool.md
+// for how the panel works.
 (function () {
   const SC = globalThis.StoryCore;
   const panel = document.getElementById('tt-studio');

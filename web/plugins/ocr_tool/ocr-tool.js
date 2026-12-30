@@ -1,21 +1,10 @@
-// ocr-tool.js — Auto OCR plugin adapter (Recto-owned, NOT synced from tol0;
-// the others are ocr-worker.js, law-worker.js, ocr-result.js, box-rules.js,
-// line-boxes.js and pixel-view.js). Runs the
-// blind reader (engine/readlookup.js, or engine/blindocr.js without it) on the
-// page rasters the viewer already
-// holds — inside a Worker (ocr-worker.js), so the page stays live while a
-// read runs — and feeds the results into the unified text box system exactly
-// like embedded_text_viewer feeds embedded spans: one UnifiedTextBox per read
-// line (type 'ocr'), with baseCharPositions at the reader's measured ¼-px
-// pens, plus type 'redaction' boxes for detected redaction rectangles. Which
-// boxes a read makes is line-boxes.js (OCRLineBoxes, DOM-free); this file
-// puts them into utbState.
+// Run OCR on the viewer's page rasters in ocr-worker.js. Prefer
+// readlookup.js and fall back to blindocr.js. Convert the compact
+// results into text and redaction boxes. Cancel work on document changes
+// so late results cannot affect the next file.
 //
-// The engine reads the SAME pixels the user is looking at (Doc.pageImageURL —
-// the embedded, ratio-cropped page raster), so box coordinates line
-// up with the viewer by construction. Coordinates are scaled from raster
-// pixels into the 816×1056 viewBox space (sx = state.pageWidth / naturalWidth
-// — 1.0 for the proven 96-dpi document family).
+// Edit this adapter in Recto. Change engine/ and the glyph library in
+// tol0 and use its sync tool. See guide/plugins/ocr-tool/README.md.
 
 const ocrToolState = {
   engine: null,     // PageEngine (engine/ocr.js)

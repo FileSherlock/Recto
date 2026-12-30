@@ -1,6 +1,6 @@
-// analyze.mjs — one pass over a PDF for the command-line tools: how it was
-// made, what it carries besides the visible page, and every page walked once
-// (handed to `onPage` while it is loaded, for the audit's per-bar work).
+// Collect the document profile in one pass. Inspect how the PDF was
+// made and what it retains outside the visible page. Reuse the results
+// for document-level audit findings.
 
 import { collectFonts, alphabetOf, fontKey, docInfo, xmpInfo, subjectTexts, revisionMarkers, annotations, formFields,
          attachments, scripts, layers, thumbnails, structureText, orphans } from './pdf-objects.mjs';

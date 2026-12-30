@@ -1,6 +1,6 @@
-// core.test.mjs — unit tests for VectorRedactionsCore (DOM-free bar splitting,
-// interior blackness/rule/bullet filtering, and 2D overlap deduplication).
-// Skipped when the plugin is not installed.
+// Test VectorRedactionsCore without the DOM. Check bar splitting, the black
+// interior test, exclusion of rules and bullets, and removal of overlapping
+// duplicates. Skip if the plugin is absent.
 //
 //   node --test "tests/**/*.test.mjs"
 

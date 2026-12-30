@@ -1,5 +1,5 @@
-// geometry.test.mjs — verifies redact_tool uses target page dimensions rather
-// than the currently shown page's state.pageWidth / state.pageHeight.
+// Check that each redaction uses its target page's dimensions even when the
+// viewer shows a different page.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

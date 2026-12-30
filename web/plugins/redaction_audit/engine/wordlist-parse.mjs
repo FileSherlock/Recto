@@ -1,5 +1,5 @@
-// wordlist-parse.mjs — browser-safe word-list decoding and merging (no node:fs),
-// matching tools/cli/wordlist.mjs line for line.
+// Decode and merge word lists in the browser. Keep parsing consistent with
+// tools/cli/wordlist.mjs without importing node:fs.
 
 export function parseWordlistBytes(bytes) {
   const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);

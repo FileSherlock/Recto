@@ -1,12 +1,6 @@
-// ocr.js — PageEngine: the whole-page grayscale buffer + RGBA access the blind
-// reader (blindocr.js, wired up in training.js) reads pages through. This is
-// what remains of the legacy TemplateEngine after the grid/template path was
-// removed (2026-07-13) — the buffer semantics are unchanged, so raster caches
-// and byte-exact reads are unaffected.
-//
-// Loaded after core.js, before blindocr.js/training.js. Relies on the core.js
-// global `gray`. Defines the `PageEngine` global that CanvasViewer
-// (training.js) instantiates.
+// PageEngine caches a whole page in grayscale and exposes its RGBA data.
+// Load core.js first for gray(). Keep the buffer layout compatible with
+// the raster cache and the reader.
 
 class PageEngine {
   constructor() {

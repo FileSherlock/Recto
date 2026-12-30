@@ -1,11 +1,7 @@
-// library.js — the glyph dictionary and its lookup index as ONE file.
-//
-// The index of the font lookup (lookup.js) says where a glyph's pixels lie in
-// glyphs.bin. Shipped as two files, the two could come from different builds —
-// a tab that was open during an update asks for old addresses and gets new
-// files — and the lookup would compare the page with the wrong pixels. One file
-// cannot be of two builds. It is also smaller: 13 MB, 5.1 gzipped, for 17.8 and
-// 3.5, because the coverage plane of a glyph follows from its gray plane.
+// Pack the index with its glyph pixels. A tab open during deployment
+// could otherwise use offsets from one build with bytes from another.
+// Deriving coverage from gray reduced 17.8 MB of glyphs plus a 3.5 MB
+// index to 13 MB together, or 5.1 MB compressed.
 //
 //   'GLB1' | u32 header length | JSON header, spaces up to 4 bytes | body | chunks
 //   header  { version: of the index, sha256: of glyphs.bin, rest: sha256 of all
@@ -14,12 +10,10 @@
 //           coverage of every gray, and its records with the gray plane only
 //   chunks  the .glx files of lookup.js pack(), each on a 4-byte boundary
 //
-// What an opened library gives: { bundle, index, setOf(name), all(), unions }.
-// A set is unpacked when it is first asked for: a page needs a few of the 127,
-// and all of them take 0.3 s and 100 MB. `unions` is where the reader keeps the
-// pools it made of them.
-//
-// Loaded after blindocr.js and lookup.js. No DOM, no fetch: whoever has the bytes opens them.
+// Load after blindocr.js and lookup.js. The caller supplies the bytes.
+// Opening returns { bundle, index, setOf(name), all(), unions }.
+// Unpack sets on demand. Loading all 127 took 0.3 s and 100 MB.
+// The reader stores combined pools in unions.
 (function (root) {
   'use strict';
   const node = typeof module !== 'undefined' && module.exports;

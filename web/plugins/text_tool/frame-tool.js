@@ -1,26 +1,15 @@
-// frame-tool.js — Affinity's Frame Text Tool.
+// Drag to create a Frame text box and place the caret inside. Use
+// the source line's style when available and the panel defaults otherwise.
+// The tool stays active for repeated placement.
 //
-// "Add a text frame which acts as a container for paragraph text. |DRAG| to
-// create Frame text. |CLICK| an object to select it." Armed from the tool
-// column (#tt-frame-text-btn) it stays armed, as Affinity's tools do, until
-// it is clicked again or another placing tool is chosen:
+// Shift keeps the frame square. Ctrl draws from the centre. Left and
+// Right change columns, Down adds rows and Up removes them. With Ctrl,
+// the arrow keys adjust gaps.
 //
-//   - a drag on the page — over the page's own lines too — draws a frame
-//     and puts the caret in it. Shift keeps it square, Ctrl draws it from the
-//     centre (Affinity's modifiers on Windows); the arrow keys during the drag
-//     make a grid of frames — Left / Right one column fewer / more, Down / Up
-//     one row more / fewer — and with Ctrl held they widen or narrow the gap
-//     between them;
-//   - a press that does not drag creates nothing (Affinity makes no frame of
-//     zero size): on a redaction box it selects it, on the page it deselects;
-//   - a press on Artistic or Frame text puts the caret there (drag-resize.js);
-//   - Escape leaves the text being edited (story-edit.js), then deselects, and
-//     with nothing selected puts the tool down.
-//
-// A frame is a 'harfbuzz' box (text the user added — never hidden with the
-// extracted layers) with textMode 'frame'; its first characters take the
-// font and size new text takes (the Text panel's) — or, drawn from a line of
-// the page, that line's.
+// A click alone selects a redaction, places the caret in rich text
+// or clears the selection. Escape ends editing, clears selection and
+// then deactivates the tool. Keep user text visible when hiding the
+// extracted layers.
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SC = globalThis.StoryCore;

@@ -1,13 +1,9 @@
-// pdf-objects.mjs — what a PDF's own objects say, read through MuPDF.js.
+// Inspect the PDF's objects without modifying the document. Pass a
+// MuPDF PDFDocument and, where required, the original file bytes.
 //
-// Fonts and the characters their tables declare (with widths), document
-// metadata, annotations, form fields, attachments, scripts, layers,
-// thumbnails, the structure tree, the revisions the file carries and the
-// objects nothing refers to. Page content is not interpreted here
-// (page-walk.mjs does that).
-//
-// Every function takes a MuPDF PDFDocument (and, where noted, the file's
-// bytes). Nothing here writes to the document.
+// Check fonts, character widths, metadata, annotations, forms, attachments,
+// scripts, layers, thumbnails, structure, revisions and unreferenced
+// objects. Use page-walk.mjs to interpret page content.
 
 export const SUBSET_TAG = /^[A-Z]{6}\+/;
 const NON_CHAR = /[\u0000-\u001f\u007f-\u009f\ud800-\udfff\ufffd-\uffff]/;

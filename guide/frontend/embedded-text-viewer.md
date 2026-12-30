@@ -1,6 +1,8 @@
 # SVG Text Layer — `svg-renderer.js` + `unified-text-box.js`
 
-All text on the page — extracted PDF text, manually added boxes, and HarfBuzz recreations — is rendered as SVG `<text>` elements in a per-page `<svg class="text-layer">` that sits directly over the page image. There is one data model and one renderer for every kind of box.
+Each page has an SVG layer (`<svg class="text-layer">`) over its image. The same
+model and renderer handle extracted text, manual boxes and HarfBuzz text. Use this
+guide to trace a box from its stored fields to the SVG overlay.
 
 Two baseline plugins share the work, and both run entirely in the page:
 

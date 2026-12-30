@@ -1,7 +1,5 @@
-// drag-resize.js
-// SVG-native drag and resize for UnifiedTextBox elements.
-// All deltas are computed in SVG coordinate space (= document pixel space)
-// using getScreenCTM().inverse() — no manual zoom division needed.
+// Convert pointer movement to SVG coordinates before moving or resizing
+// a UnifiedTextBox. The same page motion must work at every zoom level.
 
 (function initDragResize() {
 

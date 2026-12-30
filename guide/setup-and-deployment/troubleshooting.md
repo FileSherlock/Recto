@@ -1,10 +1,8 @@
 # Troubleshooting Guide
 
-Recto has no server process, so there is no service to restart and no server log to read.
-When something does not load, the evidence is in two places: the **terminal** that ran the
-build (or the dev server), and the **browser's developer tools** — the Console for errors,
-the Network tab for status codes and `Content-Type` headers. Work through the steps in
-order.
+Check the build terminal first. Then open the browser's developer
+tools. Look for errors in **Console** and check the status code and
+`Content-Type` of failed requests in **Network**.
 
 ## 1. Does the build succeed?
 
@@ -34,10 +32,10 @@ a plugin, and is skipped.
   and exist only after a build. Run `node tools/build.mjs` before publishing.
 - **Opened by double-clicking `web/index.html` (`file://`).** Browsers block `fetch()` and
   workers on `file://` pages. Use `node tools/serve.mjs` or any static file server.
-- **The page has no styling or no icons.** The toolbar icons and the UI font come from a
-  public font CDN (the only files not served from `web/`); an offline machine or a filter
-  that blocks them shows text labels instead of icons. The local files (`core/styles.css`,
-  plugin styles) are separate — check their status codes in the Network tab.
+- **The page has no styling or no icons.** Check `core/styles.css` and the plugin
+  styles in **Network**. If icon names appear as text, check the local
+  `core/fonts/material-symbols-outlined.woff2` request. The Inter fonts
+  also load from `core/fonts/`.
 
 ## 3. Visitors see an old version after a deploy
 

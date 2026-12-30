@@ -1,9 +1,7 @@
-// A page's read becomes text boxes (web/plugins/ocr_tool/line-boxes.js): one
-// box per line segment at the reader's pens, a □ marker per unread band, a
-// redaction box per detected bar — replayed here from the read of
-// EFTA00434905 (tests/golden/_inputs/, five pages of e-mail; kept in fixtures/),
-// and from small lines made up for the cases that document does not have.
-// Skipped when the plugin is not installed.
+// Check that line-boxes.js places each text segment at the measured positions,
+// marks each unread band with □ and creates one redaction box per detected bar.
+// Replay the saved read of five email pages from EFTA00434905 and use synthetic
+// lines for other cases. Skip if the plugin is absent.
 //
 //   node --test tests/plugins/ocr_tool/line-boxes.test.mjs
 

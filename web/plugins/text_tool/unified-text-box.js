@@ -1,6 +1,5 @@
-// unified-text-box.js
-// Single source-of-truth data model for all text on the page.
-// Replaces etvState.spans[] and state.redactions[] with one array.
+// Store all page text in one collection of UnifiedTextBox objects.
+// The renderer, selection handlers and undo stack share these boxes.
 
 let _utbIdCounter = 0;
 function nextUtbId() { return `utb-${++_utbIdCounter}`; }

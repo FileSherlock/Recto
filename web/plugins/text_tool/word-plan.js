@@ -1,6 +1,6 @@
-// word-plan.js — a story as the Word layouts take it, and what they lay as
-// the renderer draws it. Pure functions, no DOM: the page loads this file
-// before word-story.js, the node tests import it (globalThis.WordPlan).
+// Convert a story into Word layout input and prepare the result for drawing. Load
+// this file before word-story.js. Node tests use globalThis.WordPlan without the
+// DOM.
 //
 // The layouts are the writers of engine/word-line.mjs — which program's PDF
 // the text is to match — and 'distiller', old Word through Adobe's PDF

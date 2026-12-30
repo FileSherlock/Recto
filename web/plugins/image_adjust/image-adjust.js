@@ -1,25 +1,6 @@
-// image-adjust.js — Affinity's adjustments of the page view.
-//
-// A stack of adjustments (Curves, Levels, Brightness / Contrast, Invert,
-// Threshold — adjust-core.js, computed as Affinity's kernels compute them) is
-// compiled into stages and handed to the browser as an SVG filter: a run of
-// per-channel tables is one feComponentTransfer (`type="table"`, 256 values:
-// an 8-bit input i/255 lands exactly on entry i), Threshold reads the Rec. 601
-// intensity first (feColorMatrix) and an adjustment's opacity mixes with what
-// it was given (feComposite). Every page image and the webgl_mask overlay are
-// drawn through it (styles.css, body.ia-on). The document is never changed:
-// Doc, the other plugins and their analyses keep reading the page's own
-// pixels; "Export page as PNG" applies the very same stages to those pixels.
-//
-// The ribbon bar (#ia-options-bar) has the quick controls — Invert, Contrast
-// and Brightness, each one adjustment of the stack it keeps for itself —, the
-// presets (Affinity's own and a few for scans), the panel, bypass and reset.
-// The panel (#ia-panel) is the stack (top acts first, like adjustment layers
-// over the page) and the editor of its selected adjustment; the Curves graph
-// shows the page's histogram, and its pickers take a tone from the page:
-// Add Point, Set Black Point, Set White Point, Set Grey Point. The stack is
-// kept in this browser (localStorage) and applies to every document until it
-// is reset.
+// Apply a stack of curves, levels, brightness, contrast, threshold
+// and inversion to the displayed page. Preserve the original pixels
+// for document processing. adjust-core.js computes the adjustments.
 (function () {
   const AC = globalThis.AdjustCore;
   const SVG_NS = 'http://www.w3.org/2000/svg';

@@ -1,32 +1,18 @@
-// render.js — the reader's laws run FORWARDS: given a glyph set, a string and
-// a pen, produce the page bytes mupdf would have produced. Everything in
-// ocr-engine.js inverts these laws one glyph at a time; this file is the only
-// place that applies them in the drawing direction, so a rendered line is
-// something the reader can certify (render → readPage → clean, transcript
-// equal) and something a page can be diffed against pixel by pixel.
+// Draw a string with the same glyph records the reader uses. Compare
+// the result with page bytes or pass it to readPage for a round trip.
+// Use OCRRender in the browser or require this module in Node.
 //
-// DOM-free and asset-free like ocr-engine.js: works as a browser global
-// (root.OCRRender) and as a Node module. Glyph records are the exact shape
-// tools/glyph-bundle.mjs / blindocr.js materializeSet produce ({ch, adv, phx,
-// w, h, dx, dy, bytes, alpha, ink, …}); sets are {byPhy, linear, sizePx, …}.
+// Pass sets from materializeSet in tools/glyph-bundle.mjs or blindocr.js.
+// For pen p, phx = p − floor(p). Place each sample at floor(p) + dx + col
+// and baseline + dy + row, as in scanLine.
 //
-// The laws, each measured rather than assumed (docs/LAWS.md):
-//   §1 pen lattice   x snaps to the nearest ¼ px, y to the nearest whole px,
-//                    both rounding half up — certified against mupdf fillText
-//                    at every 1/64 phase by ftclone/certify-render.mjs
-//   §2 blend         e = cov + (cov>>7); dst = (dst·(256−e))>>8, applied once
-//                    per glyph in drawing order (repeated draws compose)
-//   §4 linear law    raw bytes composite multiplicatively in 255-space with
-//                    floor; the page byte carries +1 per contributing light
-//                    pixel — the same arithmetic scanLine's accept step uses
-//   y-phase          mupdf rounds y to an integer (phy 0). Some legacy sets
-//                    also carry ½-phase rasters and the reader may pin a line
-//                    to them (L.phy = 0.5; docs/FONTS.md) — pass that phy in
-//                    so the line is re-drawn with the records the reader
-//                    matched; placement is the same, row = baseline + dy
-//
-// Pixel placement is scanLine's, verbatim: a glyph accepted at pen p sits at
-// column floor(p) + dx + col, row baseline + dy + row, with phx = p − floor(p).
+// See docs/LAWS.md for the measured rules.
+//   §1  Round half up to ¼ px on x and 1 px on y. Pass the matched phy
+//       for legacy half-phase records (docs/FONTS.md). Keep the same row.
+//   §2  Apply e = cov + (cov>>7) and dst = (dst·(256−e))>>8 per draw.
+//   §4  Linear sets multiply raw bytes in 255-space, round down and
+//       add one for each light contributor.
+// Run ftclone/certify-render.mjs to check all 1/64 phases against MuPDF.
 (function (root) {
   'use strict';
 

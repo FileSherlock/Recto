@@ -1,18 +1,13 @@
 #!/usr/bin/env node
-// recto-cli.mjs — Recto on the command line, for people, scripts and AI agents.
+// Check PDFs locally before release. Run node tools/recto-cli.mjs with
+//   profile <file.pdf>     Inspect document structure and production history.
+//   audit <file.pdf>       Check bars and document risks.
+//   triage <file-or-dir>   Check redactor signatures and retained widths.
+//   schema                 List fields and finding codes.
 //
-//   node tools/recto-cli.mjs profile <file.pdf> [options]      how the PDF was made, what it carries besides the page
-//   node tools/recto-cli.mjs audit   <file.pdf> [options]      pre-release check of every redaction bar and the document
-//   node tools/recto-cli.mjs triage  <file-or-dir> [options]   fast zero-text check of redactor tool & intact bar widths
-//   node tools/recto-cli.mjs schema  [profile|audit|triage]    the output's fields and every finding code
-//   node tools/recto-cli.mjs help
-//
-// Output is one JSON object on stdout (or a short text summary with --text).
-// Exit codes: 0 done (whatever was found), 1 error (a JSON error object on
-// stdout), 2 usage, 3 --fail-on threshold reached.
-//
-// The audit reports what a reader could still learn and how to fix it; it
-// never proposes what a bar hides. See guide/cli/README.md.
+// Write one JSON object to stdout by default. Use --text for a summary.
+// Exit 0 on success, 1 on error, 2 for usage and 3 at the --fail-on limit.
+// Never include hidden text or candidate words. See guide/cli/README.md.
 
 import fs from 'node:fs';
 import path from 'node:path';

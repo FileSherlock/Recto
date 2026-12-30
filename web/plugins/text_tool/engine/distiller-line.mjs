@@ -1,7 +1,6 @@
-// Experimental Distiller XI compatibility for a single xshow. Read off
-// regular Times New Roman at 200 units/em.
-// See DISTILLER.md. No PDF reader, font file or native program required.
-// Internal distances are integer tenths of a thousandth of the em.
+// Model a single Distiller XI xshow using measurements from regular Times New
+// Roman at 200 units per em. Store distances as integer ten-thousandths of an em.
+// This experimental model needs no font file, PDF reader or native program.
 import { rounding } from './word-tables.mjs';
 
 // Accumulate the two signs separately at group ends. Do not charge

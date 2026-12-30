@@ -1,23 +1,12 @@
-// story-edit.js — editing Artistic and Frame text in place.
+// Let the browser handle caret movement, selection and input methods.
+// Convert beforeinput into a StoryCore change, redraw and restore the
+// caret. Enter inserts a paragraph and Shift+Enter a line break.
+// Paste plain text. Commit composition when it or the session ends.
 //
-// The story's own markup (story-render.js) becomes editable: the browser
-// places the caret, extends selections, moves with the arrow keys and runs
-// input methods, but every change goes through the story model — each
-// `beforeinput` is turned into a StoryCore edit (typing, Enter = new
-// paragraph, Shift+Enter = line break, deleting, pasting plain text, Tab),
-// the story is drawn again and the caret put back. The model is the one truth;
-// the DOM is only ever its picture. An input method's composition is left to
-// the browser and taken over when it ends — or when the session does, first.
-//
-// While a story is edited, utbState.editingId names its box (every key guard
-// of text_tool already honours it) and the character and paragraph settings —
-// the ribbon's and the Text panel's — apply to the selection, or to the text
-// about to be typed when the selection is a caret (Affinity's rule). With the
-// box selected but not edited they apply to all of its text.
-//
-// Undo: inside a session Ctrl+Z / Ctrl+Y step through the session's own edits
-// (typing collapses into one step); leaving the session records it as one
-// step on the box undo stack (utbUndo).
+// Set utbState.editingId while editing. Formatting then applies to the
+// selection or to the next text typed at a collapsed caret. Outside
+// editing it applies to the whole selected story. Keep undo and redo
+// local to the editing session while active.
 (function () {
   const SC = globalThis.StoryCore;
   let session = null;   // { box, flow, sel, pending, undo, redo, step, composing, compRange, compText, lastKind, lastAt }

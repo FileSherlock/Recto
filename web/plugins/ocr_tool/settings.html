@@ -1,9 +1,7 @@
-<!-- ocr_tool's section of the Settings panel: the MuPDF pixel view
-     (pixel-view.js) — draw every text box from the reader's glyph bitmaps on
-     mupdf's ¼-px lattice instead of SVG text; Diff keeps only the pixels that
-     differ from the page, in red. data-text-panel: it is about how text is
-     drawn, so a Text panel that hosts such sections (text_tool's) shows it in
-     its Display section; without one it stays here. -->
+<!-- pixel-view.js draws glyph bitmaps on MuPDF's quarter-pixel grid.
+     Diff shows only pixels that differ from the page and marks them red.
+     data-text-panel moves this section to Display in the Text panel when
+     available. Otherwise it stays in Settings. -->
 <section class="settings-section" id="ocr-settings" data-text-panel>
   <h3>MuPDF pixels</h3>
   <label class="settings-check" title="The reader's glyph bitmaps on the ¼-px pen lattice — the raster MuPDF would have produced. Typed text is laid as the page's producer laid it (its advances, scale and kerning).">

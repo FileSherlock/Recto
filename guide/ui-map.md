@@ -1,15 +1,12 @@
 # UI Map — every visible control, who owns it, where it's wired
 
-Lookup table for change requests phrased from the UI ("move the button with
-tooltip X", "the Y slider does nothing"). Find the control by its label or
-hover tooltip; the row names the owning plugin, the template that renders it,
-and the script that handles it.
+Find a control by its label or tooltip. Each row identifies the owner, HTML fragment
+and handler script. When a control changes, update its row in the same change.
 
 **Baseline only.** Optional plugins document their own UI in
 `guide/plugins/<plugin>/` and are never listed here (see `guide/plugins/README.md`).
 
-**Keep this file current:** whenever a control is added, moved, renamed, or
-removed, update its row in the same change. New DOM ids take the owning
+New DOM ids take the owning
 plugin's prefix (`tt-` text_tool, `etv-` embedded_text_viewer, `webgl-`
 webgl_mask); legacy unprefixed and `fabric-*` ids belong to text_tool unless a
 row says otherwise. Core chrome ids are unprefixed.

@@ -1,35 +1,21 @@
-// mask-core.js — the redaction mask of one page raster.
+// Build the grayscale mask for one page in mask-worker.js.
+//   grayOf(rgba)                        Uint8Array with gray samples
+//   regions(gray, width, height)        Uint8Array with 1 inside, or null
+//   transmission(gray, w, h, regions)   Float32Array of transmission t
+//   buildMask(gray, width, height)      Uint8Array or null for no regions
 //
-// Two halves. DETECTION (regions) finds the blacked-out regions of the page's
-// gray pixels. The EDGES (transmission): every box is drawn with a soft rim
-// through which the page shows, and transmission() reads off the page how much
-// of it each rim pixel lets through. The mask is 255 inside a region, 0 where
-// the page is clear, and 255 · (1 − t) on the rims, which the shader divides
-// out again — so that text under a rim comes back with the paper. null when
-// the page has no region.
+// Use 255 inside, 0 outside and 255 × (1 − t) at soft edges. The shader
+// uses transmission to compensate for partial coverage.
 //
-//   MaskCore.buildMask(gray: Uint8Array, width, height) → Uint8Array | null
-//   MaskCore.regions(gray, width, height)               → Uint8Array | null   1 inside a region
-//   MaskCore.transmission(gray, width, height, regions) → Float32Array        t per pixel
-//   MaskCore.grayOf(rgba)                               → Uint8Array          gray of a decoded image document
+// Match the OpenCV reference arithmetic. Open with a 5 × 5 erosion
+// then dilation. Ignore outside samples during erosion. Follow external
+// 8-connected contours with Suzuki's border rule. Use the shoelace area
+// and float32 segment lengths for the perimeter.
 //
-// Pure loops, no DOM: mask-worker.js runs it off the main thread, and
-// tests/masks.test.mjs holds the regions to the recorded reference masks pixel
-// for pixel and the edges to pages built with known rims and known ink.
-// The morphology and the contour measures are written out with OpenCV's
-// arithmetic (the reference masks were computed with it):
-//   MORPH_OPEN 5×5            erode then dilate, the outside never eroding
-//   findContours EXTERNAL     8-connected components that no other encloses,
-//                             their outer border followed as Suzuki's does
-//   contourArea / arcLength   shoelace over the border, float32 segment lengths
-// Regions are not filled: whatever a component encloses stays page — where the
-// bars of adjacent lines touch, the white gaps between them and the punctuation
-// standing there. The mask is the black component itself. (The reference masks
-// were filled; no corpus page has such a gap, so they agree.)
-// Discs — punched holes and bullet discs — are dropped by shape: a black
-// component whose bounding box is square, 16–44 px across, and filled to about
-// π/4 of it. (A Hough circle transform finds no circle on any corpus page, so
-// the reference masks agree here too.)
+// Keep holes clear. Punctuation can lie between touching bars. Exclude
+// discs with square bounds 16–44 px across and fill near π/4. These
+// rules preserve the recorded corpus masks. tests/masks.test.mjs also
+// checks edges against synthetic pages with known transmission.
 (function () {
   const FROUND = Math.fround;
 

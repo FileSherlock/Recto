@@ -1,19 +1,10 @@
-// etv-fetch.js — Embedded Text Viewer: chunked span extraction and lifecycle hooks.
-// Spans come from extract.js (this plugin's extractor)
-// over the core's raw primitive, Doc.structuredText — nothing is fetched.
-// Cross-module calls into text_tool (utbState, spanToUnified, renderAllTextLayers, etc.)
-// only happen inside event handlers and async continuations, so the fact that
-// text_tool scripts load after this one is safe.
+// Convert Doc.structuredText results with extract.js. Wait until an
+// event handler or async continuation to call text_tool, which loads later.
 //
-// Two tiers keep huge documents affordable:
-//   1. A background loop extracts LEAN spans (text, geometry, size, font; no
-//      per-character data) for every page in fixed chunks. This is
-//      the whole document's text at roughly a tenth of the full payload —
-//      enough for any plugin that *scans* text, via window.etvSpanCache.
-//   2. FULL spans (with per-character positions) are extracted one page at a
-//      time, the moment that page is rendered, and turned straight into
-//      UnifiedTextBoxes ("hydration"). Boxes therefore exist only for pages
-//      the user has visited — memory follows behavior, not document size.
+// Extract compact spans in background batches for window.etvSpanCache.
+// Text, geometry, size and font take about a tenth of the full payload.
+// When a page appears, extract character positions and create its
+// UnifiedTextBoxes. Only visited pages need the full records.
 
 const ETV_CHUNK_FIRST = 12;   // small first chunk: quick coverage of the opening pages
 const ETV_CHUNK = 100;        // steady-state pages per background batch

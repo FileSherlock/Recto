@@ -1,24 +1,7 @@
-// toolbar.js — the formatting of a box that is not a story.
-//
-// A line read from the page (an OCR line, embedded text) or a redaction
-// box's label has one face, one size, one colour and — while it is set in
-// the face it was measured in — the glyph positions the page gave it. The
-// Text panel (text-studio.js) shows and sets its formatting through the
-// character attributes of Artistic text (StoryCore's names), and this file
-// maps them onto the box's own fields: no branching on box.type.
-//
-//   utbPlainChar.attrs(box)              → { fontFamily, sizePt, bold, italic, color, opacity,
-//                                            underline, strike, tracking, autoKern }
-//   utbPlainChar.keys                    the attributes a plain box has
-//   utbPlainChar.apply(box, patch, key)  sets them (one undo step; `key`
-//                                        collapses repeated changes)
-//   utbPlainChar.setSpaceWidth(box, px)  a manual space width (null: the font's)
-//
-// Plus what every box shares: getNaturalSpaceWidth (the face's own space,
-// measured by HarfBuzz), and syncToolbarToBox / syncToolbarToSelection, the
-// calls that tell the Text panel the selection changed. (The file keeps the
-// name of the ribbon it once drove: the Text panel is where text is
-// formatted now.)
+// Use `utbPlainChar` for plain boxes. Stories handle their own formatting.
+// Keep shared space measurements here. When the selection changes, call
+// `syncToolbarToBox(box)` or `syncToolbarToSelection()` to tell the Text
+// panel to update.
 
 (function initToolbar() {
 

@@ -1,6 +1,6 @@
-// The generated index.html against the recorded page (tests/golden/index.html):
-// the same script order, once URLs are normalised. Also the drag-out property
-// of the scan: a plugin that is not there leaves no trace.
+// Normalize URLs and compare script order in the generated index.html with
+// tests/golden/index.html. Remove a plugin and check that the build leaves no
+// references to it.
 //
 //   node --test tests/*.test.mjs
 

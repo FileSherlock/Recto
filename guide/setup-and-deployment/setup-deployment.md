@@ -1,9 +1,8 @@
 # Setup & Deployment
 
-Recto is a static website. Every piece of work — opening the PDF, rasterizing pages,
-extracting text, measuring text, building masks — runs in the visitor's browser, so there
-is nothing to install on a server and nothing to keep running. This section covers running
-it locally, publishing it, and what to check when it does not load.
+For local development, run `node tools/serve.mjs` and open
+<http://localhost:5000>. For deployment, run `node tools/build.mjs`
+and publish `web/`. All document processing runs in the browser.
 
 ## Contents
 
@@ -15,14 +14,10 @@ it locally, publishing it, and what to check when it does not load.
 
 ## Prerequisites
 
-- **Node.js 22 or newer** (any current LTS) — only to run the two scripts in `tools/` and
-  the test suites. There is no package manager, no `node_modules`, and no install step: both
-  scripts use nothing but Node's standard library.
-- **A current browser** with module workers, WebAssembly, `OffscreenCanvas` and
-  `crypto.subtle` (see [Troubleshooting](troubleshooting.md#browser-support)).
-
-The published site needs neither Node nor anything else at run time — only a host that
-serves files.
+- Use Node.js 22 or newer for the build, development server and Node tests.
+  These use the standard library. The published site runs on a static host.
+- Use a browser with module workers, WebAssembly, `OffscreenCanvas` and
+  `crypto.subtle`. See [Browser support](troubleshooting.md#browser-support).
 
 ## The two scripts
 
@@ -48,6 +43,6 @@ Everything the site serves lives under `web/`:
 | `web/assets/fonts/` | The font catalogue (`fonts.json`) and the face files |
 | `web/assets/pdfs/` | The startup document |
 
-The vendored binaries are pinned copies; `web/vendor/README.md` records their versions,
-origins and licences, and what to check before upgrading one. The page additionally loads
-two icon/text web fonts from a public font CDN; every script comes from `web/`.
+See [the vendor notes](../../web/vendor/README.md) for versions, sources,
+licences and upgrade checks. Recto serves the interface fonts and icons
+from `web/core/fonts/`.

@@ -1,18 +1,17 @@
-// pdf-writer.mjs — pure-JS PDF editing, leak-free redaction and clean saving
-// over MuPDF.js. No DOM, no Node imports: runs inside pdf-write-worker.js in
-// the browser and directly under node:test in tests/plugins/pdf_editor/.
+// Edit and save PDFs with MuPDF.js. Use this module in pdf-write-worker.js
+// and the Node tests. Keep it independent of the DOM and Node APIs.
 //
-// Supports four per-document operations:
-//   1. Redactions in three length-hiding modes:
-//      - 'line_end' : extends bar to the line/page right margin (drops right anchor)
-//      - 'replace'  : replaces hidden text with "REDACTED" and reflows rest of line
-//      - 'random'   : draws bar of bucket-randomized width and reflows rest of line
-//   2. Surgical embedded-text edits & deletions (removes old glyphs via
-//      applyRedactions(false, 2, 0, 0) and writes real vector PDF glyphs).
-//   3. Added text boxes (single- and multi-line vector text, bold/italic/color,
-//      underline/strikethrough, optional frame fill/stroke).
-//   4. Page rotations (+90° steps), page deletions, and full clean save with
-//      font re-subsetting, link annotation scrubbing and thumbnail cleanup.
+// Choose how to obscure the original text length.
+//   line_end   Extend the bar to the right margin.
+//   replace    Insert the replacement (default REDACTED) and reflow the line.
+//   random     Choose a width within a bucket and reflow the line.
+//
+// For embedded text edits, remove the old glyphs with applyRedactions
+// and write the new text as vector glyphs. Added boxes support multiple
+// lines, bold, italic, colour, underline, strikethrough and frame styles.
+//
+// The writer also rotates pages in 90° steps and deletes pages. A clean
+// save rebuilds font subsets and cleans up links and thumbnails.
 
 const STYLE_CHAIN = {
   bolditalic: ['bolditalic', 'bold', 'italic', 'regular'],

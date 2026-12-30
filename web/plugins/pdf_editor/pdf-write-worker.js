@@ -1,7 +1,5 @@
-// pdf-write-worker.js — dedicated module worker for writing & saving PDFs.
-//
-// Hosts MuPDF WASM + font binary caching so applying edits, redacting and
-// saving a clean re-subsetted PDF never blocks the browser's main thread.
+// Keep MuPDF and cached font bytes in this module worker so applying
+// edits and writing the PDF do not block the viewer.
 
 import { editPdf } from './engine/pdf-writer.mjs';
 

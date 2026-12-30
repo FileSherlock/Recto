@@ -1,10 +1,10 @@
-// page-walk.mjs — everything one page paints, in painting order, through a
-// MuPDF.js device: glyphs (with the exact pen origin, size and nominal
-// advance of each), filled shapes (axis-aligned rectangles found per
-// subpath), thick strokes and images. Page space is MuPDF's: points, origin
-// at the top left, y downward.
-//
-// `seq` numbers every painting operation, so "drawn over" is "painted later".
+// Record glyphs, paths and images in paint order with a MuPDF device.
+// Use MuPDF page coordinates in points, with the origin at the top
+// left and y increasing downwards. Preserve exact pen positions.
+// Each operation the device records gets a `seq` number. A larger
+// number means the operation came later and can cover earlier marks.
+// Count the same operations in `paintImages` and `walkPage` so image
+// cutoffs agree. Release callback objects after copying their values.
 
 const EPS = 1e-3;
 

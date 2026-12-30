@@ -1,32 +1,19 @@
-// story-render.js — draws Artistic and Frame text (boxes with a `story`).
+// Draw Artistic and Frame stories as HTML inside an SVG foreignObject.
+// StoryCore maps run attributes to CSS. Use the same font files as
+// HarfBuzz and apply Shaping.faceMetrics after browser layout.
 //
-// A story box (box.textMode 'artistic' | 'frame', box.story — see
-// story-core.js) is drawn as HTML inside its group of the page's SVG text
-// layer: a <foreignObject> at the box, holding the paragraphs and runs with
-// the CSS StoryCore maps their attributes to. The browser shapes the runs
-// with the very face files HarfBuzz measures (fonts.js's @font-face rules);
-// what CSS has no word for is laid here, after the browser's layout, from
-// the face's own metrics (Shaping.faceMetrics):
+// Position the first baseline with Initial advance and Minimum. Handle
+// synthetic small caps, drop caps, custom tabs, lists and column rules.
+// Scale and shear words around their baseline.
 //
-//   - where the first baseline of a frame sits — Affinity's Initial advance
-//     (Default, Leading, Pointsize, Ascent, Cap Height, X Height, Fixed) and
-//     its Minimum: the flow is moved so that the first line's measured
-//     baseline lands there;
-//   - Affinity's synthetic small capitals, where the font lacks them;
-//   - vertical alignment (Justify: Max Paragraph Space, then every line gap)
-//     and the overflow of a frame: the flow is a
-//     multi-column box that fills its columns one after the other, so a line
-//     that does not fit moves on to a column beyond the frame — never shown
-//     cut — and its being there is the overflow (the red marker);
-//   - drop caps (a float sized so its cap height spans the lines),
-//     horizontal scale and shear of a run (each word an inline box, scaled /
-//     sheared about its baseline), custom tab stops (each tab's width set to
-//     reach its stop), list markers, column rules.
+// For vertical justification, expand paragraph spacing up to Max Paragraph
+// Space before distributing the rest among lines. Let complete lines
+// flow to the next column. A column beyond the frame triggers the red
+// overflow marker.
 //
-// The same markup is what story-edit.js edits in place: every text node sits
-// alone in a leaf <span data-o> that says where in its paragraph it starts,
-// and the paragraph's <p data-p> which paragraph — so a DOM position maps
-// back to the model exactly.
+// Keep one text node per leaf span. data-o records its starting offset
+// and data-p identifies the paragraph. story-edit.js needs both to map
+// a DOM selection back to the story.
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const XHTML_NS = 'http://www.w3.org/1999/xhtml';

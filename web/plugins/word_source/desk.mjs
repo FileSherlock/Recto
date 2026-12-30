@@ -1,32 +1,30 @@
-// desk.mjs — what the page asks of the engine, one message at a time. The
-// worker answers through it (worker.mjs), and so does the page itself where
-// there is no Worker. It keeps what `look` found, and of each page how its
-// paragraphs are set: that is what tells where a line starts and ends.
+// Handle the same requests in worker.mjs and the main-thread fallback.
+// Retain the writer, margins and recovered paragraphs for later requests.
+// Any request can add font pair data from WordPages.pairsOf to test kerning.
 //
-//   { type: 'look', pages: [{ w, h, rows }], lines? }   whose pages are these?
-//        → { source, why, detail, writer, plain, margins, share }
-//          (plain: the letters stand by the font's own widths, by whom nobody knows)
-//        margins.look: how letters stand side by side, { kern, ligatures }
-//   { type: 'page', rows, page? }                       one page, recovered
-//        → { page, paragraphs, lines, exact } — a row keeps its place among the
-//          rows sent (index) and, when it came back letter for letter, pens:
-//          [[index in the row's text, x in points]]
-//   { type: 'try', row, at, texts, run, page?, index? } what may stand under
-//        a line's only bar? row as sent for 'page', index: its place among the
-//        rows sent then, at: its first glyph behind the bar, run: the hidden
-//        text's face → { slack, offs, filled, far }, points (engine/word-source.mjs,
-//        tryBar). A bar with letters on one side only (at: 0, or all of them)
-//        has its paragraph for the other: far, 'start' or 'end', says so. Where
-//        nothing does, a hidden text has no width: { why } — 'ragged' the lines are
-//        not filled, 'last' this one is the paragraph's last, 'short' the black ends
-//        before the edge the line would fill, 'tab' the letters beside the bar stand
-//        behind a tab or too far from the black (side: left, right or both,
-//        even in the middle of a line), 'unproven' too few lines bear it
-//        out, 'layout' the writer's rule does not hold for this line. null: no writer
-//   { type: 'docx', document }                          → { bytes }
-//   Any of them may bring faces, what the page's fonts say of the letters side
-//   by side in its rows and texts (WordPages.pairsOf). They are kept and added
-//   to: with them a document is also tried as a kerned one.
+// look { pages: [{ w, h, rows }], lines? }
+//   Return { source, why, detail, writer, plain, margins, share }.
+//   plain means the font advances fit but the writer is unknown.
+//   margins.look records kern and ligatures.
+//
+// page { rows, page? }
+//   Return { page, paragraphs, lines, exact }. Preserve each row's index.
+//   For exact lines, pens pairs text indices with x coordinates in points.
+//
+// try { row, at, texts, run, page?, index? }
+//   Test one bar. at is the first glyph after the bar. run describes
+//   the hidden text's font. Use the same row index as the page request.
+//   Return { slack, offs, filled, far } in points. far is start or end
+//   when the paragraph supplies the other anchor. Return null without
+//   a writer. Otherwise explain missing widths with why.
+//     ragged    Lines do not fill the column.
+//     last      This is the final paragraph line.
+//     short     The bar stops before the expected boundary.
+//     tab       A tab or excessive gap invalidates side (left, right, both).
+//     unproven  Too few lines support the measurement.
+//     layout    The model cannot reproduce this line.
+//
+// docx { document } returns { bytes }.
 export function openDesk({ recoverDocument, recoverPage, tryBar, lineEnds, facesFrom, docx }) {
   let found = null;
   const tables = {}, faces = facesFrom(tables);

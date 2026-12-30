@@ -1,17 +1,14 @@
 /* WebGL Mask Overlays extracted from pdf-viewer.js */
 const webglContexts = new Map();
-// pageNum -> mask Blob (a PNG from mask-worker.js), or null when the page has
-// no redactions. Lives for the duration of a document, so page turns never
-// re-run the detection. Owned by the document identified by
-// maskCacheHash — validated against state.docHash on every use, because a
-// page overlay can initialize before any document-change event lands here.
+// Cache the PNG from mask-worker.js by page number, or null if the page
+// has no redactions. Check maskCacheHash against state.docHash each time.
+// An overlay can start before the document change event arrives.
 const maskBlobCache = new Map();
 let maskCacheHash = null;
 
-// Reveal is on: the overlays show, and a page's mask is built when the page
-// comes into view (not before: detection costs a second or more a page). The
-// state is the plugin's own — the button's `active` class only says its
-// options bar is the open one, and opening any other bar clears it.
+// When Reveal is on, build the mask as the page comes into view.
+// Detection can take a second or more per page. Keep this flag separate
+// from the button's active class, which tracks the open options bar.
 let revealOn = false;
 
 const webglObserver = new IntersectionObserver((entries) => {

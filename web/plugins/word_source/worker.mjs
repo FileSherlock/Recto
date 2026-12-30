@@ -1,7 +1,7 @@
-// worker.mjs — the engine off the main thread: a page of a long document
-// takes some 10 to 100 ms, a first look up to a second, or up to three where the
-// text is kerned (it is asked again with the fonts' pairs). The first message brings the
-// addresses of the files (content-hashed by the build).
+// Handle layout requests off the main thread. `desk.mjs` also handles
+// the fallback when workers are unavailable. A page took 10–100 ms.
+// The initial document check took up to one second, or up to three
+// seconds for kerned text when it ran again with the fonts' pairs.
 let answer = null;
 onmessage = async ({ data }) => {
   try {

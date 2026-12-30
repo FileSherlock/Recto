@@ -1,22 +1,20 @@
-<!-- text_tool's Text panel: every setting of text in one side panel, docked at
-     the right of the page (at the foot of the screen on a phone) — Affinity's
-     Character, Paragraph, Text Frame and Typography panels in Affinity's order
-     and with its labels, the tools that fit text over the page (pair kerning,
-     space width, nudge), a redaction box's match terms, and the Display
-     switches. The ¶ tool shows and hides it (text-studio.js).
+<!-- text-studio.js toggles the Text panel with the ¶ tool. The four
+     sections follow Affinity's order and labels. Additional controls
+     adjust kerning, spaces, character positions, redaction matching
+     and display.
 
-     Every control names the attribute it shows and sets in data-k —
-     "char:<key>", "para:<key>", "frame:<key>" (StoryCore's attribute names, in
-     the units the panel shows: pt, %, ‰ of an em, degrees); a toggle button
-     names its attribute in data-toggle and its "on" value in data-on-value.
-     They act on the selected text while a text is edited, on all of it while
-     its box is only selected, and — font and size — on new text while nothing
-     is. A setting the selected box or the drawing cannot have is locked: a
-     lock, greyed, the reason on hover (text-studio.js lockOf).
+     Use data-k for StoryCore attributes (char:<key>, para:<key> or
+     frame:<key>). Use the units shown in the panel, including points,
+     percent, thousandths of an em and degrees. For a toggle, put the
+     attribute in data-toggle and the active value in data-on-value.
 
-     data-side-panel: it shares the right side with any other plugin's side
-     panel, one at a time ('sidepanel:shown' on the bus). The edge (.tt-resize)
-     is dragged to make it wider — at the foot of a phone's screen, taller. -->
+     While editing, change the selected text. With only the box selected,
+     change all its text. With no selection, set the font and size for new
+     text. lockOf disables unavailable settings and explains why on hover.
+
+     Only one data-side-panel is visible at a time (sidepanel:shown).
+     Drag .tt-resize to change the width on the right or the height
+     at the bottom of a phone screen. -->
 <aside id="tt-studio" class="tt-studio hidden" aria-label="Text" data-side-panel>
   <div class="tt-resize" title="Drag to resize · double-click for the default size"></div>
   <div class="tt-studio-head" id="tt-studio-head">
@@ -38,8 +36,8 @@
   <div class="tt-pane" data-pane="character">
     <div class="tt-pane-lock hidden"><span class="material-symbols-outlined">lock</span><span class="tt-pane-lock-why"></span></div>
     <div class="tt-sec tt-sec-head">
-      <!-- the font menu is filled from the catalogue by fonts.js (generated/fonts.json);
-           with nothing selected, family and size are what new text takes -->
+      <!-- fonts.js fills the menu from generated/fonts.json. With no selection,
+           the family and size apply to new text. -->
       <div class="tt-row"><select id="fabric-font-family" class="toolbar-select tt-wide" data-k="char:fontFamily" title="Font family — MuPDF's own faces first, then the Windows faces the OCR models">
           <option value="Times New Roman" selected>Times New Roman</option></select></div>
       <div class="tt-row">
@@ -185,9 +183,8 @@
         </select></div>
     </details>
 
-    <!-- a redaction box's match terms: the selected redaction's, or with nothing
-         selected the defaults a new redaction box takes. The ids are read by
-         whichever matching plugin is installed — inert when none is. -->
+    <!-- Use the selected redaction's terms or, with no selection, the defaults
+         for new boxes. An installed matcher reads these IDs. -->
     <details open class="tt-sec" id="tt-settings"><summary>Redaction match <span id="tt-match-scope" class="tt-source" title="Whose values these are">· new boxes</span></summary>
       <div class="tt-row"><label for="tolerance">Width tolerance</label>
         <input type="number" id="tolerance" value="0.7" step="0.1" min="0" class="toolbar-input-small"

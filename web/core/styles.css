@@ -351,10 +351,9 @@ html {
   position: relative;
 }
 
-/* ----------------- Tool column (Left) -----------------
-   Every plugin's toolbar buttons, stacked. app.js orders and hides them as the
-   user chose (Customise tools); hidden ones live in #tool-column-overflow, a
-   popover next to the column, so every tool stays reachable. */
+/* Stack plugin buttons in the left column. app.js applies the order
+   and visibility saved in Customise tools. Keep hidden buttons available
+   in the #tool-column-overflow popover. */
 #tool-column {
   width: 44px;
   flex-shrink: 0;
@@ -620,9 +619,8 @@ html {
   height: calc(var(--page-height, 1056px) * var(--scale-factor, 1));
 }
 
-/* The :not(.webgl-overlay) guard keeps this generic canvas sizing from
-   overriding the webgl_mask plugin's own .webgl-overlay rule (in that plugin's
-   stylesheet). It is inert when the plugin folder is absent. */
+/* Exclude .webgl-overlay so the mask plugin can size its own canvas.
+   This selector also works when the plugin is absent. */
 .page-container > canvas:not(.lower-canvas):not(.upper-canvas):not(.webgl-overlay),
 .page-container > img {
   display: block;
@@ -631,8 +629,8 @@ html {
   image-rendering: auto;
 }
 
-/* Switch to nearest-neighbour only when zoomed above 100% so pixels stay sharp
-   without the aliasing that pixelated causes when downscaling. */
+/* Use nearest-neighbour scaling above 100% zoom to keep pixels sharp.
+   When shrinking an image, smooth it to avoid jagged edges. */
 .pdfViewer.zoom-in .page-container > img {
   image-rendering: pixelated;
 }

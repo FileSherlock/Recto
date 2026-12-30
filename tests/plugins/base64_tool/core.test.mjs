@@ -1,8 +1,7 @@
-// web/plugins/base64_tool/b64-core.js — base64 attachments found in read
-// text, decoded, typed and named. The real case is EFTA00382083's Airmail.pdf
-// as the app's OCR layer reads it (fixtures/efta00382083-ocr-lines.json.gz):
-// one block, the PDF its MIME headers name, byte for byte, and MuPDF opens it.
-// Skipped when the plugin is not installed.
+// Check how b64-core.js finds attachments in OCR text, decodes them and assigns
+// types and names. For EFTA00382083, expect one block in
+// fixtures/efta00382083-ocr-lines.json.gz. Compare Airmail.pdf byte for byte,
+// check its MIME name and open it with MuPDF. Skip if the plugin is absent.
 //
 //   node --test "tests/**/*.test.mjs"
 

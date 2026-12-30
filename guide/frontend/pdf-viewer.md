@@ -1,6 +1,9 @@
 # PDF Viewer — `pdf-viewer.js`
 
-`web/core/pdf-viewer.js` opens documents and renders pages. It does **not** use PDF.js — each page is an `<img>` whose source is the page's raster, handed out on demand by the document service as a `blob:` URL (`Doc.pageImageURL(n)`). Opening a document yields metadata only, so a two-thousand-page document opens as fast as a two-page one, and the browser only ever holds the pages it shows.
+`web/core/pdf-viewer.js` opens the document and receives metadata first. It requests
+pages as needed. `Doc.pageImageURL(n)` returns a `blob:` URL for the page image
+(`<img>`). Request the URL each time because the document service can evict cached
+pages.
 
 The raster is the page's own scan — its own pixels, uncropped, set upright — or a 96-DPI render when the page has none. Either way the page is shown in its own pixel space (`Doc.pageSize`: what the raster shows at 96 DPI, 816 × 1056 for a US-Letter scan), the space every coordinate on that page uses. The document itself never leaves the browser: `Doc` hands the bytes to a MuPDF worker in the same page ([`Doc` reference](../api-reference/api-reference.md#doc--the-document-service)).
 

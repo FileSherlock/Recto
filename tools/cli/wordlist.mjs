@@ -1,8 +1,7 @@
-// wordlist.mjs — the word lists the audit counts against ("how many words
-// would fit this gap"). One entry per line; UTF-8, or Latin-1 when the file
-// is not valid UTF-8 (hunspell .dic files often are); "#" starts a comment,
-// hunspell flags ("Wort/SN") and a leading count line are dropped. Every
-// entry is also tried capitalised (German nouns, names at a sentence start).
+// Load candidate lists for the audit's fit count. Read one entry per
+// line in UTF-8 or Latin-1. Ignore comments, Hunspell flags and the
+// initial count. Keep spaces within entries and try capitalized forms.
+// Never return matching words in the report.
 
 import fs from 'node:fs';
 import path from 'node:path';

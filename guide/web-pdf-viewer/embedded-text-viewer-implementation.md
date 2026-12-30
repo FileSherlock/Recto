@@ -1,6 +1,9 @@
 # Embedded Text Viewer Implementation
 
-The `embedded_text_viewer` is a fully self-contained, removable plugin (`web/plugins/embedded_text_viewer/`) that extracts all embedded PDF text spans in the browser and renders them as an SVG overlay directly on top of the main viewer's page image. It makes any text hidden underneath page graphics visible by drawing it in blue at its original coordinates.
+Turn on the embedded text viewer to see PDF text in blue over the page image. The
+plugin extracts spans in the browser and places each at its original coordinates.
+This can expose text that graphics cover if the PDF still contains it. The plugin
+lives in `web/plugins/embedded_text_viewer/`.
 
 ## Features
 

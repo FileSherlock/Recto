@@ -1,20 +1,13 @@
-// undo.js — one undo stack for what the user does to boxes: add, delete,
-// move, resize, edit the text, change the formatting, nudge a character.
-// What a plugin puts on the page on its own (an OCR read, the embedded text,
-// a matcher's label) is not the user's doing and is not on the stack — it is
-// regenerated, not undone. A new document empties the stack.
+// Record user actions on boxes. Recompute derived fields separately.
+// Opening a document clears the stack.
 //
-// An entry is a change to one or more boxes: their fields before and after
-// (utbUndo.capture → utbUndo.commit), or an add / delete (recordAdd /
-// recordDelete). Entries with the same `key` collapse while they follow each
-// other — every drag of one box, every tick of one slider, every nudge of
-// one character is one step (Word does the same with repeated typing); any
-// other action in between starts a new step.
+// Capture fields before an edit with utbUndo.capture and record the result
+// with commit. Use recordAdd or recordDelete for changes to membership.
+// Merge consecutive entries with the same key so a drag, slider change
+// or repeated character nudge takes one undo step.
 //
-// The stack is text_tool's, the buttons are text_tool's (#tt-undo, #tt-redo),
-// the keys are the platform's: Ctrl/⌘+Z undoes, Ctrl/⌘+Shift+Z and Ctrl/⌘+Y
-// redo — never while a field typed in has the caret, where they are the
-// field's own (a menu or a checkbox with the keyboard leaves them to the page).
+// The buttons and Ctrl/⌘+Z, Ctrl/⌘+Shift+Z and Ctrl/⌘+Y share this stack.
+// Let focused text fields handle their own shortcuts.
 (function initUndo() {
   const LIMIT = 200;
   const entries = [];      // done: entries[0 … index); undone (redo): entries[index …)

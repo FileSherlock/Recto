@@ -1,59 +1,26 @@
-// redaction-refiner.js — Redaction Refiner (optional plugin)
+// Estimate text boundaries when redactions:connected fires. Recalculate
+// from neighbours on each pass. The estimate may grow or shrink as OCR
+// adds evidence. Reusing the previous estimate would accumulate drift.
+// Leave manually moved bars alone.
 //
-// Redraws each detected redaction bar to the true extent of the hidden name by
-// reading the words that surround it on its line:
+// 1. Build words from visible character positions on the same line.
+//    Ignore text mostly under the bar. Stop at another bar, or both
+//    bars could expand across the same gap. Treat a touching capital
+//    as a possible remnant and look beyond it for a neighbour.
+// 2. Check punctuation direction. A closing mark binds to its left
+//    and an opening mark to its right. A dash or slash attached to a
+//    word can form a compound. A separate dash takes spaces. A quote
+//    attached to a word closes it. An isolated quote can open a name.
+// 3. Allow a space beside dictionary words, known names and capitalized
+//    tokens. Measure it in the neighbour's style and size with HarfBuzz.
+//    Account for stretched spaces on justified lines.
+// 4. Allow missing letters too when a fragment completes a known word.
+//    The gap must be near zero for covered letters or near their combined
+//    width for visible letters missing from the text layer. Otherwise
+//    treat the token as a complete word.
 //
-//   • Build the row's words from the embedded/OCR spans sharing the bar's line
-//     (per-character positions when the span has them, so a text-layer span
-//     that still runs UNDER the bar contributes only its visible words), and
-//     take the nearest word left and right of the bar — but never look past
-//     another redaction bar on the same row, or the pair would each stretch
-//     across the other and collapse onto one span. A single capital letter
-//     touching the bar is a sliver of the hidden name the bar failed to cover
-//     (OCR reads the exposed "S" of "SARAH"): it is part of the redaction, so
-//     the bar grows over it and the next word out is the neighbour.
-//   • Judge the character/word facing the bar on each side:
-//       – punctuation      → flush only when the mark BINDS toward the bar. A
-//                            closing mark (. , ; : ! ? ) ] ” %) binds left, so
-//                            it is flush against a bar on its left but has a
-//                            space before a bar on its right; an opening mark
-//                            (( [ { “) is the mirror. A dash or slash glued to
-//                            a word is a tight compound (flush), standing alone
-//                            it is a spaced dash. A quote glued to a word has
-//                            closed it (space); standing alone it opens onto
-//                            the hidden word (flush).
-//       – a real word      → an inter-word space sits in the gap; the edge is
-//                            redrawn one space-width in from the neighbour.
-//                            "Real" = in the shipped frequency-ranked English
-//                            list (words.txt), or a name from the candidate
-//                            pool, or a capitalised token (a proper noun).
-//       – a word FRAGMENT  → not a word, but a dictionary word completes it
-//                            ("nd" → "and", "inclu" → "including"). The missing
-//                            letters sit right next to the bar: either swallowed
-//                            by the bar, or visible on the page but unread by
-//                            the text layer. Those letters are part of the
-//                            neighbour, not of the name, so the edge is redrawn
-//                            one space-width PLUS the missing letters' width in
-//                            from the fragment. The geometry has to agree: the
-//                            gap between bar and fragment must be ~0 (letters
-//                            under the bar) or ~the missing letters' width
-//                            (letters visible but unread) — otherwise the token
-//                            is treated as a whole word.
-//     The space is sized from the NEIGHBOUR word's own font + size (HarfBuzz
-//     widths through getNaturalSpaceWidth), stretched to the row's measured
-//     spacing when the line is justified; the missing letters are measured the
-//     same way.
-//
-// Both edges are rebuilt from the neighbours (not nudged from the painted ink),
-// so the result can be narrower OR wider than the original bar — we redraw it.
-// The derivation is a pure function of the neighbours, so re-running (when the
-// OCR layer lands minutes after the embedded layer) converges instead of
-// drifting; a bar the user moved by hand is left alone.
-//
-// Optional plugin: it attaches only through the PDFHooks bus (listens to
-// 'redactions:connected', emits 'redaction:refined' with the remnant slivers)
-// and guarded globals (renderBox, calculateAllWidths, getNaturalSpaceWidth,
-// GEO, state.namesData). Delete this folder and nothing dangles.
+// Emit redaction:refined with the remnants. Guard calls into other plugins
+// so the page also works when a provider is absent.
 
 (function () {
   'use strict';
@@ -894,18 +861,13 @@
     return { x0: agreed(starts, -1), x1: Math.min(agreed(ends, 1), pw - 24) };
   }
 
-  // How many spaces stand between the neighbour and the hidden text: the rules
-  // above say what is usual (a mark touches, a word is one space away, a
-  // sentence perhaps two), the black says what is there. The bar covers its
-  // text, so text that began at an edge more than UNCOVERED_PX outside the
-  // black would show: there is one more space ("thanks, [Lesley] :)", "with
-  // [Nick's]  equipment") — if with it the black reaches the edge; a tab stop
-  // is not a space (inkBounds). And where two spaces were taken after a
-  // sentence but the black covers the second one whole, there was one
-  // ("addressee. [It is]" in a disclaimer under an e-mail typed with two). A
-  // second space between two words is a guess, though (`unsure`, never exact):
-  // a comma the black touches and swallowed is as wide as a space. A sliver of
-  // the name past the black (reach) says nothing about spaces.
+  // Check the estimated gap against the black rectangle. If the text
+  // would extend beyond UNCOVERED_PX, try one extra space. Keep it only
+  // if the new edge falls inside the bar. Leave larger gaps to inkBounds.
+  // Remove a second sentence space if the bar covers it completely.
+  //
+  // An extra space between words is uncertain. In Times, a comma can
+  // occupy the same width. Skip sides with a visible remnant (reach).
   function spacesByInk(box, e, side, reach = null) {
     if (!box.ink || !e || (e.kind !== 'word' && e.kind !== 'punct') || reach?.[side] != null) return e;
     const space = e.space || e.rowSpace;
@@ -919,19 +881,16 @@
       unsure: by > 0 && n > 0 };
   }
 
-  // A detected bar knows its black ink (box.ink, the reader's object; a bar
-  // drawn by hand has none). The hidden text starts no earlier than the ink
-  // and ends no later — the redactor's box covers it — so a neighbour whose
-  // spaced edge lies further out is not the name's neighbour: nothing was
-  // written between the two, and the bar ends at the ink, kind 'ink', which
-  // is not a pen. "From:" a tab stop before its box (EFTA00173953) pulled the
-  // bar 62 px left and let a 24-letter name fit a 95 px box. A side with no
-  // neighbour whose ink reaches the text column's edge runs to the margin —
-  // the name may end anywhere before it — and refineInfo.margin says so.
-  // A remnant is the hidden text showing past the ink (the S of SARAH left of
-  // the bar on EFTA00018586 item 2, 2.5 px out): the ink bounds the text only
-  // beyond it (`reach`, from neighboursFor) — held to the ink, the bar lost
-  // those 2.5 px and SARAH KELLEN no longer fit.
+  // Keep a detected bar within its ink bounds, extended to include
+  // visible remnants. A hand-drawn bar has no box.ink.
+  //
+  // A gap wider than the rim can be a tab. On EFTA00173953, using the
+  // label before the tab moved a 95 px bar 62 px left. Use the detected
+  // edge in that case. A visible remnant on EFTA00018586 added 2.5 px
+  // to the correct width, so include reach before testing the gap.
+  //
+  // If a side has no neighbour near the column edge, check whether the
+  // bar reaches the margin. Text can end anywhere before that margin.
   function inkBounds(box, left, right, reach = null) {
     const ink = box.ink && {
       x0: Math.min(box.ink.x0, reach?.left ?? Infinity),
@@ -949,9 +908,9 @@
     return out;
   }
 
-  // The padding seen on the document's bars whose two edges are pens: the
-  // black's edge against the text's, on sides with a space (a mark that
-  // touches the text is where the redactor stopped).
+  // Estimate how far to search for a common line start. Use unchanged
+  // bars with exact anchors. Measure beside spaces and at left column
+  // edges. Keep the default until enough sides qualify.
   function startReach() {
     const pads = [];
     for (const b of utbState.boxes) {

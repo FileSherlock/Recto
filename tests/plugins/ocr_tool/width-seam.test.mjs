@@ -1,9 +1,7 @@
-// How a hidden text is measured beside a reader's line (web/plugins/ocr_tool/
-// hypothesis-view.js): the set it is drawn in, the producer's law, the kerning
-// at the spaces and at the bar's edges, and the neighbours' solved ends. The
-// layout is the engine's own (render.js); the pixel view's helpers and the
-// shaper are small stand-ins with numbers made up for the cases.
-// Skipped when the plugin is not installed.
+// Test how hypothesis-view.js measures text between neighbouring letters. Check
+// the chosen glyph set, producer rule, kerning at spaces and bar edges, and
+// anchor positions. Use render.js for layout and stand-ins with synthetic metrics
+// for shaping and the pixel view. Skip if the plugin is absent.
 //
 //   node --test tests/plugins/ocr_tool/width-seam.test.mjs
 import assert from 'node:assert/strict';

@@ -1,26 +1,11 @@
-// artistic-tool.js — Affinity's Artistic Text Tool, and converting between
-// Artistic and Frame text.
+// Create Artistic text by clicking a baseline or dragging to set the
+// ascent. The lower edge of a drag sets the baseline. A nearby line
+// supplies its face, size, spacing, baseline and list tab stop. Snap
+// to the first glyph within half an em. Otherwise use the panel defaults.
 //
-// "|DRAG| or |CLICK| to create Art text." Armed from the tool column
-// (#tt-art-text-btn) it stays armed like the Frame Text Tool:
-//
-//   - a click puts a new Artistic text's baseline at the point, in the font
-//     and size new text takes (the Text panel's) — beside or on a line of the
-//     page, in that line's face and size, on its baseline, with its space
-//     (the paragraph's word spacing: Word widens a justified line's spaces)
-//     and a tab stop where it goes on after a tab (a list label's), and from
-//     its first glyph when the click is within half an em of where it starts;
-//   - a drag sets the size: the font's typographic ascent is the drag's
-//     height, the baseline its lower edge (Affinity's rule);
-//   - a press on Artistic or Frame text puts the caret there (drag-resize.js).
-//
-// Artistic text has no wrapping — it breaks only at its returns — and its box
-// is its text's extent. Its corner handles scale it (drag-resize.js →
-// storyScale): every size in the story grows by the same factor.
-//
-// storyConvert(box, 'frame' | 'artistic') is Affinity's Layer ▸ Convert to
-// Text Frame / Convert to Artistic Text: the story stays, the frame of a
-// converted Artistic text is its text's extent.
+// Click existing rich text to edit it. Artistic text wraps only at
+// explicit breaks. Corner handles scale all sizes together. storyConvert
+// preserves the story and uses the text bounds for a new frame.
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SC = globalThis.StoryCore;

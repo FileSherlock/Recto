@@ -1,15 +1,13 @@
-// redactor.mjs — identifies the tool that drew or applied redactions in a PDF.
+// Identify the likely redaction tool. Check three sources because saving
+// the PDF again can remove metadata.
 //
-// Combines three independent signal layers so identification survives metadata
-// stripping or re-saving:
-//   1. Byte-level Form XObject structures left behind by redaction engines
-//      (Adobe Acrobat's `0 TL` and +0.5-pt BBox-to-cm offset, Pdftools /
-//      3-Heights `wspe_X*` / 2.5-mm padded forms, PDF-XChange `Fm*` negated
-//      BBox direct fills, macOS Quartz 1.5-pt inset forms, Apryse / PDFTron
-//      90°-rotated forms);
-//   2. Per-bar baseline & glyph-origin geometry (such as Adobe Acrobat's
-//      distinctive 1-pt downward and 1-pt leftward bar shift);
-//   3. Producer / Creator / XMP softwareAgent strings when still present.
+// 1. Inspect Form XObjects. Look for Acrobat's 0 TL and +0.5 pt BBox-to-cm
+//    offset, Pdftools / 3-Heights wspe_X* and 2.5 mm padding, PDF-XChange
+//    Fm* fills with negated BBox, Quartz's 1.5 pt inset or Apryse / PDFTron
+//    forms rotated 90°.
+// 2. Compare each bar with nearby baselines and glyph origins. Acrobat
+//    can shift the bar 1 pt down and 1 pt left.
+// 3. Check Producer, Creator and XMP softwareAgent when present.
 
 import { isNull, nameOf, numOf, objNum, streamBytes, latin1, forEachResources } from './pdf-objects.mjs';
 

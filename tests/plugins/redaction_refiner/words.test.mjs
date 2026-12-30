@@ -1,6 +1,6 @@
-// words.txt is the refiner's English dictionary: one lowercase word per line,
-// most frequent first (built by redaction_refiner/words_build.py). And the
-// geometry fixture is a real page. Skipped when the plugin is not installed.
+// Check the refiner's English dictionary and real-page geometry fixture.
+// tools/dev/words_build.py writes words.txt in frequency order, most common
+// first, with one lowercase word per line. Skip if the plugin is absent.
 //
 //   node --test "tests/**/*.test.mjs"
 

@@ -1,6 +1,5 @@
-// Adapter for the optional layout of newly authored text. The portable
-// engine and numeric tables load only when a Word layout is requested.
-// What a story becomes for the engine and back is word-plan.js.
+// Load the portable engine and its tables only when the user chooses Word layout
+// for new text. word-plan.js converts between the story and layout formats.
 (function () {
   const SC = globalThis.StoryCore, WP = globalThis.WordPlan;
   const faces = new Map(), messages = new WeakMap(), pending = new WeakMap();

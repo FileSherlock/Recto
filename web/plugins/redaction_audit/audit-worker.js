@@ -1,8 +1,6 @@
-// audit-worker.js — dedicated module worker for the Redaction Audit plugin.
-//
-// Owns its own MuPDF + HarfBuzz WebAssembly instances so an audit never stalls
-// page rendering or text editing on the main thread, and terminating the worker
-// when a document closes returns the wasm heap to the browser.
+// Run the audit and triage in a dedicated worker with its own MuPDF
+// and HarfBuzz instances. Terminate it when the document closes to
+// release the WebAssembly heap.
 
 import { auditDocument } from './engine/audit.mjs';
 import { triageDocument } from './engine/triage.mjs';

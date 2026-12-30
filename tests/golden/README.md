@@ -1,8 +1,8 @@
 # Reference outputs
 
-Frozen recordings the suites in `tests/` hold the code to: page rasters and mask regions
-pixel for pixel, spans within 1e-6, HarfBuzz numbers to the last digit. Nothing here is edited
-by hand except this README and the `source` paths in `documents.json`.
+Use these recorded outputs to check changes. Page rasters and mask regions must match
+pixel for pixel. Spans can differ by up to 1e-6. HarfBuzz results must match exactly.
+Only this README and the `source` paths in `documents.json` accept manual edits.
 
 Where the numbers come from: an earlier, Python-based implementation of Recto ran the
 same computations (PyMuPDF over MuPDF 1.28.2, uharfbuzz over HarfBuzz 14.4.0, OpenCV

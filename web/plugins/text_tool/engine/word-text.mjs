@@ -1,6 +1,6 @@
-// Portable horizontal layout for a single style of unkerned Latin text.
-// The caller owns the font. advance(c) is the loaded glyph's width in ems.
-// All coordinates at the boundary are page points, independent of zoom.
+// Lay out one style of Latin text horizontally without kerning. The caller
+// supplies advance(c), the loaded glyph's width in ems. Pass and return
+// coordinates in page points at any zoom.
 //
 // mode 'distiller' is laid here: old Word through Adobe's PDF printer. Every
 // other mode is one of word-line.mjs' writers, which lay mixed runs, tabs

@@ -1,32 +1,21 @@
 #!/usr/bin/env node
-// build.mjs — the scan step of the static site. Zero dependencies.
+// Build the static site with node tools/build.mjs. The development
+// server calls build() on each request for index.html.
 //
-//   node tools/build.mjs          write web/index.html and web/generated/*
+// Discover plugins by web/plugins/*/plugin.json. Insert fragments at the
+// template's @plugins:* markers and emit scripts and styles in load order.
+// Use the first eight SHA-256 digits in local URLs to invalidate caches.
 //
-// A static host cannot list directories, so plugin discovery happens here, at
-// build time: every folder under web/plugins/ that holds a
-// plugin.json is a plugin. Its HTML fragments are inlined into
-// web/core/index.template.html at the @plugins:* markers, its styles and
-// scripts are emitted in the fixed load order, and every local URL gets the
-// first 8 hex digits of the file's sha256 as its cache-buster. Dropping a
-// folder in adds the plugin; deleting the folder removes every trace of it.
+// For an external plugin use build({ overlay: { name: folder } }) or
+// node tools/serve.mjs --plugin <folder>. Serve it at plugins/<name>/.
+// Keep the overlaid page in memory.
 //
-// tools/serve.mjs imports build() and runs it on each request for index.html,
-// so in development the scan is always current. Nothing is transpiled or
-// bundled.
-//
-// A plugin developed in a repository of its own is built from its folder
-// there, in place of web/plugins/<name>/: build({ overlay: { name: folder } }),
-// or `node tools/serve.mjs --plugin <folder>`. Its URLs stay plugins/<name>/…;
-// whoever serves the page serves that folder there. Such a page is never
-// written into web/.
-//
-// Outputs:
-//   web/index.html                      GENERATED — never edited by hand
-//   web/generated/plugins.json          the plugins found, in load order
-//   web/generated/fonts.json            the font catalogue + which files exist
-//   web/generated/default-document.json the startup document, or { "file": null }
-//   web/generated/<plugin>-<hash>/      the modules of a plugin that import one another
+// Generated files under web/
+//   index.html                       Assembled page
+//   generated/plugins.json           Plugins in load order
+//   generated/fonts.json             Catalogue and installed files
+//   generated/default-document.json  Startup document or { "file": null }
+//   generated/<plugin>-<hash>/       Modules with relative imports
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';

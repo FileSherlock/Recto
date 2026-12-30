@@ -1,9 +1,7 @@
-// edge-traces.mjs — what shows through a scanned bar's soft edge. A bar rarely
-// ends on a whole pixel, so its outermost row or column is grey instead of
-// black, and whatever was printed there still darkens it: the tail of a g, the
-// side of an l. On clean paper such a line is one even grey; where single
-// pixels of it are darker, letters lie underneath. They let a guess be checked.
-// Found and counted, never read.
+// Count traces at the edges of scanned redaction bars. A bar that ends
+// between pixels can leave a gray outer row or column. On clean paper
+// that edge should be uniform. Darker pixels may reveal traces of ink
+// underneath. Report the risk without interpreting the marks as text.
 
 const BODY = 8;             // as dark as the middle of a bar
 const PALE = 250;           // paper

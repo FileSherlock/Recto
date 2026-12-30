@@ -1,6 +1,6 @@
-// findings.mjs — the catalogue of what profile and audit report: a stable
-// code, a severity, and a title / detail / fix in English or (Swiss) German.
-// Codes and field names never change with the language; only the prose does.
+// Keep finding codes and severities stable for callers. Translate the
+// title, detail and suggested fix for display. Scripts should branch
+// on the code and severity.
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export const rank = s => { const i = SEVERITIES.indexOf(s); return i < 0 ? SEVERITIES.length : i; };

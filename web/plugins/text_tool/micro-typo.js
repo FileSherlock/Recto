@@ -1,8 +1,6 @@
-// micro-typo.js
-// Enter Micro-Typography Mode via the toolbar Nudge button.
-// Each character gets an invisible hit rect; clicking shows a nudge slider
-// that adjusts charAdvances[i] — the per-character x delta.
-// A single SVG <text> x-attribute write reflects the change with no DOM reflow.
+// Nudge gives each character an invisible click target. The slider changes its
+// horizontal offset in charAdvances[i]. Update the SVG text element's x positions
+// together to avoid recalculating the layout.
 
 (function initMicroTypo() {
   const SVG_NS = 'http://www.w3.org/2000/svg';

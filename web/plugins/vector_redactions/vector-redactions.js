@@ -1,10 +1,6 @@
-// vector-redactions.js — Detects black redaction bars on born-digital
-// (rendered) PDF pages where page rasters are synthesized rather than scanned,
-// creates redaction boxes with ink bounds, and connects them to embedded text
-// lines so redaction_refiner and redaction_matching work out of the box.
-//
-// Coexists cleanly with ocr_tool and manual redaction boxes: if another source
-// places a redaction box over the same bar, the vectorSource box yields to it.
+// On page:rendered, detect bars on digital pages and connect them
+// to embedded lines. Use the page raster immediately so this step
+// does not have to wait for document-wide OCR.
 (function () {
   'use strict';
 

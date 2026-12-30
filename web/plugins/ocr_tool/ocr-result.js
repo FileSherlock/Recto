@@ -1,16 +1,7 @@
-// ocr-result.js — the SLIM shape of a page read (Recto-owned, like ocr-tool.js).
-//
-// The engine's live result references whole glyph sets (L.set) and the scan
-// canvases; ocrAddBoxes reads only a few fields. This file holds the one
-// slimming function both consumers share: the precomputed cache
-// (ocr_tool/cache/<sha256>.json, payload version 6) stores exactly this, and
-// the OCR worker (ocr-worker.js) posts exactly this back to the main thread —
-// so a live read, a worker read and a cache replay all go through the same
-// ocrAddBoxes path with the same data. Slimming is idempotent: a slim result
-// slims to itself.
-//
-// Loaded as a plain script on the main thread (plugin.json) and by the worker
-// through importScripts; defines three globals, no side effects.
+// Keep only the fields ocrAddBoxes needs. A live result points to
+// whole glyph sets and scan canvases. Use the same compact format for
+// worker messages and stored reads. Update OCR_CACHE_VERSION if the
+// payload shape changes.
 
 function srcAt(L) {
   const m = new Map();
@@ -95,11 +86,9 @@ function ocrSlimPass(pass) {
   return { tol: pass?.tol || 0, quant: !!pass?.quant, union: !!pass?.union, ...(pass?.lookup ? { lookup: true } : {}) };
 }
 
-// What a stored read was read with: the build's content hashes (RECTO_ASSETS)
-// of the files that decide what a read says — the engine, the glyph bundle and
-// the worker that hands the page to them. A stored read carries it, and one
-// with another stamp is not replayed. The rest of the adapter works on the
-// replay as well (ocrAddBoxes), and the payload's shape has OCR_CACHE_VERSION.
+// Reject stale reads when any engine, glyph or worker hash changes.
+// The adapter can process a replay with ocrAddBoxes. Use OCR_CACHE_VERSION
+// separately to check the payload format.
 const OCR_READ_FILES = /^plugins\/ocr_tool\/((engine|glyphs)\/|ocr-worker\.js$)/;
 globalThis.ocrReadStamp = assets => Object.keys(assets || {}).filter(f => OCR_READ_FILES.test(f)).sort()
   .map(f => `${f.slice('plugins/ocr_tool/'.length)}:${assets[f]}`).join(' ');

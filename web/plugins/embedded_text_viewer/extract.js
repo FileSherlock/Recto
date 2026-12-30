@@ -1,20 +1,6 @@
-// extract.js — embedded text spans from a page's raw structured text.
-//
-// It takes what the core hands out — Doc.structuredText(n) (MuPDF's structured
-// text in PyMuPDF's "rawdict" shape) and the placement of the page image — and
-// turns it into the spans the viewer draws, in image pixels:
-//
-//   { page, text, x, y, w, h,          left/top/width/height, px in the page's pixel space (Doc.pageSize)
-//     fontSize, sizePt,                font size in px, and in PDF points (see spanSizePt)
-//     font, flags,                     raw PDF font name; PyMuPDF flag bits (bold=16, italic=2, …)
-//     lineId, _blockLineId, blockId, isBlockEnd, blockW,
-//     chars: [{ c, x, w }] }           per-character offsets and advances, relative to x
-//
-// Pure functions, no DOM and no document service in here: etv-fetch.js feeds
-// it, tests/spans.test.mjs checks it against the recorded reference spans
-// (tests/golden/*/spans-*.json). Numbers are rounded the way Python rounds
-// them (half to even on the exact binary value) — the goldens hold to the
-// last printed digit.
+// Convert raw Doc.structuredText output to spans in page coordinates.
+// Keep this step separate from drawing and page state. Tests use the
+// same extractor to compare positions with recorded reference spans.
 (function () {
   const PAGE_W = 816, PAGE_H = 1056;   // a Letter page's pixel space (GEO.PAGE_WIDTH_PX / PAGE_HEIGHT_PX), when no size is given
 

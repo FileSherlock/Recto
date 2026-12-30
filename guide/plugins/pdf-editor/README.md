@@ -1,18 +1,37 @@
 # Embedded PDF text editor & clean PDF saver (`pdf_editor`)
 
-Edits real embedded PDF text lines in place, writes newly added text boxes and page operations (rotate 90°, delete page) into the PDF content stream in a dedicated MuPDF WebAssembly worker, and saves clean single-revision PDFs (`Ctrl+S`).
+Select **Edit PDF text** and click an embedded line to edit it.
+In this mode you can click PDF text even when its layer is hidden.
+The OCR layer steps aside. Opening a line and leaving it unchanged
+does not count as an edit.
 
-When a page has edits and redactions, the writer first applies the edits and adds
-the new text boxes. It then reads the updated page and redacts the marked areas
-before saving. Standalone images retain their aspect ratio on a 612-point-wide
-PDF page. Mark positions scale with the original image dimensions.
+- Press **Delete** to erase selected embedded text. You can undo this
+  with the text box undo stack.
+- Use **Rotate** for 90° steps. The page controls also let you delete
+  pages.
+- Choose **Apply** to update the open document. Use **Save** or
+  **Ctrl+S** (**Command+S** on Mac) to download a single-revision PDF.
 
-| File | Role |
+### How Recto saves edits
+
+The writer removes old glyphs and writes vector text. On a page with
+both edits and redactions, it applies the edits and adds new boxes
+first. It then reads the updated page and applies the
+[redaction mode](../redact-tool/README.md) before saving.
+Standalone images keep their aspect ratio on a page 612 points wide.
+Marks scale with the original image dimensions.
+
+### Integration
+
+The plugin uses `Doc`, `PDFHooks` and `assetURL` from the core. It checks
+for `utbState`, `enterInlineEdit` and `utbDeleteBox` before using the text
+tool. Other plugins register operations with
+`window.PDFEditor.registerSource(fn)`.
+
+| File in `web/plugins/pdf_editor/` | Responsibility |
 |---|---|
-| `web/plugins/pdf_editor/engine/pdf-writer.mjs` | Pure-JS PDF writer (`editPdf`): surgical glyph removal (`applyRedactions(false, 2, 0, 0)`), vector text writing, three leak-free redaction modes, page rotation/deletion, link/thumbnail cleanup and `subsetFonts()` |
-| `web/plugins/pdf_editor/pdf-write-worker.js` | Dedicated `{ type: 'module' }` Web Worker owning MuPDF WASM and lazy-cached font binaries |
-| `web/plugins/pdf_editor/pdf-editor.js` | Single-click embedded text editing, paper-colour whiteout backing + ink sampling, `Delete` erasure with `utbUndo` support, live `Apply` and `Ctrl+S` download |
-| `web/plugins/pdf_editor/toolbar_button.html` | `#toggle-pe-edit` (Edit PDF text: a core tool, `pdf-edit`; the PDF's own lines are clickable while it is in hand whatever the layer's switch says, the OCR layer steps aside, and a line opened but left as it was is no change) and `#pe-save-btn` (Save PDF + `#pe-dirty-badge`) |
-| `web/plugins/pdf_editor/options_bar.html` | Contextual `#pe-options-bar` (`Rotate`, `Page`, `Apply`, `Save`) |
-
-- **Requires core (`Doc`, `PDFHooks`, `assetURL`)** and attaches to `text_tool` (`utbState`, `enterInlineEdit`, `utbDeleteBox`) via guarded globals. Other plugins register PDF operations through `window.PDFEditor.registerSource(fn)`.
+| `engine/pdf-writer.mjs` | `editPdf` applies changes, cleans up links and thumbnails, and calls `subsetFonts()`. |
+| `pdf-write-worker.js` | The module worker owns MuPDF WebAssembly and caches font bytes on demand. |
+| `pdf-editor.js` | Handles inline editing, paper and ink sampling, undo, Apply and Save. |
+| `toolbar_button.html` | Defines Edit PDF text (`#toggle-pe-edit`), Save (`#pe-save-btn`) and the change indicator (`#pe-dirty-badge`). |
+| `options_bar.html` | Defines the contextual controls in `#pe-options-bar`. |

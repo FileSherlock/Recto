@@ -1,10 +1,9 @@
 # Base64 attachment decoder (`base64_tool`)
 
-An email printed to PDF often carries its attachments as base64: the wrapped-line body
-under a `Content-Transfer-Encoding: base64` header. A form printed to PDF carries them in an
-element or an attribute. This plugin finds those bodies in the document's OCR read, decodes
-them in the browser and lists each in the **Attachments** panel, docked at the right of the
-page, as a card to view or save, saying how far the file can be trusted.
+Open **Attachments** to inspect files encoded as base64 in printed emails and forms.
+The plugin searches the OCR text for wrapped lines after `Content-Transfer-Encoding:
+base64` and for values in form elements or attributes. It decodes them locally. Check
+each card's status before viewing or saving the file.
 
 The button stands in the column only when the document has an attachment; else it is under More tools.
 

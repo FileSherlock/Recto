@@ -1,6 +1,5 @@
-// core.test.mjs — verifies that redaction_audit's browser engine stays
-// byte-identical to tools/cli/'s engine, and checks wordlist-parse.mjs,
-// redactor.mjs and triage.mjs. Skipped when the plugin is not installed.
+// Compare the browser audit modules with tools/cli/ byte for byte. Check word
+// list parsing, redactor identification and triage. Skip if the plugin is absent.
 //
 //   node --test "tests/**/*.test.mjs"
 

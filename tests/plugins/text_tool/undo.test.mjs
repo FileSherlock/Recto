@@ -1,7 +1,6 @@
-// The undo stack and what a step holds, against the page's own scripts under
-// Node: what a plugin derived from a box is no part of one, and a step that
-// names its fields leaves the rest of the box alone — as every change of the
-// Text panel's to a box that is no story does.
+// Check that undo excludes values plugins derive from a box. A step that records
+// specific fields must leave other fields alone. The Text panel uses these steps
+// for boxes without a story.
 //
 //   node tests/plugins/text_tool/undo.test.mjs
 

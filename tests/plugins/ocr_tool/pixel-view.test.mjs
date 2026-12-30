@@ -1,9 +1,7 @@
-// The pixel view's verdicts (web/plugins/ocr_tool/pixel-view.js): a certified
-// line in a gray pen is the page through the pixels its read names, a line read
-// at a tolerance is never counted as exact, and typed text is judged by the
-// line on its row. A page is made here with the plugin's own Times 16 px
-// letters; the read of it goes the app's way (ocr-result.js, line-boxes.js).
-// Skipped when the plugin is not installed.
+// Draw a page in Times at 16 px and process it with ocr-result.js and
+// line-boxes.js. Check the recorded pixel ranges for gray ink, keep tolerant
+// reads separate from exact reads and compare typed text with its own row. Skip
+// if the plugin is absent.
 //
 //   node --test tests/plugins/ocr_tool/pixel-view.test.mjs
 

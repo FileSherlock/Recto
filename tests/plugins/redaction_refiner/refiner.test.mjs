@@ -1,6 +1,6 @@
-// refiner.test.mjs — the refiner's geometry under Node, with the viewer's
-// globals stubbed. Run directly (`node tests/plugins/redaction_refiner/
-// refiner.test.mjs`) or with the whole suite (`node --test "tests/**/*.test.mjs"`).
+// Test the refiner's geometry under Node with stand-ins for the viewer globals.
+// Run node tests/plugins/redaction_refiner/refiner.test.mjs on its own or node
+// --test "tests/**/*.test.mjs" for the suite.
 //
 // The shaper stub uses Times-Roman advance widths (Times New Roman is
 // metric-compatible), so widths match what HarfBuzz reports for the real

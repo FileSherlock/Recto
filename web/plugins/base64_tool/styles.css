@@ -16,10 +16,9 @@
   pointer-events: none;
 }
 
-/* ── the Attachments panel (panel.html, base64-tool.js) ──────────────
-   A side panel docked at the right of the page, as wide as the other side
-   panels by default so the page does not move when they switch; it never
-   covers the page. On a phone it is a sheet at the foot of the screen. */
+/* Match the default width of other side panels so switching panels
+   keeps the page in place. Dock Attachments beside the page on desktop
+   and at the bottom of the screen on phones. */
 .b64-panel {
   position: relative;
   flex: 0 0 auto;
@@ -148,8 +147,8 @@
 .b64-btn.primary:hover:not(:disabled) { background: #aecbfa; }
 .b64-btn:disabled { opacity: 0.4; cursor: default; }
 
-/* a phone: a sheet at the foot of the screen, as tall as dragged; hidden, it
-   slides below the screen (as every side panel there does) */
+/* On phones, drag to set the height. Slide the panel below the screen
+   to hide it. */
 @media (max-width: 768px) {
   .b64-panel {
     position: fixed;

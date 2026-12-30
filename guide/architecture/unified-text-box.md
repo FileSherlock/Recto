@@ -1,6 +1,9 @@
 # Unified Text Box System
 
-All text on a page — extracted PDF text, manually added boxes, and text the editor shapes itself with HarfBuzz — is stored and rendered through a single data model and a single rendering pipeline. There are no separate state objects per box type. The model and the pipeline belong to the `text_tool` plugin (`web/plugins/text_tool/`); the core knows nothing about text boxes.
+Use `UnifiedTextBox` for extracted text, manually added boxes and text shaped with
+HarfBuzz. The `text_tool` plugin owns the shared model and renderer. Keep new box
+types in the same collection so selection, rendering and editing can work across
+types.
 
 See [embedded-text-viewer.md](../frontend/embedded-text-viewer.md) for the full `UnifiedTextBox` field reference and SVG rendering internals.
 

@@ -1,6 +1,9 @@
 # Born-Digital Vector Redactions (`vector_redactions`)
 
-Detects black redaction bars on born-digital (`source === 'render'`) PDF pages the moment a page is rendered, turns them into `type: 'redaction'` unified text boxes with `ink` bounds, and ties them to embedded text lines so `redaction_refiner` and `redaction_matching` work out of the box on native vector PDFs without waiting for a full-document OCR pass. No UI: it runs automatically on `page:rendered`.
+On `page:rendered` the plugin looks for black bars on digital PDF pages (`source ===
+'render'`). It creates `type: 'redaction'` boxes with `ink` bounds and links them to
+embedded lines. The refiner and matcher can use them before document-wide OCR
+finishes. This plugin has no controls.
 
 | File | What it is |
 |---|---|

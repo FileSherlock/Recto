@@ -1,6 +1,8 @@
 # WebGL Mask: Implementation Overview
 
-The WebGL mask system provides a high-performance 60FPS overlay for visualizing the blacked-out regions of a PDF dynamically. All of it lives in one plugin folder, `web/plugins/webgl_mask/`, and all of it runs in the browser: the mask is built in the plugin's own worker, the overlay is drawn on the GPU.
+The `webgl_mask` plugin highlights black regions on a page. Its worker builds the
+mask in the browser. WebGL draws the overlay on the GPU. Use the file list below to
+trace each step.
 
 ```
 web/plugins/webgl_mask/

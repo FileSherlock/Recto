@@ -1,7 +1,7 @@
-<!-- redaction_audit's Redaction Audit panel: pre-release check of a PDF's
-     redaction bars and document structure in a dedicated WebAssembly worker.
-     Reports only counts, geometry, finding codes and fixes — never hidden text
-     or candidate words. Shares the right side via 'sidepanel:shown'. -->
+<!-- A dedicated WebAssembly worker checks the bars and PDF structure
+     before release. Show counts, geometry, finding codes and fixes. Keep
+     hidden text and candidate words out of the report. The panel shares
+     the right side through sidepanel:shown. -->
 <aside id="ra-panel" class="ra-panel hidden" aria-label="Redaction Audit" data-side-panel>
   <div class="ra-resize" title="Drag to resize · double-click for the default size"></div>
   <header class="ra-head">

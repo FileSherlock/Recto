@@ -1,6 +1,5 @@
-// text-tool.js
-// Tool actions and OCR integration for the Unified Text Box system.
-// Span fetching and embedded-text lifecycle are handled by etv-fetch.js (embedded_text_viewer).
+// Connect tools and OCR results to the shared text boxes. etv-fetch.js in
+// embedded_text_viewer loads and manages the document's embedded text.
 
 
 // The font and size new text takes: the Text panel's (what it shows while

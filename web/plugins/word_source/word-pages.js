@@ -1,15 +1,6 @@
-// word-pages.js — a page's text boxes as rows for the engine, and what the
-// engine makes of them as text boxes again. Pure functions, no DOM: the page
-// loads this file before word-source.js, the node tests import it
-// (globalThis.WordPages).
-//
-//   read boxes → rowsOf → engine/word-source.mjs (in worker.mjs) → placesOf:
-//     every letter of a read line where Word put it
-//   → storiesOf: the page as Frame text laid the same way, to edit
-//   → docxOf: the page, edited or not, as engine/word-docx.mjs takes it
-//
-// Boxes are in page pixels (96 to the inch), rows and paragraphs in points,
-// the Word file in twips.
+// Convert page boxes to rows for the Word engine. Convert the recovered
+// paragraphs back to editable boxes. Keep these conversions independent
+// of the worker and the page UI.
 (function () {
   const PT = .75;
   // MuPDF's own faces stand in for Windows' where a PDF has none; a Word

@@ -1,7 +1,6 @@
-// fixtures.mjs — redacted PDFs made here with MuPDF, so what lies under every
-// bar is known. Each fixture is one A4 page of the same three lines, two words
-// of which are redacted one way or another; tests/cli/*.test.mjs check both
-// that the audit sees what is wrong and that it never prints the words.
+// Use MuPDF to vary how two pieces of text are redacted on the same three-line A4
+// page. The CLI tests know the original text so they can check that the audit
+// detects problems without disclosing it.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +13,7 @@ export const mupdf = await import('../../web/vendor/mupdf/mupdf.js');
 const BOX = [0, 0, 595, 842];
 export const LINES = ['Kontakt: Zoe Quax, Basel', 'Sehr geehrter Herr Mustermann, vielen Dank.', 'Mit freundlichen Grüssen'];
 export const SECRETS = ['Zoe Quax', 'Mustermann'];
-// the letters only the two words use: what a subset font left as it was gives away
+// Only the redacted words use these letters. An unchanged font subset can expose them.
 export const RESIDUE = 'QZmx';
 
 const arial = () => new mupdf.Font('Arial', fs.readFileSync(path.join(ROOT, 'web/assets/fonts/arial.ttf')));

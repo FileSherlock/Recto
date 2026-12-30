@@ -1,31 +1,16 @@
-// hypothesis-view.js — the string-hypothesis seam: window.ocrTestHypothesis
-// (box, name) → Promise<verdict | null>, consumed by redaction_matching's
-// scoreMatches after every width recompute (guide/plugins/redaction-refiner/
-// pixel-evidence-plan.md) — and, at the end of the file, the width seam
-// window.ocrMeasureWidths(box, strings), which measures candidates in the
-// page's own face. It draws a candidate name where the refiner put
-// the bar — the line's own glyph set, baseline, y-phase and ¼-px pens —
-// composites the bar over it as the redactor did, and lets the page bytes
-// outside the bar's black body judge it (tol0 engine/hypothesis.js, synced
-// verbatim; certified there by test/hypothesis.test.js and
-// tools/hypothesis-bench.mjs). Nothing here identifies a sliver: a name is
-// contradicted, consistent, or without evidence, and two consistent names
-// are a tie.
+// Expose two checks for proposed text at a redaction.
+//   ocrMeasureWidths(box, strings) measures candidates in the page font.
+//   ocrTestHypothesis(box, name) returns a promise for a verdict or null.
 //
-// Inputs, all already on the page:
-//   the neighbour words        RedactionRefiner.neighboursFor(box) — the OCR
-//                              segments left/right of the bar with their
-//                              baseCharPositions (the reader's pens)
-//   the line's terms           span.ocr: font (set), baseline, phy, tol,
-//                              top/bot, quant; the row space and the gap to
-//                              each neighbour from box.refineInfo (the
-//                              refiner's verdict — hvRowSpace, hvGap)
-//   the page bytes + bar model pixel-view.js pvPageInfo: the whitened page,
-//                              detectObjects (objects + edge model), quant
-//   the sets                   pvSetsForBox / pvEnsureSets
-// null, with the reason in OCRHypothesisView.reasons, when the row has no
-// OCR segments, no set is loaded for the face, the raster is not 1:1, the
-// line is in another ink (hvOtherInk), or no detected box overlaps the bar.
+// Use RedactionRefiner.neighboursFor(box) for surrounding positions,
+// span.ocr for set, baseline, phase, tolerance, bounds and palette, and
+// box.refineInfo for spaces and gaps. Draw each string on the quarter-pixel
+// grid and composite the bar last. Compare pixels outside its solid body.
+//
+// A candidate can be contradicted, consistent or lack evidence. Preserve
+// ties. A fragment cannot establish identity. See the refiner guide's
+// pixel-evidence-plan.md and tol0's test/hypothesis.test.js. Change the
+// shared implementation in tol0, and the page integration here.
 'use strict';
 
 const hypothesisView = { reasons: new Map(), last: null };

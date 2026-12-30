@@ -1,24 +1,21 @@
-// pdf-worker.js — the module worker that owns MuPDF and the open PDF.
+// Keep one document and its MuPDF instance in this worker. Only
+// doc-service.js sends requests. Doc.close() terminates the worker
+// to release the WebAssembly heap. Restarting costs about 50 ms.
 //
-// Only doc-service.js talks to this file. One worker holds one document; the
-// service terminates the worker on Doc.close(), which is the only way a wasm
-// heap ever gives memory back (re-init costs ~50 ms).
+// Echo the request id in every reply. Return { ok: false, error } on
+// failure. Successful replies include ok and the fields listed below.
+//   init       urls: { mupdf, document, wasm }      initMs, heapMB
+//   open       buffer                              geometry, timings, heapMB
+//   typography                                     typography, timings
+//   page       n, thumb                            png (transfer ArrayBuffer)
+//   size       n                                   size: { width, height }
+//   pixels     n, gray                             raster (transfer samples)
+//   text       n, options, imageRect, pageSize     text (raw structured text)
+//   imageRect  n                                   rect or null
+//   heap                                           heapMB
+//   convert    buffer                              png (transfer first image)
 //
-// Protocol — every request carries an `id`, every answer echoes it:
-//   { type: 'init', urls: { mupdf, document, wasm } }   → { ok, initMs, heapMB }
-//   { type: 'open', buffer }                            → { ok, geometry, timings, heapMB }     pages, page size, scale
-//   { type: 'typography' }                              → { ok, typography, timings }           declared fonts, body size
-//   { type: 'page', n, thumb }                          → { ok, png: ArrayBuffer }      (transferred)
-//   { type: 'size', n }                                 → { ok, size: { width, height } }  the page's pixel space
-//   { type: 'pixels', n, gray }                         → { ok, raster }                the page raster's samples (transferred)
-//   { type: 'text', n, options, imageRect, pageSize }   → { ok, text }                  raw structured text
-//   { type: 'imageRect', n }                            → { ok, rect | null }
-//   { type: 'heap' }                                    → { ok, heapMB }
-//   { type: 'convert', buffer }                         → { ok, png: ArrayBuffer }      an image file's first image as a PNG (transferred)
-// A failure answers { ok: false, error }.
-//
-// The URLs come from the page so they carry the build's content hashes
-// (assetURL) — a static import here could not.
+// Use the URLs supplied by the page. assetURL includes the build hashes.
 
 let mupdf = null, Module = null, openPdf = null, pdf = null;
 

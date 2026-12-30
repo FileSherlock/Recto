@@ -1,9 +1,8 @@
 /* image_adjust — the adjustment filter on the page view, its ribbon bar and its panel. */
 
-/* The page as the viewer shows it — its image and, when webgl_mask is
-   installed and on, the revealed copy it draws over it — through the stack's
-   tables (image-adjust.js keeps #ia-filter's feFuncs). Overlays (text boxes,
-   rulers, other plugins' canvases) are not adjusted. */
+/* Apply #ia-filter to the page image and any revealed copy drawn by
+   webgl_mask. Leave text boxes, rulers and other canvases unchanged.
+   image-adjust.js updates the filter's channel tables. */
 body.ia-on .page-container > img,
 body.ia-on .page-container > canvas.webgl-overlay {
   filter: url(#ia-filter);

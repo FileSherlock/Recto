@@ -1,7 +1,7 @@
-// measure.mjs — how wide the text a bar of a digital page hides is, and how
-// wide any text would be in the font beside it: what the audit reads from the
-// PDF, for whoever compares names with bars (window.RedactionAudit.measure).
-// Widths, pair kerns and font tables only, no text.
+// Expose width measurements for digital PDFs through
+// window.RedactionAudit.measure. Use the font beside the bar to measure the gap
+// and proposed text. Return only widths, kerning adjustments and font tables.
+// Keep document text out of the result.
 //
 // - A program that cuts the text out (Acrobat's redaction, for one) leaves a
 //   bar exactly as wide as the letters it removed, shifted by a whole point or

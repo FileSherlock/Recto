@@ -1,5 +1,5 @@
-// A redaction's match terms and formatting, set in the Text panel before its
-// edges were found: undone one by one, they leave the edges where they are.
+// Change a redaction's match terms and formatting before the refiner finds its
+// edges. Undo each edit and check that the refined edges stay in place.
 async function panelSteps(page) {
   await page.evaluate(() => {
     const was = utbState.selectedId;

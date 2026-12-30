@@ -1,6 +1,10 @@
 # German & French Word List (`wordlist_de_fr`)
 
-Drop-in German, Swiss-German (`ss`-orthography) and French language pack. Ships `words-de-fr.txt` (~16,000 dictionary-screened lowercase words interleaved by corpus frequency) and registers German, French and Swiss administrative / academic abbreviations (`lic.`, `iur.`, `z.Hd.`, `bzw.`, `eidg.`, `Mme.`, `CHF`, …) with `RedactionRefiner` when installed. No UI.
+Install this plugin to add German, Swiss German (`ss` spelling) and French words to
+`RedactionRefiner`. It supplies about 16,000 lowercase words in `words-de-fr.txt`,
+ordered by corpus frequency and checked against dictionaries. It also registers
+abbreviations such as `lic.`, `iur.`, `z.Hd.`, `bzw.`, `eidg.`, `Mme.` and `CHF`. It
+has no controls.
 
 | File | What it is |
 |---|---|

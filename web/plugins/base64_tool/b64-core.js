@@ -1,53 +1,36 @@
-// b64-core.js — base64 attachments in a document's OCR read: found, decoded,
-// typed, named, and judged.
+// Find base64 attachments in OCR lines and classify the decoded files.
+// Keep these rules aligned manually with tol0's tools/b64/blocks.mjs,
+// sniff.mjs and decode.mjs. base64-tool.js supplies the boxes and panel.
+// Node tests use the same DOM-free B64Core.
 //
-// The rules are tol0's (tools/b64/blocks.mjs, sniff.mjs, what decode.mjs does
-// with a body), measured there over its archive and 15,000 documents, and kept
-// the same here by hand. The input is the reader's lines in reading order, so a
-// line carries what the reader knows about it: `fails` counts the ink clusters
-// no glyph explained (each a □ in its text), `unread` marks a band no set read,
-// `tol` the rung it was read on, `extraInk` ink on it that no letter explains,
-// `pens` its glyphs' places. A character the
-// read did not certify is DAMAGE: its place is kept, so that nothing after it
-// shifts, and the card says so.
+// Preserve character positions when OCR fails so later bytes stay aligned.
+// Check fails (unexplained clusters), unread (whole bands), tol, extraInk
+// and pens before trusting a line.
 //
-// A body is a run of base64 lines of one width W (76 for MIME; vCard photos
-// 72), quote marks ('>') stripped; it may end in one shorter line, and padding
-// ('=') ends it. Blank lines, page breaks and Bates stamps are neutral. What a
-// line is to a body is pieceOf's business: its base64 may share the line with a
-// MARKER that opens or closes the body (an armor line, an XML tag, an HTML
-// attribute), it may end in a printer's soft hyphen and hold a printer's
-// spaces, but a line of prose with digits and slashes is not base64 because its
-// words happen to join up into the alphabet.
+// Strip quote prefixes. Expect equal widths (usually 76 for MIME or
+// 72 for vCard photos) and possibly a shorter last line. Ignore blank
+// lines, page breaks and Bates stamps. pieceOf handles adjacent markup,
+// soft hyphens and inserted spaces while excluding prose.
 //
-// Two rules are this file's own, for a line the read did not certify: an '='
-// at its end does not close the body when a full line that opens no new file
-// follows, and an '=' mid-stream decodes as 'A', so a misread costs 1–2 bytes
-// and not the rest of the file.
+// Padding normally ends a body. On an uncertified line, ignore a trailing
+// = if the next full line continues the file. Decode an internal = as A
+// to limit corruption to one or two bytes.
 //
-// The type is sniffed from the decoded bytes, never taken from the name the
-// email declares, and it decides how the file may be viewed: 'inline' (the
-// browser shows its real type — PDF, images, audio, video, plain text),
-// 'text' (markup — HTML, SVG, XML, RTF, an email — shown as text/plain: a
-// blob URL runs in the page's own origin, so decoded markup must never run
-// script there) or 'none' (archives, Office files, TIFF: saved, not viewed).
+// Choose the viewer from the bytes. Ignore the declared filename.
+//   inline   PDF, images, audio, video and plain text
+//   text     HTML, SVG, XML, RTF and email as text/plain. Never execute
+//            decoded markup. Blob URLs share the page's origin.
+//   none     Save archives, Office files and TIFF without preview.
 //
-// What a file may be called (verdict):
-//   exact       every character certified, and the file known to be whole: a
-//               check of its format passed, or both ends of the body are proven
-//   incomplete  every character certified, and the body itself is cut short
-//   unproven    every character certified, nothing says whether that is all of it
-//   damaged     some characters were not certified
-// A start or an end is proven only where nothing that could hold the body's
-// characters (a line of base64, a band nobody read) stands between it and the
-// body: a MIME header above a body whose first line went unread proves nothing.
-// A form's hidden field and a mail header's value are listed apart, as no files.
+// Report damaged if any characters lack certification. Otherwise report
+// incomplete for a truncated body, exact if a format check passes or both
+// ends are known, and unproven if completeness remains unknown.
+// An unread band or possible base64 between a marker and the body
+// invalidates that boundary. List hidden form fields and mail headers
+// separately from files.
 //
-// Every pattern here runs in time linear in its line: a text attachment is read
-// again for the bodies inside it, so its lines are whatever the file holds.
-//
-// No DOM: base64-tool.js gathers the boxes and draws the panel; the node tests
-// load this very file (globalThis.B64Core).
+// Nested attachments can contain arbitrary lines. Keep pattern matching
+// linear in the length of each line.
 (function () {
   const QUOTE = /^\s*(?:>\s*)+/;
   const B64 = /^[A-Za-z0-9+/]+={0,2}$/;

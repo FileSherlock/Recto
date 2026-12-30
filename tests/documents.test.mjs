@@ -1,7 +1,6 @@
-// web/core/pdf-document.js against the goldens: open metadata, page rasters
-// (decoded-pixel hashes), image placement and thumbnail sizes, for every
-// golden PDF page. Image documents are browser-only (createImageBitmap) and
-// are checked in the browser smoke test.
+// Compare web/core/pdf-document.js with the recorded PDFs. Check metadata,
+// decoded pixel hashes, image placement and thumbnail sizes on every page. The
+// browser smoke test covers image documents because they need createImageBitmap.
 //
 //   node --test tests/*.test.mjs
 

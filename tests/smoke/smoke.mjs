@@ -1,4 +1,4 @@
-// smoke.mjs — the whole static site in a real browser, once per golden document.
+// Exercise the full static site in a browser for each reference document.
 //
 //   node tests/smoke/smoke.mjs [--chrome <exe>] [--only <golden name>] [--plugin <folder>]
 //

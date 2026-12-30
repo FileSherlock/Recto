@@ -1,8 +1,7 @@
-// word_source (web/plugins/word_source/): from the lines a reader put on a page
-// to the Word document behind it, and back — the whole way without a browser.
-// The fixture holds two generated documents (made-up words) and where the PDFs
-// Word 365 saved of them have every letter (tol0 makes it, test/word-source-pages.json).
-// Skipped when the plugin is not installed.
+// Reconstruct Word layouts from page lines and compare letter positions with Word
+// 365 PDF exports. The two generated documents use invented words from the tol0
+// test/word-source-pages.json fixture. Run without a browser. Skip if the plugin
+// is absent.
 //
 //   node --test tests/plugins/word_source/pages.test.mjs
 

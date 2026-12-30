@@ -1,7 +1,6 @@
-// writer.test.mjs — tests pdf_editor's pure-JS PDF writer engine against MuPDF
-// and recto-cli's auditDocument: all three leak-free redaction modes (line_end,
-// replace "REDACTED", random width + line reflow), surgical embedded text
-// editing, added text boxes, page rotation/deletion, and clean font subsetting.
+// Check PDF output with MuPDF and the CLI's auditDocument. Cover all three
+// redaction modes (line_end, replace and random), line reflow, embedded text
+// edits, new text boxes, rotation, deletion and font subsets.
 //
 //   node --test "tests/plugins/pdf_editor/*.test.mjs"
 

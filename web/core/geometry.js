@@ -1,15 +1,10 @@
-// geometry.js
-// Single source of truth for the page geometry and DPI relationship on the
-// page. (web/core/pdf-document.js carries the same constants for the worker.)
+// Keep these constants in sync with pdf-document.js in the worker.
+// Use each page's 96 dpi pixel space for boxes and SVG coordinates.
+// Doc.pageSize returns that page's dimensions. state.pageWidth and
+// state.pageHeight describe only the current page.
 //
-// Canonical geometry space = the page's pixel space at 96 DPI: box x/y/w/h, all
-// widths, the SVG viewBox and state.pageWidth/Height. Every page has its own
-// (Doc.pageSize — what its raster shows: 816 × 1056 for a US-Letter scan,
-// 794 × 1123 for an A4 page, 1056 × 816 for a landscape one); state.pageWidth/
-// Height are the shown page's. Canonical typography unit = points (box.sizePt).
-// Points are converted to image pixels exactly once, at the SVG render boundary
-// (svg-renderer.js). Read these constants instead of re-deriving 0.75 / 816 /
-// 1056 / 612 anywhere else.
+// Keep sizePt in points until svg-renderer.js converts it once.
+// Use GEO for conversions and default sizes throughout the viewer.
 
 const GEO = {
   IMAGE_DPI: 96,

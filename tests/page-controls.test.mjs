@@ -1,7 +1,6 @@
-// The generated page carries every control the core and each installed plugin
-// owns, and the scripts whose order matters load in that order. A plugin that is
-// not installed is skipped: dragging its folder out must not fail the suite.
-// Optional plugins bring their own page checks (tests/plugins/<name>/page.test.mjs).
+// Check the core controls, installed plugins and script order in the generated
+// page. Skip absent plugins so removing a plugin folder keeps the suite usable.
+// Optional plugins supply tests/plugins/<name>/page.test.mjs.
 //
 //   node --test "tests/**/*.test.mjs"
 

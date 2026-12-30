@@ -1,14 +1,10 @@
 /* =========================================================
    PDFHooks — plugin lifecycle bus
    =========================================================
-   The core (pdf_core) never calls a plugin function by name — two
-   exceptions, both guarded: pdf-viewer.js resets and redraws
-   text_tool's boxes when a document is shown or closed, and app.js's
-   Add Box tool places its box through text_tool's handleManualAddBox.
-   Instead it *emits* lifecycle events; plugins *subscribe* with
-   PDFHooks.on(event, handler). Deleting a plugin folder removes its
-   subscriptions, so the core keeps emitting into the void with zero
-   dangling references — "delete the folder, done" actually holds.
+   Subscribe with PDFHooks.on(event, handler). Removing a plugin
+   removes its handlers. The core checks for two text_tool integrations
+   before calling them directly. pdf-viewer.js resets and redraws boxes,
+   and Add Box in app.js uses handleManualAddBox.
 
    Events emitted by the core
    --------------------------------------------------------------

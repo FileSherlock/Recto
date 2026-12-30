@@ -1,8 +1,8 @@
 # Production Deployment
 
-Recto is published as a folder of static files. Build it once, put the `web/` folder on any
-static file host — a plain file server, a CDN, an object-storage bucket with website
-hosting, a static-pages service — and that is the whole deployment.
+Run `node tools/build.mjs` from the repository root. Publish the contents of `web/`
+on a static host. Before sharing the site, check the WebAssembly content type, HTTPS
+and cache settings below.
 
 ## Architecture
 

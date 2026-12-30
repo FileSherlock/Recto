@@ -219,16 +219,15 @@ body.hide-embedded-text .utb-group[data-type="embedded"] { display: none; }
 }
 
 /* ── Pixel-renderer seam (svg-renderer.js _applyPixelRender) ────── */
-/* A plugin may draw a box as raster pixels; the <text> stays in the DOM
-   (inline-edit owns its inline display style) but is not painted. */
+/* When a plugin draws a box as pixels, keep its text node for inline
+   editing but suppress painting it. */
 .utb-group.utb-pixel-mode .utb-text { visibility: hidden; }
 .utb-pixel { image-rendering: pixelated; image-rendering: crisp-edges; }
 
 /* ── Artistic and Frame text (story-render.js, story-edit.js) ──── */
-/* A story is HTML inside its group's <foreignObject>; CSS px there are the
-   SVG's image px. The text keeps its glyph overhang (italics, a cap-height
-   first baseline) visible; a frame's flow clips only the columns beyond its
-   right edge, where text that does not fit waits (story-render.js). */
+/* A story uses HTML in the group's foreignObject. One CSS pixel equals
+   one SVG image pixel. Leave overhanging italics and capitals visible.
+   Clip extra columns at the right edge of a frame (story-render.js). */
 .tt-story-fo { overflow: visible; pointer-events: all; }
 .tt-story {
   position: relative;
@@ -240,9 +239,9 @@ body.hide-embedded-text .utb-group[data-type="embedded"] { display: none; }
   cursor: default;
   user-select: none;
 }
-/* both inline boxes at the top of their line: on the baseline of the line box's
-   strut (the UI font) they sat 3–7 px below the foreignObject's top, which the
-   first baseline is measured from (story-render.js) */
+/* Align both inline boxes at the top. With baseline alignment, the UI
+   font moved them 3–7 px below the origin that story-render.js uses
+   for the first baseline. */
 .tt-story.tt-artistic { display: inline-block; white-space: pre; vertical-align: top; }
 .tt-story.tt-artistic .tt-flow { display: inline-block; vertical-align: top; }
 .tt-story.tt-frame .tt-flow { position: absolute; box-sizing: content-box; }

@@ -1,6 +1,6 @@
-// The glyph sets' load on a slow connection: everybody who asks while it runs
-// waits for it. A caller sent away at once took "no sets" for an answer and the
-// matcher kept it, so on a first visit no bar was ever judged by its pixels.
+// On a slow connection, all callers must wait for the glyphs to load. An early
+// empty result used to prevent the matcher from checking bar pixels for the rest
+// of the first visit.
 //
 //   node --test tests/plugins/ocr_tool/loading.test.mjs
 

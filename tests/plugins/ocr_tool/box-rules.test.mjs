@@ -1,7 +1,6 @@
-// Which of the reader's boxes are redactions (web/plugins/ocr_tool/box-rules.js):
-// black, and where the text is. The geometry below is the corpus's (line pitch
-// 15–18 rows, bands 11–16 rows tall, bars 14–21 rows tall); the cases are what
-// the rules were written for. Skipped when the plugin is not installed.
+// Test which black rectangles near text qualify as redactions in box-rules.js.
+// Use the corpus dimensions in pixel rows. Lines start 15–18 rows apart, bands
+// span 11–16 rows and bars span 14–21. Skip if the plugin is absent.
 //
 //   node --test tests/plugins/ocr_tool/box-rules.test.mjs
 

@@ -1,6 +1,5 @@
-// How wide the text under a digital page's bar is, and the letters to compare
-// it with (measure.mjs): on invented pages whose words are known.
-// Skipped when the plugin is not installed.
+// Compare measurements from measure.mjs with known text widths on synthetic
+// digital PDF pages. Skip if the plugin is absent.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

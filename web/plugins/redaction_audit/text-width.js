@@ -1,6 +1,6 @@
-// text-width.js — how wide a text is under a bar of a digital page, in the letters
-// measure.mjs read from the PDF. A classic script: the page loads it for whoever
-// compares names with bars, measure.mjs and the tests import the same file.
+// Measure a string with the PDF font metrics from measure.mjs. The browser loads
+// this as a classic script. Both measure.mjs and the tests import the same
+// implementation.
 (function (root) {
   /** pt, or null where the font in the PDF lacks one of the letters.
    *  bar, face: as measurePage gives them. Two things a page may leave open, and

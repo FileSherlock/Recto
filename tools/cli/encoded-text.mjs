@@ -1,9 +1,6 @@
-// encoded-text.mjs — files printed as base64. A mail program that shows a
-// message's source prints its attachments, or the whole message it answers, as
-// line after line of base64. To a redactor that is noise; to a reader of the
-// file it is the original, unredacted. Found from the page's letters alone
-// (printed or read by OCR), and reported as pages, size and kind: never what
-// the code says.
+// Flag encoded content in printed message source. A base64 block can
+// contain an attachment even when the PDF has no attachment objects.
+// Keep the encoded text out of the report.
 
 // A mail header's signatures (DKIM, ARC: five or six lines each) are base64 too,
 // and copy nothing: a few lines that decode to nothing known are not reported.

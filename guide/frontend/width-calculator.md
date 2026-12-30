@@ -1,6 +1,9 @@
 # Text Measurement — `shaping.js`
 
-`web/plugins/text_tool/shaping.js` provides precision text-width measurement: how wide a string is, to a fraction of a pixel, in a given face at a given size. It shapes the text with **HarfBuzz 14.4.0**, compiled to WebAssembly (`web/vendor/harfbuzz/`, harfbuzzjs 1.6.1), over the very face files the page draws its SVG text with — so what is measured and what is shown come from one file.
+Use `web/plugins/text_tool/shaping.js` to measure a string in a specific font and
+size. It returns widths with subpixel precision. HarfBuzz 14.4.0 (harfbuzzjs 1.6.1 in
+`web/vendor/harfbuzz/`) runs as WebAssembly and uses the same font files as the SVG
+renderer.
 
 Everything runs in the page. The first call loads HarfBuzz and the font catalogue; each face file is fetched once, from the same content-hashed URL the `@font-face` rule uses, so the browser downloads it a single time for both purposes.
 

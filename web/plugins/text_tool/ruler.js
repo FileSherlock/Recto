@@ -1,7 +1,5 @@
-// ruler.js
-// A Microsoft Word–style horizontal ruler shown directly above the rendered
-// page. Ticks every 1/8 inch (longer tick + number at each full inch) and a
-// single draggable "indent" marker at the selected box's left edge (box.x).
+// Draw the ruler above the page in eighths of an inch. Label each whole inch.
+// Place the draggable indent marker at the selected box's left edge (box.x).
 //
 // The ruler is an SVG child of the page-container with viewBox in document
 // pixel space and preserveAspectRatio="none", so its x axis maps doc-space x

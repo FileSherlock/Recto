@@ -1,22 +1,14 @@
-// story-core.js — the rich-text model behind Artistic and Frame text.
+// Store Artistic and Frame text as paragraphs of styled runs.
+//   story = { paragraphs: [{ attrs, runs: [{ text, attrs }] }] }
 //
-// A story is what Affinity calls the text of a text object: paragraphs, each
-// with its paragraph attributes, made of runs of characters that share their
-// character attributes. Pure data and pure functions, no DOM — the node tests
-// load this very file (globalThis.StoryCore); story-render.js turns a story
-// into the page's markup, story-edit.js edits it in place.
+// Store only overrides. Dropping default values keeps plain text small
+// and lets us compare runs by their keys. Positions { p, o } identify
+// a paragraph and a UTF-16 offset, as in DOM text nodes. Shift+Enter
+// inserts U+2028 within the paragraph.
 //
-//   story = { paragraphs: [ { attrs: {…}, runs: [ { text, attrs: {…} } ] } ] }
-//
-// Attributes are stored as overrides of the defaults below: a key equal to its
-// default is dropped, so a story of plain text is small and two runs compare
-// by their keys. The defaults are Affinity's (see guide/frontend/text-tool.md,
-// "Affinity text settings"). Positions are { p, o }: the paragraph index and
-// the UTF-16 offset into that paragraph's text — the offsets a DOM text node
-// speaks. A soft line break (Shift+Enter) is a U+2028 inside a paragraph.
-//
-// Lengths of typography are points (the canonical typography unit, GEO); the
-// renderer converts them to image px once, through ctx.pxPerPt.
+// Keep StoryCore independent of the DOM. story-edit.js handles input
+// and story-render.js converts points to pixels once using ctx.pxPerPt.
+// See guide/frontend/artistic-and-frame-text.md.
 (function () {
   // built from its code point: the character itself ends a line in JS source
   const LINE_BREAK = String.fromCharCode(0x2028);

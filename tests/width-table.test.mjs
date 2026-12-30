@@ -1,6 +1,6 @@
-// The table Shaping.widths adds a width up from (text_tool/shaping.js, tabled)
-// against HarfBuzz itself, glyph by glyph, in every face of the catalogue: the
-// same glyphs, the same advances in font units, or the text is left to HarfBuzz.
+// Compare the fast width table in text_tool/shaping.js with HarfBuzz for every
+// face in the catalogue. Require identical glyphs and advances in font units.
+// Otherwise leave shaping to HarfBuzz.
 //
 //   node --test tests/width-table.test.mjs
 

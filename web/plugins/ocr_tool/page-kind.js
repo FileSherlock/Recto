@@ -1,26 +1,16 @@
-// page-kind.js — is a page paper and ink, the kind of page the reader reads?
-// DOM-free (OCRPageKind; the node tests load this very file).
+// Skip images dominated by midtones before running OCR. On one phone
+// photo, the colour step alone froze the page for 152 seconds. The
+// whole read took minutes. Treat transparent pixels as black, as the
+// reader does.
 //
-// The reader is made for pages of paper and ink. A photograph — a phone photo
-// of a letter, 5032 × 3355 — or an image whose transparent background it reads
-// as black sends the colour step and every pass of the reader through the
-// whole page: minutes, the colour step alone freezing the page for 152 s, for
-// nothing it can certify. A page is read when most of it is its own paper or
-// dark ink. Measured 2026-11-06 on 345 pages of the project's documents
-// (scans and renders, text and redaction bars) as the gate samples them: the
-// paper share was 0.365–1.00 (0.365 on a page that is two-thirds redaction
-// bars) and paper + ink 0.823–1.00; on a phone photo of a letter, another
-// photograph and six wallpapers paper + ink was at most 0.75, or the paper
-// share at most 0.26.
+// `OCRPageKind.judge(rgba, w, h)` returns `{ paper, near, dark, document }`.
+// `paper` is the most common bright level. `near` is the share of pixels
+// within `NEAR_LEVELS` of it. `dark` is the share at or below `DARK_MAX`.
+// Require `near ≥ MIN_PAPER` and `near + dark ≥ MIN_PAGE`, except for
+// black-and-white pages with large solid fills.
 //
-//   OCRPageKind.judge(rgba, w, h) → { paper, near, dark, document }
-//     rgba      the page as the reader sees it (4 bytes a pixel; a transparent
-//               pixel is the black the reader takes it for)
-//     paper     the paper's level: the most frequent level of the bright half
-//     near      share of pixels within NEAR_LEVELS of it
-//     dark      share at or below DARK_MAX (ink, redaction bars)
-//     document  near ≥ MIN_PAPER and near + dark ≥ MIN_PAGE, or a
-//               predominantly black-and-white page with large solid fills
+// On 345 document pages the minima were 0.365 and 0.823 respectively.
+// The photos and wallpapers had `near ≤ 0.26` or `near + dark ≤ 0.75`.
 (function (root) {
   'use strict';
 

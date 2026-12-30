@@ -1,5 +1,5 @@
-// web/plugins/text_tool/word-plan.js — a story as the Word layouts take it,
-// and the lines they lay as the renderer and the PDF export draw them.
+// Check how text_tool/word-plan.js converts a story into Word layout input and
+// prepares lines for display and PDF export.
 //
 //   node --test tests/word-plan.test.mjs
 

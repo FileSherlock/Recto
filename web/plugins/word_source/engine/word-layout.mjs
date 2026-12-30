@@ -1,7 +1,7 @@
-// Optional Word Save-as-PDF model. Pure functions, no PDF reader, font files
-// or Windows APIs. A device unit is 1/600 inch. See recto-eval's Word probes.
-// Hypothesis from threshold probes: convert points with nine fractional
-// bits. The bounds support this arithmetic, not a particular implementation.
+// Model how Word lays out text for Save as PDF. Each device unit is 1/600 inch.
+// The threshold tests in recto-eval fit a conversion from points with nine
+// fractional bits. Other implementations could fit the same bounds. These
+// functions need no PDF reader, font files or Windows APIs.
 export const unitsPerPoint = Math.round(512 * 600 / 72) / 512;
 export const referenceScale = unitsPerPoint * 0.12;
 

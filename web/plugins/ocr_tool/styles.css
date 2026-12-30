@@ -1,5 +1,5 @@
-/* ocr_tool — everything inherits the core options-bar / icon-button look;
-   only the status readout and the stop button need their own rules. */
+/* Use the core options bar and icon styles. Customize the status
+   and stop button here. */
 
 #ocr-tool-bar #ocr-status {
   max-width: 480px;
@@ -12,6 +12,5 @@
   color: #f28b82;
 }
 
-/* ocr-toggle-text: hide the OCR text overlay globally (mirror of text_tool's
-   body.hide-embedded-text rule; OCR-detected redaction rects stay visible). */
+/* Hide the OCR text layer while keeping detected redactions visible. */
 body.hide-ocr-text .utb-group[data-type="ocr"] { display: none; }

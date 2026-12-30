@@ -1,4 +1,4 @@
-// mask-worker.js — builds page masks off the main thread (webgl_mask's own worker).
+// Build page masks in a worker so detection can run while the user works.
 //
 //   → { type: 'init', core }                          the content-hashed URL of mask-core.js
 //   → { id, gray: Uint8Array, width, height }         one page's gray pixels (transferred)

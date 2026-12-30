@@ -1,10 +1,5 @@
-// core.js — DOM-free core logic for char_training. Pure: no browser globals,
-// no side effects on load. Runs as a browser <script> (attaches exports as
-// globals for training.js) and as a Node module (require → exports; see test.js).
-//
-// The template-matching pixel primitives (hashing, strided equality, stain
-// tolerance) left with the legacy grid/template path (removed 2026-07-13);
-// what remains serves the viewer and the blind reader.
+// Shared viewer and reader utilities. Load as a classic browser script
+// to expose globals or use require() in Node. No DOM access is needed.
 (function (root) {
   'use strict';
 

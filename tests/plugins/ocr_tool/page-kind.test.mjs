@@ -1,8 +1,6 @@
-// Which pages the reader reads (web/plugins/ocr_tool/page-kind.js): pages of
-// paper and ink, not photographs. Every golden PDF page is one, sampled as
-// ocr-tool.js samples it (a nearest-neighbour copy of at most 600 px); the
-// golden test image of coloured shapes is not. Skipped when the plugin is not
-// installed.
+// Check that page-kind.js accepts the reference PDF pages and skips the colour
+// test image. Use the same nearest-neighbour samples as ocr-tool.js, at most 600
+// px on the longest side. Skip if the plugin is absent.
 //
 //   node --test tests/plugins/ocr_tool/page-kind.test.mjs
 

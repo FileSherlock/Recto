@@ -1,7 +1,5 @@
-// svg-renderer.js
-// Renders UnifiedTextBox objects as SVG <text> elements in a per-page SVG layer.
-// The SVG uses a fixed viewBox matching document pixel space so coordinates are
-// always in the same space as box.x/y/w/h — zoom is handled by CSS sizing alone.
+// Draw UnifiedTextBox objects in the page's SVG layer. Keep the viewBox
+// in page pixels. Let CSS scale the page and overlay together on zoom.
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

@@ -1,14 +1,13 @@
-// web/plugins/webgl_mask/mask-core.js, in two halves.
+// Check two parts of webgl_mask/mask-core.js.
 //
-// DETECTION: for every golden PDF page the blacked-out regions (or their
-// absence) must equal the recorded mask's 255 pixels — over the whole page:
-// the recorded masks were built on the uncropped embedded image, which is the
-// raster the viewer shows (scan-tall's 1000 × 1320 included).
+// For detection, compare the full page with the recorded mask. The
+// detected regions must match all pixels with value 255, including on
+// the uncropped 1000 × 1320 scan-tall image.
 //
-// The EDGES are not held to the recordings (their two rings left corners,
-// overlapping rims and flush boxes behind — guide/frontend/webgl-mask.md).
-// They are held to pages built here, where the truth is known: a box's rim
-// must come off, and whatever could be text under or beside it must stay.
+// For edges, use synthetic pages with known content. Remove the rim and
+// preserve possible text under or beside it. The old recorded masks
+// missed corners, overlapping rims and flush boxes. See
+// guide/frontend/webgl-mask.md.
 //
 //   node --test tests/*.test.mjs
 

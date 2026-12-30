@@ -1,8 +1,12 @@
-// triage.mjs — fast zero-text-reading vulnerability triage for a redacted PDF.
+// Identify the redaction tool and check for measurable widths and
+// text, images or links under bars. The audit reads page glyphs.
+// Never include visible prose, anchor characters, overlay or hidden
+// text, titles, authors, link addresses or candidate words in the
+// triage result. This includes warnings. The result can name the
+// producer and creator software.
 //
-// Pure ES module with no node:fs or DOM access so it runs identically in
-// recto-cli (single file or directory batch mode) and in a browser Web Worker. Never quotes or stores visible prose, anchor characters,
-// overlay text, hidden text, metadata titles/authors, link URIs or candidates.
+// Keep this module free of DOM and `node:fs` calls so it runs in both
+// the browser worker and the CLI.
 
 import { auditDocument } from './audit.mjs';
 

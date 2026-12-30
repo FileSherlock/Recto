@@ -1,16 +1,10 @@
-// redact-tool.js — Leak-free PDF Redaction Tool.
+// Collect redaction marks for the PDF writer. A click selects a word
+// and a drag marks an area. Preview the mark until the user applies it.
 //
-// Three modes that hide the true length of redacted words:
-//   1. 'line_end' — extends redaction bar to the line/page right margin
-//   2. 'replace'  — replaces secret with "REDACTED" and reflows rest of line
-//   3. 'random'   — bucket-randomized bar width and reflows rest of line
-//
-// A mark on a bar that is on the page already is always 'line_end': the old bar
-// stays where it is (drawn, or burnt into the scan), so a shorter bar or a word
-// in its place would still show its length.
-//
-// Click any word to mark it, or drag across words / scan regions. Integrates
-// with pdf_editor via window.PDFEditor.registerSource (guarded).
+// line_end extends the bar to the margin. replace inserts REDACTED
+// and reflows the line. random shifts the remaining text to fit a
+// random width bucket. Use line_end for existing bars because replacing
+// them with shorter marks could expose their original extent.
 
 (function () {
   const SVG_NS = 'http://www.w3.org/2000/svg';

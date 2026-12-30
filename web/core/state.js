@@ -4,9 +4,9 @@
 const state = {
   // PDF Viewer State
   numPages: 0,
-  pageWidth: GEO.PAGE_WIDTH_PX,     // the SHOWN page's pixel space (Doc.pageSize) — pages may differ
+  pageWidth: GEO.PAGE_WIDTH_PX,     // Use Doc.pageSize for the current page. Page sizes can differ.
   pageHeight: GEO.PAGE_HEIGHT_PX,
-  pxPerPt: null,                    // the document's px per pt (Doc.open's pxPerPt; GEO.docPxPerPt reads it)
+  pxPerPt: null,                    // Doc.open supplies pixels per point for GEO.docPxPerPt.
   currentPage: 1,
   currentZoom: 1.0,
   minZoom: 0.5,
@@ -14,11 +14,11 @@ const state = {
 
   // Document
   hasPdf: false,
-  currentFile: null,      // the File the user opened — plugins may re-post it
-  docHash: null,          // SHA-256 of the document bytes (Doc.open) —
-                          // stable identity plugins key per-document caches off
+  currentFile: null,      // The File the user opened, available to plugins.
+  docHash: null,          // Doc.open hashes the file bytes with SHA-256.
+                          // Plugins use this key for per-document caches.
 
-  activeTool: null, // the tool in hand (registerTool's id) or null — set by setActiveTool (app.js) only
+  activeTool: null, // Registered tool ID or null. Change only via setActiveTool in app.js.
 };
 
 const els = {

@@ -1,5 +1,5 @@
-// Dragging a box, against the page's own scripts under Node: a click whose hand
-// is not quite still moves nothing, at any zoom, and a drag is one undo step.
+// Exercise the page scripts under Node. Small pointer movements during a click
+// must leave the box in place at any zoom. Each drag should create one undo step.
 //
 //   node tests/plugins/text_tool/drag.test.mjs
 

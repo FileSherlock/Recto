@@ -1,34 +1,19 @@
 #!/usr/bin/env node
-// serve.mjs — the development server of the static site. Zero dependencies.
+// Serve web/ locally and rebuild index.html whenever the browser requests it.
+//   node tools/serve.mjs [port]            Default http://localhost:5000
+//   --no-isolate                           Omit COOP and COEP.
+//   --plugin <folder>                      Test an external plugin. Repeatable.
 //
-//   node tools/serve.mjs [port]          default 5000 → http://localhost:5000
-//   node tools/serve.mjs --no-isolate    without the COOP/COEP headers
-//   node tools/serve.mjs --plugin <folder>   that plugin folder in place of
-//                                        web/plugins/<its name>/ (repeatable)
+// Use application/wasm for streaming compilation and no-cache to revalidate
+// assets during development. Cross-origin isolation enables browser memory
+// measurement. COEP uses credentialless.
 //
-// Plain files out of web/, with three things a bare file server lacks:
-//   - the build (tools/build.mjs) runs on every request for index.html, so a
-//     plugin folder dropped into or taken out of web/plugins/ shows on reload;
-//   - .wasm is served as application/wasm (streaming compilation needs it);
-//   - COOP/COEP make the page cross-origin isolated, which is what exposes
-//     performance.measureUserAgentSpecificMemory() (the wasm heap and the
-//     workers). Optional in production. COEP is `credentialless`, so the
-//     cross-origin stylesheets and scripts of the page keep loading.
+// Mount overlays at plugins/<name>/ using the manifest name. Keep the
+// generated page and assets in memory so web/ stays unchanged.
 //
-// Development only: /_dev/golden/, /_dev/samples/ and /_dev/lab/ map to
-// tests/golden/, tests/samples/ and lab/ — the documents the goldens were
-// recorded from, for checks and smoke tests in the browser. They are not part
-// of the site (nothing under web/ refers to them).
-//
-// A plugin developed in a repository of its own runs here before it is synced
-// in: --plugin <folder> builds the page with that folder in place of
-// web/plugins/<name>/ — the name in its plugin.json — and serves it at
-// plugins/<name>/. The page is the
-// site's own, so it looks exactly as it will once the plugin is synced; nothing
-// is written into web/ (index.html and generated/* come from memory).
-//
-// Every URL the page uses carries a content hash, so files are sent with
-// no-cache (revalidate) here; a production host may cache them forever.
+// The development routes /_dev/golden/, /_dev/samples/ and /_dev/lab/ expose
+// tests/golden/, tests/samples/ and lab/ for browser checks. Exclude them
+// from the published site.
 
 import fs from 'node:fs';
 import http from 'node:http';

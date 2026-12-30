@@ -1,19 +1,13 @@
-// What a hidden text leaves behind: the numbers of its line that the letters in
-// sight can show, and which of them a text can have at all. Pure functions;
-// word-rows.mjs (tryTexts) lays the lines.
+// Test whether a gap can preserve the positions of the visible letters.
+// word-rows.mjs uses these functions before testing candidate strings.
 //
-// A text under a bar is letters nobody knows, but the rest of its line feels
-// only three numbers of them:
+// Only three properties affect the rest of the line.
+//   width      Distance added before the next visible letter.
+//   rounding   Total change from rounding each advance to printer units.
+//   count      Where the writer resets the pen or splits a text run.
 //
-//   its width     how much further the letters behind it stand
-//   its rounding  on a printer's grid every letter is a whole number of units wide:
-//                 how many units more or fewer they are together
-//   its count     where along the text the grid steps back to the exact layout, and
-//                 where a writer that cuts by count does
-//
-// Two texts with the same three leave the same line. So nothing has to be made up:
-// go through the three in even steps, and ask of each whether the letters in
-// sight can stand where they do.
+// Enumerate these values directly. Strings with the same values give
+// the same visible layout.
 
 // Which widths a row of letters can have. Not any: those of Times are so many
 // eighteenths of an em, .67 pt at 12 pt, and little but blanks falls between the

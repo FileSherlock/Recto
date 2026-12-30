@@ -1,42 +1,30 @@
-// shaping.js — text measurement with HarfBuzz, in the browser.
+// Measure text with HarfBuzz 14.4.0 (harfbuzzjs 1.6.1). Node tests
+// use ShapingCore directly. The browser adds window.Shaping to load
+// fonts and resolve catalogue entries.
 //
-// Two calls, a request object in and a response object out:
+// Shaping.widths({ strings, family, bold, italic, size, scale, kerning,
+//   ligatures, force_uppercase, space_width })
+//   returns { results: [{ text, width, chars: [{ c, x }] }] }.
+//   `report: true`   Add `missing` to each result and `face` to the reply
+//                   (`{ file, family, style, substitute }`). With or
+//                   without `report`, characters the face lacks measure
+//                   as its `.notdef` glyph.
+//   chars: false    Skip character positions for large lists.
+//   mode: 'justified' with block_w and one string returns { space_width }.
 //
-//   await Shaping.widths({ strings, family, bold, italic, size, scale, kerning,
-//                          ligatures, force_uppercase, space_width })
-//       → { results: [{ text, width, chars: [{ c, x }] }] }
-//   await Shaping.widths({ …, report: true })
-//       → the same, plus each result's `missing` (the characters the face has
-//         no glyph for — they measured as its .notdef) and `face`: { file,
-//         family, style, substitute } — the face that measured, and whether it
-//         is another than the one asked for (no such family, or no such style)
-//   await Shaping.widths({ …, chars: false })
-//       → the widths alone, for lists of thousands
-//   await Shaping.widths({ strings: [text], …, mode: 'justified', block_w })
-//       → { space_width }
-//   await Shaping.fontMetrics({ family, bold, italic, size_px })
-//       → { family, bold, italic, file, sizePx, upem, space, adv, kern, missing } | null
-//   await Shaping.faceMetrics({ family, bold, italic })
-//       → { family, bold, italic, file, upem, ascender, descender, lineGap, capHeight,
-//           xHeight, underlinePos/Size, strikePos/Size, superSize/Offset, subSize/Offset,
-//           space, features: [OpenType tags] } | null      (font units)
+// Use points for size and GEO.docScale() for scale (px/pt as a percentage).
+// Fallback order for bold italic is bold, italic, regular, Times New Roman.
+// The legacy font filename form still works.
 //
-// `size` is in POINTS and `scale` is px-per-pt as a percentage (GEO.docScale());
-// `family` is resolved through the font catalogue with fixed fallbacks
-// (bold italic → bold → italic → regular → Times New Roman), and the
-// legacy `font: 'times.ttf'` file form still works.
+// Shaping.fontMetrics({ family, bold, italic, size_px }) returns null or
+// { family, bold, italic, file, sizePx, upem, space, adv, kern, missing }.
+// Shaping.faceMetrics({ family, bold, italic }) returns vertical, decoration
+// and spacing metrics in font units plus OpenType features, or null.
 //
-// HarfBuzz is vendor/harfbuzz (harfbuzzjs 1.6.1 = HarfBuzz 14.4.0, the version
-// the goldens were recorded with). Its build leaves out the legacy `kern`
-// TABLE — and the old Windows faces (Times New Roman, Arial, Georgia, …) kern
-// through nothing else. applyKernTable() below does what HarfBuzz's kern
-// machine does with that table, under HarfBuzz's own condition (kerning asked
-// for, and no `kern` feature in GPOS for the text's script); tests/shaping.test.mjs holds the result
-// to the recorded reference numbers, digit for digit.
-//
-// A classic script. The measuring core (ShapingCore) has no DOM in it, so the
-// node tests load this very file; the browser glue at the bottom adds
-// window.Shaping over the font catalogue and fetch().
+// The bundled HarfBuzz omits legacy kern tables. Older Windows fonts
+// depend on them. applyKernTable supplies these pairs only when kerning
+// is enabled and the script has no GPOS kern feature. Keep the exact
+// widths in tests/shaping.test.mjs.
 (function () {
   const FALLBACK_FAMILY = 'Times New Roman';
   const STYLE_CHAIN = {

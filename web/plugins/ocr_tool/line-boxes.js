@@ -1,20 +1,10 @@
-// line-boxes.js — a page's read becomes text boxes. Recto-owned and DOM-free,
-// like box-rules.js: the page loads it as a classic script before ocr-tool.js,
-// the node tests (and any harness that scores what the app makes of a read)
-// import the same file; it defines globalThis.OCRLineBoxes, nothing else.
+// Convert a compact page result and its pass into box specifications
+// and page totals. Return { data, ocr?, ink? } in insertion order.
+// ocrAddBoxes constructs UnifiedTextBox(data) before assigning ocr or ink.
 //
-// In: the SLIM page read (ocr-result.js — what the worker posts and the cache
-// stores) and its pass. Out: plain box specs in the order the adapter adds
-// them — { data, ocr?, ink? }, where `data` is what `new UnifiedTextBox(data)`
-// takes and `ocr` / `ink` are set on the box after it is made — plus the
-// page's tallies. ocr-tool.js ocrAddBoxes turns each spec into a
-// UnifiedTextBox; nothing here touches utbState, the document or the window.
-//
-// The other questions the adapter asks of a read live here too, as pure
-// functions of the boxes: whether a read is too weak to name the page's face
-// (readIsWeak), the face and size it names (dominantTypography), which
-// certified glyphs teach each set's producer law (lawInputs) — and the ink
-// of every glyph, from the page's RGB right after a read (inkColours).
+// Keep OCRLineBoxes independent of the DOM and utbState. The adapter and
+// Node tests share these functions for assessing reading quality, choosing
+// the dominant typeface and size, and selecting evidence for layout rules.
 (function (root) {
   'use strict';
 

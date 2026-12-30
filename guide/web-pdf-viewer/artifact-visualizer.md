@@ -6,10 +6,9 @@
 
 ## Overview
 
-The artifact visualizer detects the solid black regions (redaction bars) of a scanned page
-and builds a grayscale mask that the WebGL overlay uses to lift those regions and to
-un-blend their anti-aliased borders. It is part of the `webgl_mask` plugin and runs
-entirely in the browser, off the main thread.
+The `webgl_mask` worker detects solid black regions in scans and builds a grayscale
+mask. The WebGL overlay uses the mask to lighten these areas and separate the blended
+colours at their edges.
 
 **Pipeline summary:**
 

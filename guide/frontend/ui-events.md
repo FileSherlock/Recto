@@ -8,7 +8,8 @@
 Syncs the zoom input display (`#zoom-input`) with `state.currentZoom`.
 
 ### `updateCSSZoom()`
-Applies the current zoom by setting the `--scale-factor` CSS custom property on the viewer (and the `zoom-in` class above 100 %), then emits the `zoom:changed` PDFHooks event (`{ zoom }`) so any plugin that needs a zoom-aware redraw can subscribe. The core calls no plugin function by name.
+Set `--scale-factor` on the viewer and enable `zoom-in` above 100%.
+Plugins that need to redraw can listen for `zoom:changed` with `{ zoom }`.
 
 ### `processZoomFromText(newZoom, mouseX?, mouseY?)`
 Constrains the zoom to `[minZoom, maxZoom]`, updates `state.currentZoom`, and applies. When mouse coordinates are provided (Ctrl+Wheel), preserves the document position under the cursor by adjusting scroll offsets.
@@ -26,6 +27,11 @@ Constrains the zoom to `[minZoom, maxZoom]`, updates `state.currentZoom`, and ap
 ### `renderThumbnails()`
 Builds the sidebar thumbnail strip (`#thumbnail-view`): one `.thumbnail-container` per page, holding a 180 px wide `<img>` of fixed height and a page number label. Clicking navigates to that page via `goToPage()`. The active page gets the `.active` class.
 
-The images start empty. An `IntersectionObserver` (root: the strip, 400 px margin) asks the document service for a thumbnail — `Doc.pageImageURL(n, { thumb: true })`, a 180 px downscale of the page raster — only when the thumbnail scrolls into view, so on a multi-thousand-page document only the thumbnails the user looks at are ever made. The fixed height, computed from `state.pageHeight / state.pageWidth`, keeps the strip's layout stable while they arrive.
+Leave images empty until they approach the visible strip.
+An `IntersectionObserver` watches the strip with a 400 px margin.
+It requests a 180 px thumbnail through `Doc.pageImageURL(n, { thumb: true })`.
+The ratio `state.pageHeight / state.pageWidth` determines the reserved
+height so the strip stays still while images load.
 
-Each call replaces the previous observer, and a URL that arrives after the user opened another document (`state.docHash` changed) is dropped.
+Replace the observer on each call. Discard late results if
+`state.docHash` has changed.

@@ -1,24 +1,6 @@
-// adjust-core.js — Affinity's adjustments of the page view, as numbers.
-//
-// The adjustments a scan is read with — Curves, Invert, Levels,
-// Brightness / Contrast, Threshold — computed the way Affinity's pixel
-// kernels compute them for an 8-bit RGB document (see
-// guide/plugins/image-adjust/README.md for what was recovered and from
-// where). Every one but Threshold is a point operation on each colour
-// channel, so it is a 256-entry table per channel; Threshold reads a pixel's
-// Rec. 601 intensity first, which makes it a "gray" stage. A stack of
-// adjustments (applied top to bottom, each at its opacity — Affinity's
-// adjustment layers) compiles into stages: runs of per-channel tables fused
-// into one, gray stages between them. image-adjust.js hands the stages to the
-// browser as an SVG filter (feComponentTransfer tables, feColorMatrix for the
-// intensity, feComposite for an opacity), and applyToSamples() applies the
-// very same stages to a raster here — what the tests hold the numbers to, and
-// what an export of the adjusted page uses.
-//
-// Values are 0…1; a curve is a list of control points [x, y] in 0…1 with
-// strictly increasing x. 8-bit results are rounded half up, as Affinity's
-// GPU kernels do (v + 0.5, truncated). No DOM: the node tests load
-// this very file (globalThis.AdjustCore).
+// Compute the display adjustments for 8-bit RGB pages. Keep the
+// calculations separate from the controls and the source document
+// so tests can check the colour values without a browser.
 (function () {
   const N = 256;
   const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);

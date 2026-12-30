@@ -1,21 +1,21 @@
-// kerning.mjs — the pairs of letters a digital page sets closer or wider than
-// their own widths (Ta, Av, Yo, a space before an A), and whether the line a bar
-// stands on does so. Chrome, LibreOffice and TeX kern, Word does not unless told
-// to; the PDF keeps the shifts between the letters, not the reason, and the font
-// it carries has often lost its table. So:
+// Check whether the letters beside a bar use kerning. Pairs such as
+// Ta, Av or a space followed by A can be closer together or farther
+// apart than their individual widths suggest. A PDF preserves the
+// positions but can lack the font's kerning table.
 //
-// - the table is the embedded font's own, or that of the site's face of the same
-//   name where its letters are as wide as the PDF says (fontKerning);
-// - whether it was used is read off the page (kerningAt): the bar's own line
-//   decides; where that shows no such pair, three other lines of the size that all
-//   say the same do; and where they do not, nobody knows: 'open'. A heading that
-//   is kerned says nothing of the body under it (Carbon's control: taken for an
-//   answer it lost 20 of 24 right texts). Whoever measures then takes a text both
-//   ways (text-width.js).
-//   Tried on 1,150 open lines of prose printed by Chrome and LibreOffice, the
-//   line's own pairs hidden: three lines agreeing are wrong on 3 and silent on 232
-//   (nearly all where only the headings are kerned; 2 % of the lines of a page set
-//   one way are open), the nearest telling line alone is wrong on 46.
+// fontKerning uses the embedded table when available. Otherwise it can
+// use a local face with the same name and matching letter widths.
+//
+// kerningAt checks the line containing the bar first. If no pair settles
+// the question, require three other lines of the same size to agree.
+// Otherwise return 'open' and let text-width.js try both possibilities.
+// Using a heading to predict body text lost 20 of 24 correct answers in
+// Carbon's control.
+//
+// In 1,150 lines printed by Chrome and LibreOffice, we hid the target
+// line's pairs. The three-line rule gave 3 wrong and 232 open results,
+// mostly where only headings used kerning. On uniformly set pages, 2%
+// remained open. Using only the nearest informative line gave 46 errors.
 //
 // By Astra (Gemini), task A3; reviewed against Carbon's controls. Font tables and
 // distances only, no text.

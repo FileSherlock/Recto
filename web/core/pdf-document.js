@@ -1,39 +1,23 @@
-// pdf-document.js — a PDF, described and rasterized with MuPDF (WebAssembly).
+// Expose PDF metadata, typography, raw structured text, image placement
+// and page rasters. Plugins interpret the data and build text spans.
+// pdf-worker.js and tests/documents.test.mjs use this DOM-free module.
 //
-// What the core knows about a PDF (held to the recorded reference outputs in
-// tests/golden/): page count, declared fonts, the suggested scale and body
-// size, each page's pixel space, and any single page's raster — the page's
-// own scan, turned upright, or a 96-dpi render when the page has none. Plus
-// the two primitives the text plugins build on: the RAW structured text of a
-// page and the placement of its scan. It runs NO analysis; turning structured
-// text into spans is a plugin's job.
+// Keep the original image samples. Rotate to upright orientation with
+// integer operations and composite transparency over white. Do not crop
+// or resample. Render pages without a scan at 96 dpi. Each page has its own
+// pixel space (scan placement or full page). Convert points by 96/72
+// as in geometry.js and keep font sizes in points.
 //
-// A page's pixel space is the rectangle its raster shows — the scan's
-// placement, or the whole page when it is rendered — at 96 DPI: 816 × 1056
-// for a US-Letter scan, 794 × 1123 for an A4 page, 1056 × 816 for a landscape
-// one. Points convert to it by 96/72 on every page (geometry.js).
+// Set the module before import so we can read Module.HEAPU8.
+//   const Module = {};
+//   globalThis.$libmupdf_wasm_Module = Module;
+//   const mupdf = await import('../vendor/mupdf/mupdf.js');
+//   const pdf = openPdf(mupdf, Module, bytes);
 //
-// An ES module with no DOM in it: pdf-worker.js imports it in the browser,
-// the node:test suites import it directly (tests/documents.test.mjs checks it
-// against tests/golden/). MuPDF comes in from outside:
-//
-//     const Module = {}; globalThis.$libmupdf_wasm_Module = Module;   // BEFORE the import
-//     const mupdf = await import('../vendor/mupdf/mupdf.js');
-//     const pdf = openPdf(mupdf, Module, bytes);
-//
-// Handing the Module object in is what makes the wasm heap readable
-// (Module.HEAPU8), which this file needs: mupdf.js 1.28 exposes neither a
-// font's ascender/descender nor a character's flags, so both are read from
-// MuPDF's structs (layouts checked at run time, see fontMetrics/checkCharLayout).
-//
-// Every MuPDF wrapper made here is destroy()ed here — left to the garbage
-// collector they hold hundreds of MB of wasm heap.
-//
-// Pixel exactness: a page raster is the embedded image's own samples (never
-// resampled, never cropped), turned upright by moving whole samples, its
-// transparency composited over white paper — exact integer arithmetic
-// throughout (the reference rasters depend on it).
-// Coordinates follow geometry.js: image px at 96 DPI, font sizes in points.
+// MuPDF.js 1.28 lacks accessors for ascender, descender and character
+// flags. Check the struct layouts at runtime (fontMetrics, checkCharLayout).
+// Call destroy() here for every MuPDF wrapper created here. Waiting for
+// garbage collection can retain hundreds of MB in WebAssembly memory.
 
 export const GEO = {
   IMAGE_DPI: 96,

@@ -29,7 +29,7 @@ function processZoomFromText(newZoom, mouseX = null, mouseY = null) {
   }
 }
 
-// No canvas re-render needed — the page is a static <img> that scales via CSS.
+// CSS scales the page image when zoom changes.
 
 // SVG-native drag and resize is handled entirely by drag-resize.js.
 
@@ -37,9 +37,9 @@ function processZoomFromText(newZoom, mouseX = null, mouseY = null) {
 function renderThumbnails() {
   els.thumbnailView.innerHTML = '';
 
-  // Fixed dimensions + lazy loading: on a multi-thousand-page document only
-  // the thumbnails scrolled into view are ever made (Doc.pageImageURL with
-  // { thumb: true } — a small downscale of the page raster).
+  // Reserve each thumbnail's space now. For large files, request the
+  // smaller raster with Doc.pageImageURL(n, { thumb: true }) only when the
+  // thumbnail comes into view.
   renderThumbnails.observer?.disconnect();
   const hash = state.docHash;
   const observer = renderThumbnails.observer = new IntersectionObserver(entries => {

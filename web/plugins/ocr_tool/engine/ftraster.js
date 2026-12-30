@@ -1,29 +1,14 @@
-// ftraster.js — the certified glyph rasterizer, as an engine module.
+// Rasterize glyphs in Node and the browser from the same font bytes.
+// The ftclone wrappers use this implementation of MuPDF 1.28's FreeType
+// 2.13 pipeline (smooth rasterizer, FT_INT64, FZ_BLEND over white).
+// Compare TrueType and CFF with fillText using npm run certify:ftclone.
 //
-// This is ftclone/{ftclone,ttf,cff}.mjs — the faithful port of the glyph
-// pipeline inside mupdf 1.28 (FreeType 2.13 smooth rasterizer, FT_INT64
-// build, FZ_BLEND over white), byte-certified 0-diff against mupdf fillText
-// for TrueType and CFF (`npm run certify:ftclone`) — moved here so the SAME
-// code runs in node and in a browser: it takes font BYTES, not paths, and
-// reads them through a small big-endian view instead of node's Buffer. The
-// ftclone/*.mjs files are now thin wrappers over this module, so the
-// certification certifies what the browser runs.
-//
-// On top of the rasterizer:
-//   loadFace(bytes)   any sfnt (TrueType glyf, or OpenType CFF) or a bare
-//                     .cff → a face with cmap, hmtx, outlines and the
-//                     decoration metrics (post underline, OS/2 strikeout)
-//   makeSet(face, o)  a glyph SET in the exact in-memory shape the reader
-//                     and render.js use (blindocr.js materializeSet), whose
-//                     records are rasterized ON DEMAND: set.ensure('text')
-//                     renders the four ¼-px x-phases of every character it
-//                     has not drawn yet. A set is therefore no longer limited
-//                     to the families, styles and sizes somebody generated in
-//                     advance — any face file, any size, regular to bold
-//                     italic, is drawn with mupdf's own bytes.
-//   rectCoverage(…)   an axis-aligned filled rectangle under mupdf's path
-//                     rasterizer (underline, strikethrough) — see the note at
-//                     the function; certified by ftclone/certify-rect.mjs.
+// loadFace(bytes) reads TrueType, OpenType CFF or bare CFF data.
+// It exposes character mappings, widths, outlines and decoration metrics.
+// makeSet(face, options) creates a set for the reader and render.js.
+// Call set.ensure(text) to draw missing characters at four x phases.
+// rectCoverage handles filled rectangles such as underlines. Check it
+// with ftclone/certify-rect.mjs.
 (function (root) {
   'use strict';
 

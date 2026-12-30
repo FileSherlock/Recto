@@ -1,6 +1,8 @@
 # WebGL Mask — `webgl-mask.js`
 
-`web/plugins/webgl_mask/webgl-mask.js` renders GPU-accelerated mask overlays over blacked-out page regions. The masks themselves are detected in the browser too — by the plugin's own worker (`mask-worker.js` running `mask-core.js`), from the very pixels the viewer shows.
+To trace a mask, start with the pixels the viewer displays. The plugin runs
+`mask-core.js` in `mask-worker.js` to locate black regions. `webgl-mask.js` then
+draws a tinted overlay on the GPU.
 
 | File (`web/plugins/webgl_mask/`) | Role |
 |------|------|

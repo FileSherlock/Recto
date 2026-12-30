@@ -1,6 +1,6 @@
-// web/plugins/text_tool/shaping.js against the recorded reference outputs:
-// every widths case and every font-metrics table is replayed and must come out
-// EQUAL — same HarfBuzz (14.4.0) on both sides, so equal to the last digit.
+// Replay every recorded width and font metrics case against
+// web/plugins/text_tool/shaping.js. Both runs use HarfBuzz 14.4.0, so require
+// exact equality.
 //
 //   node --test tests/*.test.mjs
 

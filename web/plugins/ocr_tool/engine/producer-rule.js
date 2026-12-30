@@ -1,47 +1,28 @@
-// producer-rule.js — how a page's producer arrived at its pens: two layers.
+// Infer how the producer placed letters before snapping each pen to
+// the quarter-pixel grid. See docs/LAWS.md §10.
 //
-// A certified line gives every glyph's pen, snapped to the ¼-px lattice. Laid
-// again from their text, the corpus's e-mail pages come back only when the
-// text is laid in two layers (measured 2026-12-19 over 1,341 pages tol0 reads
-// perfectly, ../recto-eval recreate.mjs: 92.5 % of their stretches as one run
-// with rounded pairs, 98.9 % this way; Arial 94 → 99.7 %):
-//   the LAYOUT is exact — the font's advances and kern pairs in font units,
-//       pairs with a space included;
-//   the PEN moves by the PDF's whole-number widths (1/1000 em), and is put
-//       back at the exact place at every kerned pair;
-//   a new RUN — a link (an address, a URL), the text after one, another face
-//       — is a box of its own: it starts where the run before it started
-//       plus that run's exact width, to 1/64 px. Nothing is rounded twice.
-// So the rounding of the widths adds up only between two such places — the
-// DRIFT, pen less exact, a few hundredths of a pixel. This is what a browser
-// printing to PDF does (layout in 1/64 px, a new text position wherever a
-// glyph does not stand where the widths put it); no producer is named in the
-// files, and the rule is held by the pages alone.
+// Track exact layout in font units separately from the PDF pen. The pen
+// advances in thousandths of an em. A kerned pair resets it to the exact
+// position. Start each new run at the previous origin plus its exact
+// width to 1/64 px. This limits accumulated drift to the interval between
+// resets. The positions support the model but cannot identify the software.
 //
-// The rules, each a superset of the one before:
-//   plain    whole-number widths, no kerning
-//   words    … with the kern pairs inside words, rounded, in one run
-//   rounded  … and the pairs with a space
-//   pairs    the two layers: the pen back at every kerned pair, another face
-//            a run of its own
-//   links    … and a link, and the text after it
-// and two for a producer whose pen is not rounded at all — a word processor
-// writing every glyph where its layout has it (the corpus's "linear" pages:
-// of 128 stretches on eight of them 66 come back under a rule above, 90 so):
-//   exact    the font's advances as they are, no kerning
-//   kerned   … with every kern pair
+// Models for rounded PDF widths
+//   plain     No kerning.
+//   words     Round kern pairs within words in one run.
+//   rounded   Include pairs with spaces.
+//   pairs     Reset at kerned pairs and start a run for each face change.
+//   links     Also start runs at links and immediately after them.
 //
-// A JUSTIFIED line has a space of its own: every space of the line is as wide
-// as every other (to a rounding far below what a page shows — a Word export
-// read from its content stream gives each space of a line the same whole
-// number of 1/600 in, and one more to some), and nothing else about the line
-// changes. So such a line comes back with one start AND one space
-// (spaceFit): 122 of those 128 stretches.
+// For unrounded positions, exact uses font advances and kerned also
+// applies all kern pairs. For justified lines, spaceFit solves for one
+// start and one common space width per line.
 //
-// DOM-free. Developed here like the rest of the engine and synced into Recto
-// (tools/sync-recto.mjs), whose page loads it; its tests are
-// test/producer-rule.test.mjs, and ../recto-eval (recreate.mjs, bars.mjs)
-// measures it on real pages through Recto's copy. See docs/LAWS.md §10.
+// On 1,341 pages the two-layer model reproduced 98.9% of stretches
+// versus 92.5% for one rounded run (Arial 99.7% versus 94%). Across
+// eight linear pages, rounded models matched 66 of 128 stretches,
+// unrounded models 90 and fitting spaces 122. See test/producer-rule.test.mjs
+// and recto-eval's recreate.mjs and bars.mjs. Sync from tol0 to Recto.
 (function (root) {
   'use strict';
 

@@ -1,13 +1,17 @@
 # Scale & Size Detection
 
-`Doc.open()` returns two auto-detected values that describe how the document's typography maps onto its page image. Both are computed by `web/core/pdf-document.js`, inside the MuPDF worker:
+Use `suggestedScale` to convert widths and `suggestedSize` to set the initial font
+size. The MuPDF worker computes them in separate passes in
+`web/core/pdf-document.js`.
 
 | Value | Computed by | Purpose |
 |-------|-------------|---------|
 | `suggestedScale` | `geometry()` — pass 1 of opening | Converts typographic advance widths (in pt) to image pixel widths, as a percentage |
 | `suggestedSize` | `typography()` — pass 2 of opening | Dominant body-text size found in the document (in pt); pre-populates the **Font size** field |
 
-They arrive at different moments. `suggestedScale` is part of the geometry the viewer needs to show page 1, so it is known when `Doc.open()`'s `early(info)` callback fires. `suggestedSize` needs the text of the leading pages and follows with the typography pass; the viewer hands it to plugins as `sizePt` in the `document:loaded` event.
+The `early(info)` callback of `Doc.open()` includes `suggestedScale` so the viewer
+can show the first page. The worker then samples text from the leading pages. Listen
+for `document:loaded` to receive `suggestedSize` as `sizePt`.
 
 ---
 

@@ -1,9 +1,5 @@
-// wordlist-de-fr.js — German, Swiss-German and French language pack.
-//
-// Ships words-de-fr.txt (automatically discovered via RECTO_ASSETS /
-// web/plugins/*/words*.txt by any word-list consumer such as redaction_refiner,
-// redaction_audit and recto-cli) and registers German, French and Swiss
-// administrative / academic abbreviations with RedactionRefiner when present.
+// Add German, Swiss German and French words through words-de-fr.txt.
+// Register abbreviations with the refiner when available.
 (function () {
   'use strict';
 

@@ -2,8 +2,8 @@
 
 ## Quick Start
 
-The same on Windows, Linux and macOS — the only requirement is Node.js 22 or newer. There
-is nothing to install: no package manager, no dependencies, no database.
+Use Node.js 22 or newer on Windows, Linux or macOS. The development server needs no
+package installation or database.
 
 ```bash
 # 1. Enter the project
@@ -27,51 +27,41 @@ The server listens on `127.0.0.1` only, so it is not reachable from other machin
 
 ## What the dev server does
 
-`tools/serve.mjs` serves plain files out of `web/`, plus three things a bare file server
-lacks:
+The server reads files from `web/` and rebuilds `index.html` on
+each request. Reload after adding or removing a plugin or changing
+a manifest or fragment. If the build fails, check the page or the
+terminal for the reason, such as a missing file.
 
-- **The build runs on every request for `index.html`.** A plugin folder dropped into or
-  taken out of `web/plugins/` shows on the next reload, and so does an edited fragment or
-  manifest. When the build fails — a manifest names a file that does not exist, say — the
-  page shows `build failed: …` with the reason, and the same line is printed in the
-  terminal.
-- **`.wasm` is served as `application/wasm`**, which streaming compilation needs.
-- **COOP/COEP headers** make the page cross-origin isolated. That is what exposes
-  `performance.measureUserAgentSpecificMemory()`, the way to measure the wasm heap and the
-  workers while developing. COEP is `credentialless`, so the page's cross-origin stylesheets
-  and scripts keep loading. `--no-isolate` drops both headers; the app works either way.
+| Setting | Effect |
+|---|---|
+| `Cache-Control: no-cache` | Reload to pick up changes to scripts and stylesheets. [Production caching](production-deployment.md#2-caching) uses hashes in the URLs. |
+| `application/wasm` for `.wasm` | Allows streaming compilation. |
+| COOP and COEP headers | Isolate the page so you can measure worker and WebAssembly memory with `performance.measureUserAgentSpecificMemory()`. COEP uses `credentialless`. Pass `--no-isolate` to test without these headers. |
 
-Every response carries `Cache-Control: no-cache`, so an edited script or stylesheet is
-picked up on reload without clearing anything. (In production the same files can be cached
-for a long time, because every URL carries a content hash — see
-[Production Deployment](production-deployment.md#2-caching).)
-
-Three development-only mounts map folders outside `web/` into the server, for checks and
-smoke tests in the browser: `/_dev/golden/` → `tests/golden/`, `/_dev/samples/` →
-`tests/samples/`, `/_dev/lab/` → `lab/` (a local folder, when present). They are not part
-of the site; nothing under `web/` refers to them.
+For local tests only, the server also maps `/_dev/golden/` to
+`tests/golden/`, `/_dev/samples/` to `tests/samples/` and `/_dev/lab/` to
+`lab/` when present. The deployed site uses none of these paths.
 
 ### A plugin developed in a repository of its own
 
-`--plugin <folder>` (repeatable) puts a plugin folder from elsewhere in place of
-`web/plugins/<name>/`, `<name>` being the one in its `plugin.json` (so `--plugin .` and a
-checkout folder named otherwise work too; `node_modules`, tests and tools lying in it are not served as
-modules and may import what they like): the build reads its manifest, fragments and file hashes from
-that folder (`build({ overlay: { name: folder } })`), and the server serves the folder at
-`plugins/<name>/`. Everything else is this site, so the page is exactly the one the plugin
-will run in once its folder is synced in. Nothing is written into `web/` — `index.html` and
-`generated/*` are answered from memory — so the server can run beside a plain one. Such a
-repository wraps this as its own dev server; the plugin's README under `guide/plugins/`
-says which plugins are developed that way. `tests/smoke/smoke.mjs --plugin <folder>` runs
-the smoke test the same way.
+Use `node tools/serve.mjs --plugin <folder>` to test an external plugin.
+Repeat `--plugin` for multiple folders. The name in `plugin.json`
+determines which plugin it replaces, so the folder can have a different
+name. Use `--plugin .` if the current folder contains the manifest.
+
+The build reads the external manifest, fragments and hashes via
+`build({ overlay: { name: folder } })`. The server makes that folder available
+at `plugins/<name>/` and keeps `index.html` and `generated/*` in memory.
+It leaves `web/` unchanged, so you can run the usual server on another
+port for comparison.
+
+Use `node tests/smoke/smoke.mjs --plugin <folder>` for the same setup
+in Chrome. Check the plugin's guide under `guide/plugins/` for its own
+development commands.
 
 ## The build
 
-```bash
-node tools/build.mjs
-```
-
-prints the plugins it found, in load order, and writes:
+Run `node tools/build.mjs` to list plugins in load order and write these files.
 
 | Output | Contents |
 |--------|----------|

@@ -1,4 +1,4 @@
-// vector-core.js — DOM-free redaction bar geometry over rendered page pixels.
+// Measure redaction rectangles from page pixels without using the DOM.
 //
 // Loaded before the viewer as a classic script and imported directly by node
 // tests; publishes globalThis.VectorRedactionsCore and touches no DOM.

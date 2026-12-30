@@ -1,6 +1,5 @@
-// ocr_tool's document-type.js: what kind of document is open, from its first
-// lines, what laid them, and the faces they are set in.
-// Skipped when the plugin is not installed.
+// Check how document-type.js uses the first lines, producer and typefaces to
+// classify the open document. Skip if the plugin is absent.
 //
 //   node --test tests/plugins/ocr_tool/document-type.test.mjs
 
