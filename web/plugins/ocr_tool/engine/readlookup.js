@@ -1,22 +1,8 @@
-// readlookup.js — a page read by the font lookup first, for the app.
-//
-//   1. THE LOOKUP. The page's fonts are looked up and the page is read with
-//      those only, at tolerance 0 (lookup.js). A page that lacks grays may be
-//      looked at a second time, through the map of the grays it has. Rows whose
-//      letters all touch show no font: they are read with the page's fonts.
-//   2. THE TOLERANT RUNGS, for what stays open. Faces of which the library holds
-//      another build are a level or two off (Calibri, Cambria, DejaVu): these
-//      rungs of blindocr.js read whole pages of them. On a page whose fonts were
-//      found a row with a □ or two gains nothing from them, and on a scan they
-//      cost minutes for nothing. So a few rows are asked first, of all sets, and
-//      the rest only if those read.
-//      The exact rungs are not asked: they hold the same sets the index holds,
-//      and the lookup itself asks all of a size for the last sign of a row.
-//   3. MERGE, row by row. A certified exact line always stays.
-//
-// EVERY LINE SAYS HOW IT WAS READ: `tol` (0, 1, 2), `quant` (through the page's
-// palette map), `union` (with a pool of sets). The page's `pass` is the weakest
-// of them and no line's certificate.
+// Start with exact font lookup. Retry unresolved rows at ±1 or ±2 gray levels because builds
+// of the same face can differ slightly. Sample first to avoid spending minutes on scans.
+// Keep certified exact lines. Check each line's tol, quant (palette map) and union (pooled
+// sets). The page pass combines the highest tolerance and any use of either option. It
+// cannot certify a line.
 (function (root) {
   'use strict';
 
@@ -25,52 +11,53 @@
   const Blind = node ? require('./blindocr.js') : root.BlindOCR;
   const Lookup = node ? require('./lookup.js') : root.OCRLookup;
 
-  const FEW_GRAYS = 200;                // a page of plain gray text shows more levels than this
-  const MAX_POOLS = 60;                 // pools of sets kept between pages; each is some MB
+  const FEW_GRAYS = 200;                // Plain gray text usually has more levels.
+  const MAX_POOLS = 60;                 // Limit cached pools because each takes several MB.
   const REST = [{ tol: 1 }, { tol: 2 }, { tol: 2, union: true }];
-  const POOR = 6;                       // a row is poor with a □ to six letters or more
-  const SAMPLE = 4;                     // so many poor rows are asked first
-  const SAMPLE_MS = 10000;              // …and have this long together
-  const READS = 12;                     // letters, less three for each □, that show a sample reads
+  const POOR = 6;                       // Poor means more than one unread item per six letters.
+  const SAMPLE = 4;                     // Initial number of poor rows to sample
+  const SAMPLE_MS = 10000;              // Shared sampling budget in milliseconds
+  const READS = 12;                     // Stop sampling early at this score.
   const LATE = new Error('the sample is over its time');
 
-  // ---- small words about lines ----
   const sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
   const lettersIn = lines => sum(lines, L => L.glyphs.length);
   const certified = L => !!L.set && L.clean;
-  // what is unread on a line: its □, and one for a row nobody read
+  // Count each failure plus one per unread nonfragment row. Skip wiped rows and unassigned
+  // ink without a set.
   const unread = L => Blind.unreadIn([L]);
   const unreadIn = Blind.unreadIn;
-  // a row of colour taken off, or of what the cleanup masked: no rung brings it back
+  // A font change cannot recover pixels removed during cleanup.
   const isLost = L => L.wiped || (L.unsaid && !L.set);
   const onBand = (L, [top, bot]) => L.top < bot && L.bot > top;
   const say = (L, tol, quant) => { L.tol = tol; L.quant = quant; L.union = !!L.set?.parts; };
 
   /**
-   * readPageAuto(page, library, opts) → { res, pass, report }
-   * page: as BlindOCR.whitenColored leaves it. library: OCRLibrary's { index, bundle, setOf, all, unions };
-   * a set is unpacked only when a read needs it.
-   * opts: { progress(pass, done, total): called before and within every read; what it throws ends the page (Stop),
-   *   carry: an object the caller keeps over one document: which sizes read its pages at a tolerance,
-   *   onPass(pass, { lines, objects }, ms, report), sampleMs: Infinity for an answer that no clock has a part in,
-   *   rest: other tolerant rungs, [] for none, sample: rows asked first, 0 to ask all at once }.
-   * res: { lines, objects, spaceAdv, spaceAdvBySet }, as BlindOCR.readPage gives it. report: the lookup's own.
+   * readPageAuto(page, library, opts) → { res, pass, report }. Use a page from
+   * BlindOCR.whitenColored and an OCRLibrary with index, bundle, setOf, all and unions. res
+   * contains lines, objects, spaceAdv and spaceAdvBySet. report comes from lookup.
+   *
+   * Throw in progress(pass, done, total) to stop. onPass(pass, { lines, objects }, ms,
+   * report) receives report only for lookup passes.
+   *
+   * Reuse carry within one document. Set sampleMs to Infinity for repeatable tests, sample
+   * to 0 to try all rows or rest to [] to disable tolerant passes.
    */
   async function readPageAuto(page, library, opts = {}) {
-    // (the colours of a page of more than 256 are its own too: gray and blue words are read through them)
+    // Keep original colours for gray and blue text even above 256 colours.
     const seen = page.rgb || !page.shown ? page : { ...page, rgb: page.shown };
     const exact = await readExact(seen, library, opts);
     exact.lines = await readTouching(seen, library, exact, opts);
     for (const L of exact.lines) if (L.tol == null) say(L, 0, !!exact.quant);
     const better = await readTolerant(seen, library, exact.lines, opts);
     const lines = better.size ? mergeSafely(seen, exact, better) : exact.lines;
-    for (const L of lines) if (L.tol == null) say(L, 0, !!exact.quant);      // (a row the account of all ink adds)
+    for (const L of lines) if (L.tol == null) say(L, 0, !!exact.quant);      // Include rows added by ink accounting.
     const pass = { tol: Math.max(0, ...lines.map(L => L.tol)), quant: lines.some(L => L.quant), union: lines.some(L => L.union), lookup: true };
-    // one font is read by several pools: its spaces are the font's, not the pool's
+    // Space advances belong to the font, which may appear in several pools.
     return { res: Blind.shape(lines, exact.objects, L => L.font), pass, report: exact.report };
   }
 
-  // -------------------------------------------------------- 1. the lookup ----
+  // Exact lookup
   async function readExact(page, library, opts) {
     if (library.unions.size >= MAX_POOLS) library.unions.clear();
     const look = async quant => {
@@ -79,17 +66,18 @@
       const t = Date.now();
       const { lines, objects, report } = await Lookup.readPage(library.index, page, {
         quant, sets: name => library.setOf(name), unions: library.unions, progress,
-        formFields: true });               // (a form's value a row or two off its label: EFTA00173953 p1)
+        formFields: true });               // Values may sit 1–2 rows off their labels (EFTA00173953 p1).
       opts.onPass?.(pass, { lines, objects }, Date.now() - t, report);
       return { lines, objects, report, quant };
     };
     const first = await look(page.rgbQuant ?? null);
     if (!maybeMapped(page, first)) return first;
-    // the map of the grays the page has: the one the app's pixel view rebuilds. Asked where it certifies more letters
+    // Keep the mapped retry only if it certifies more letters.
     const again = await look(Blind.quantMap(page)), sure = lines => lettersIn(lines.filter(certified));
     if (sure(again.lines) <= sure(first.lines)) return first;
-    // Row by row: a row keeps its first look where the second does not have every line it certified, whole. Taken for the page,
-    // the second look cost lines that only the first had, and made two certified lines, `T '` and `om s`, of one
+    // Keep the first reading of a band unless each certified line survives intact within 1
+    // px of its baseline. Replacing the whole page could split a word into two certified
+    // fragments.
     const bands = page._det.bands, over = (L, [top, bot]) => Math.min(L.bot, bot) - Math.max(L.top, top);
     const byBand = lines => { const of = bands.map(() => []); for (const L of lines) of[bands.reduce((a, b, i) => (over(L, b) > over(L, bands[a]) ? i : a), 0)].push(L); return of; };
     const has = (R, L) => R.some(M => certified(M) && Math.abs(M.baseline - L.baseline) <= 1 && L.glyphs.every(g => M.glyphs.some(q => q.ch === g.ch && q.pen === g.pen)));
@@ -102,11 +90,10 @@
     return { ...again, lines: accountAgain(page, lines, again.objects) };
   }
 
-  // Pages that show no colour to tell their map by, though one was used:
-  // - reduced to a few grays. A page of more than 256 colours was not: a photograph took 24 s here (EFTA00244556);
-  // - of nearly all grays, but without 127 and 128 between 126 and 129. The linear producer leaves them out, and
-  //   where its page was drawn upon and saved again a letter of another face has 129 for its 128 (Recto's startup
-  //   document, p2). The map moves those two grays only. blindocr.js (observedSets) knows such a page by the same gap.
+  // Retry unmapped pages with 3–199 levels or the linear producer's gap at 127 and 128
+  // between 126 and 129. A resaved glyph can have 129 instead of 128 (Recto startup, p2).
+  // Skip pages with more than 256 colours (page.shown holds their RGB). A photo took 24 s
+  // (EFTA00244556).
   function maybeMapped(page, { lines, report, quant }) {
     if (quant || page.shown || page.converted || !unreadIn(lines)) return false;
     return (report.levels > 2 && report.levels < FEW_GRAYS) || linearGap(page.gray);
@@ -114,10 +101,8 @@
 
   const linearGap = gray => !gray.includes(127) && !gray.includes(128) && gray.includes(126) && gray.includes(129);
 
-  /**
-   * Rows of touching letters: `AAAArwAA` in Times, a row of A's in base64. No glyph stands free there, so the lookup
-   * finds no font and does not read them. They are read, at tolerance 0, with the fonts of the page's certified lines.
-   */
+  /** Touching letters such as repeated base64 A's give no isolated sample. Retry at zero
+   * tolerance with fonts from certified lines. */
   async function readTouching(page, library, { lines, objects, quant }, opts) {
     const det = page._det, fonts = new Set(lines.filter(certified).flatMap(L => L.glyphs.map(g => g.src ?? L.font)));
     const rows = det.bands.filter(b => {
@@ -135,43 +120,44 @@
   }
 
   const progressOf = (opts, pass) => opts.progress && ((done, total) => opts.progress(pass, done, total));
-  // Before every read: a Stop is seen here, also where the read has too few rows to come to the engine's own pause
+  // Check Stop even on pages too short for the engine to pause.
   async function pause(progress, total) {
     if (progress) { progress(0, total); await new Promise(r => setTimeout(r, 0)); }
   }
 
-  // -------------------------------------------------- 2. the tolerant rungs ----
-  /** → Map(band → { lines, worth }): for each open row that a tolerant rung reads, its best reading */
+  // Tolerant passes
+  /** Return a Map from each improved band to { lines, worth }. */
   async function readTolerant(page, library, lines, opts) {
     const best = new Map(), rungs = opts.rest ?? REST, det = page._det;
     const rowsOf = band => lines.filter(L => !isLost(L) && onBand(L, band));
     const open = det.bands.filter(b => unreadIn(rowsOf(b)) > 0 && textLike(page, det.mask, b));
     const poor = open.filter(b => unreadIn(rowsOf(b)) * POOR > lettersIn(rowsOf(b)));
-    // Asked only where such rows are half as many as the lines read whole, or more: on other pages they brought nothing
+    // Retry only when poor rows number at least half the certified lines. Smaller groups
+    // showed no gain.
     if (!rungs.length || !poor.length || 2 * poor.length < lines.filter(certified).length) return best;
 
     const read = tolerantReader(page, library, opts);
     const sizes = opts.sample === 0 ? null : await sampleSizes(poor, library, read, opts);
-    if (sizes && !sizes.size) return best;               // the sample read nothing
+    if (sizes && !sizes.size) return best;               // No size qualified.
     let left = open;
     const ask = async (pass, sets) => {
       const got = await read(pass, left, sets);
       for (const b of left) keepBest(best, b, got.filter(L => onBand(L, b)));
-      // (a row without a □ but with ink left over is not done: ±2 certifies some that ±1 leaves so)
+      // A line without □ can still have unexplained ink at ±1 that resolves at ±2.
       left = left.filter(b => !best.has(b) || best.get(b).lines.some(L => unread(L) || (L.set && !L.clean)));
     };
     for (const pass of rungs) if (left.length) await ask(pass, sizes ? setsOf(library, sizes) : library.all());
-    // a heading or a stamp in another size: what is open still, once more, of all sets, if most of the page did read
+    // If at least half the open bands cleared, try all sizes for headings or stamps.
     if (sizes && left.length && 2 * left.length <= open.length) await ask(rungs[rungs.length - 1], library.all());
     return best;
   }
 
   function keepBest(best, band, lines) {
-    const worth = lettersIn(lines) - unreadIn(lines) + lines.filter(certified).length / 1000;      // (of two alike, the certified one)
+    const worth = lettersIn(lines) - unreadIn(lines) + lines.filter(certified).length / 1000;      // Prefer more certified lines on a tie.
     if (lines.some(L => L.set) && worth > (best.get(band)?.worth ?? 0)) best.set(band, { lines, worth });
   }
 
-  /** read(pass, bands, sets, halt): these rows of the page at a tolerance, each line saying so */
+  /** read(pass, bands, sets, halt) returns lines marked with the tolerance used. */
   function tolerantReader(page, library, opts) {
     return async (pass, bands, sets, halt) => {
       const progress = progressOf(opts, pass);
@@ -184,18 +170,19 @@
     };
   }
 
-  // the library's sets of these sizes, in its order, which decides ties; only they are unpacked
+  // Preserve library order to break ties. Unpack only matching sizes.
   const setsOf = (library, sizes) => [...library.bundle.dir].filter(([, d]) => sizes.has(d.sizePx)).map(([name]) => library.setOf(name));
 
   /**
-   * A few of the poor rows at ±2, of all sets → the sizes (Set) that read them; empty if the page does not read.
+   * Sample poor rows at ±2 gray levels, trying previous sizes first. Return the successful
+   * sizes as a Set.
    *
-   * One row after the other: a page that reads shows it after one or two. After two pages of a document that did not,
-   * one row is asked of each. A row reads if it has three letters to a □: a scan or another face gives a few letters
-   * among many. The sizes that read the document's pages before are asked first.
+   * Each unread item costs three letters. A row can lose at most six points. Stop early at
+   * 12 points, but accept any positive total with a qualifying size. A size qualifies on a
+   * positive row if a line has more than three letters per □.
    *
-   * On noise, a JPEG's or a scan's, a row takes 3 to 40 s, so the sample has a time limit. Time, and no count of work,
-   * because no certified line hangs on it.
+   * After two consecutive misses sample one row per page. A noisy row can take 3–40 s, so
+   * limit sampling time. Exact certificates do not depend on this choice.
    */
   async function sampleSizes(poor, library, read, opts) {
     const doc = opts.carry ? opts.carry.lookup ??= {} : {}, until = Date.now() + (opts.sampleMs ?? SAMPLE_MS);
@@ -217,14 +204,12 @@
     return reads ? good : new Set();
   }
 
-  // n of a list, evenly over its length
+  // Spread n samples across the list.
   const spread = (list, n) => (list.length <= n ? list : Array.from({ length: n }, (_, k) => list[Math.floor((k + 0.5) * list.length / n)]));
 
-  /**
-   * Does a row look like text? 6 to 60 px high, twice as wide as high, and a fifth of it paper, bars apart.
-   * Bold capitals leave a third to a half, a gray panel nothing: one such row kept a tolerant rung busy for
-   * minutes (EFTA00162963 p2; the head of a table, EFTA00173953 p9).
-   */
+  /** Look for text 6–60 px high with a horizontal span at least twice its height and at least
+   * 20% paper outside bars. Bold capitals leave roughly ⅓–½ paper. A solid gray panel took
+   * minutes to try (EFTA00162963 p2). */
   function textLike(page, mask, [top, bot]) {
     const { w, gray } = page, high = bot - top;
     if (high < 6 || high > 60) return false;
@@ -236,17 +221,16 @@
     return x1 - x0 >= 2 * high && 5 * paper >= (x1 - x0 + 1) * high - bar;
   }
 
-  // ------------------------------------------------------------- 3. merge ----
-  // two lines on one row that have a letter's width in common: the same ink
+  // Assume two lines reuse ink if their baselines differ by under 8 px and glyph advances
+  // overlap by more than 1 px.
   function sameInk(L, M) {
     if (Math.abs(L.baseline - M.baseline) >= 8) return false;
     return L.glyphs.some(g => M.glyphs.some(q => Math.min(g.pen + g.adv, q.pen + q.adv) - Math.max(g.pen, q.pen) > 1));
   }
 
-  /**
-   * The rows' tolerant lines take the place of their open ones. A certified line stays, and a tolerant line
-   * over its letters goes: it is the same ink. An exact line with a □ gives way only to as many letters and fewer □.
-   */
+  /** Keep certified lines and reject readings that repeat their ink. To replace open lines
+   * with a matched set, keep at least as many letters and reduce the unread count. A band
+   * with no matched open line needs only a new reading. */
   function merge(lines, best) {
     let out = [...lines];
     for (const [band, { lines: tolerant }] of best) {
@@ -262,16 +246,14 @@
     return out;
   }
 
-  /**
-   * merge, and the account of all ink over it. A tolerant reading that costs a certified exact line its certificate is not taken: it left
-   * ink out that the row's open lines had, and the account then puts that ink to the line beside it (two close columns).
-   */
+  /** Recheck all ink after merging. In close columns missing ink can invalidate a
+   * neighbouring certificate. Retry without replacements within 8 px of affected lines. */
   function mergeSafely(page, { lines, objects }, best) {
     const sure = lines.filter(certified), was = [...lines, ...[...best.values()].flatMap(b => b.lines)].map(L => [L, { ...L }]), left = new Map(best);
     while (left.size) {
       const out = accountAgain(page, merge(lines, left), objects), hurt = sure.filter(L => !L.clean);
       if (!hurt.length) return out;
-      // (the lines as they were, for the next try)
+      // Restore the original line fields before retrying.
       for (const [L, old] of was) { for (const k of Object.keys(L)) if (!(k in old)) delete L[k]; Object.assign(L, old); }
       const near = [...left.keys()].filter(([top, bot]) => hurt.some(L => L.top < bot + 8 && L.bot > top - 8));
       for (const b of near.length ? near : [...left.keys()]) left.delete(b);
@@ -279,16 +261,14 @@
     return lines;
   }
 
-  // a line at its place, from top to bottom: by its baseline, a row nobody read by its top
+  // Sort by baseline, using the row top when no font matched.
   function insert(lines, M) {
     const y = L => (L.set ? L.baseline : L.top), at = lines.findIndex(L => (L.set ? L.baseline : L.top) > y(M));
     lines.splice(at < 0 ? lines.length : at, 0, M);
   }
 
-  /**
-   * The rows of colour taken off and the account of all ink, asked again with the new lines. What the account had
-   * against an exact line stands: a tolerant letter beside it proves nothing for it.
-   */
+  /** Recheck removed colours and unexplained ink. A tolerant neighbour cannot clear an
+   * earlier objection to an exact line. */
   function accountAgain(page, lines, objects) {
     const doubts = lines.filter(L => L.tol === 0 && L.set && L.unsaid).map(L => ({ L, unsaid: L.unsaid, ink: L.unsaidInk }));
     const read = lines.filter(L => !L.wiped);
