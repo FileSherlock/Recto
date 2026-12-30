@@ -1,7 +1,5 @@
-// redaction_matching on the generated page: its panel and what api.js must (not) contain.
-// Skipped when the plugin is not installed.
-//
-//   node --test "tests/**/*.test.mjs"
+// Check the generated panel and script constraints when the plugin is installed.
+// Run node --test "tests/**/*.test.mjs".
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

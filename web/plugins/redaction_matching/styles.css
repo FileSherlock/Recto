@@ -1,10 +1,5 @@
-/* =========================================================
-   redaction_matching — the name-matching panel (#tools-sidebar)
-   =========================================================
-   Everything here is the panel's own (rm- classes, or under #tools-sidebar):
-   nothing styles the page around it. Recto's dark palette. The panel is as
-   wide as its user drags it (--rm-width); on a narrow screen it is a sheet
-   docked at the bottom, as tall as dragged (--rm-height). */
+/* Scope these styles to #tools-sidebar and rm- classes. Dragging changes
+   --rm-width on desktop or --rm-height on the bottom sheet. */
 
 #tools-sidebar {
   position: relative;

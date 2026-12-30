@@ -1,70 +1,41 @@
-/* redaction_matching — candidate names against redaction bars, by measured
-   width in the bar's own face.
+/* Compare candidate widths with existing redaction boxes. This script
+   controls the labels, filters, formats and Name matching panel.
+   See guide/plugins/redaction-matching/README.md for the matching rules.
 
-   Which names fit a bar, the reading each bar is labelled with, and the panel
-   that lists the selected bar's fits and holds its formats (the pill editor),
-   its filter and the name lists. What fits and why: guide/plugins/redaction-matching/README.md.
+   The core and panel markup are ready before the viewer loads. Check
+   other plugins at call time. Recto calls these global functions by name.
+   Keep their signatures and prefix new panel globals with rm.
 
-   A `scripts_before_viewer` entry: it runs after the core (state.js defines
-   `state` and `els`) and before pdf-viewer.js, with the panel's markup
-   already parsed — so at load it sees only the core and its own markup, and
-   every other plugin is reached at call time, behind a guard. No IIFE: its
-   top-level functions are globals, and Recto calls some of them by name
-   (createNewRedaction, calculateWidthsForRedaction, calculateAllWidths,
-   selectRedaction, updateAllMatchesView, renderCandidates,
-   syncNameSettingsUI): keep those names and signatures. Every other plugin's
-   globals share the page, hence the distinctive names (`rm…` for the panel). */
+   createNewRedaction, calculateWidthsForRedaction, calculateAllWidths,
+   selectRedaction, updateAllMatchesView, renderCandidates, syncNameSettingsUI */
 
-// ── The engine ──────────────────────────────────────────────
+// The engine
+// tools/build-engine.mjs compiles engine/ to engine.wasm. Rust owns the lists,
+// formats, fit rules, ranking and labels. This host manages the panel and asks other
+// plugins to measure text and check pixels.
 //
-// The matcher itself is Rust, compiled to WebAssembly: engine.wasm in this
-// folder, built from engine/ by tools/build-engine.mjs. It holds the name
-// lists and every rule — which names a format writes, whose edges a bar has,
-// what fits it, how the readings rank, what a bar is labelled with. This
-// script is its host: it owns the page (text_tool's boxes, the panel, the
-// measuring and the pixel tests, which are other plugins' and asynchronous)
-// and asks the engine by name, `rm('fit_range', …)`.
+// Send rm('fit_range', …) and other named requests as JSON to engine/src/abi.rs.
+// Include f, a, ppp and, when known, look and me. Refer to double arrays by [offset,
+// length]. The reply contains ok or err.
 //
-// The boxes are the host's objects, changed by every other plugin without a
-// word, so the engine keeps none of them. A question is about one bar, whose
-// view goes with it (rmBarView: what the matcher reads of a box, no more);
-// whatever else the answer needs — the other bars of its page, the letters on
-// its row, the document's bars — the engine *pulls* while it works (rmPull),
-// and only what it needs. So every answer is about the page as it is now.
-// Many questions asked in one go, with nothing between them that could change
-// the page, are one look at it (rmLook): what is pulled is pulled once.
+// Other plugins can change boxes without notice. Pass the current bar through
+// rmBarView. Let Rust request neighbours and text via rmPull. Share data only while
+// the page stays unchanged (rmLook).
 //
-// The wire: a request is JSON, `{ f, a, ppp, look, me }` (the look it belongs
-// to, and the bar's place on its page where that is known); beside it go the doubles that
-// would be too many to spell (a bar's widths, one per candidate name), which
-// the arguments name by [offset, length]. An answer is JSON. A number that
-// JSON cannot say crosses as 'NaN', 'Infinity', '-Infinity' or '-0' (rmNum /
-// rmNumOf): `JSON.stringify(NaN)` is null, and null is "not there".
-// engine/src/abi.rs is the other end.
-//
-// The engine is fetched like the lists (assetURL: its URL carries its hash)
-// and is there a moment after this script ran. Until then nothing is asked:
-// the panel is drawn and the lists' names are read once it is
-// (rmEngineReady), and what Recto calls before that waits for it or does what
-// needs no matcher (a bar is selected; a list's file is kept for the plugins
-// that read it). Should it fall over, a new one is started (rmEngineRestart).
+// Wait for rmEngineReady before matching. Selection and list downloads can proceed
+// while the engine loads. Restart after a trap.
 const rmEngine = { x: null, error: null, defs: null, module: null, restarts: 0, coming: null };
 const rmText = { enc: typeof TextEncoder === 'function' ? new TextEncoder() : null, dec: typeof TextDecoder === 'function' ? new TextDecoder() : null };
 
-// Half a surrogate pair in a string — a letter a PDF's font map names by one
-// half, a reader's letter cut out of a pair, a name pasted broken — is written
-// by JSON.stringify as an escape (\ud83d) that a reader of Unicode strings
-// refuses, and with it the whole question. It crosses as U+FFFD, which is what
-// every UTF-8 the page writes makes of it (TextEncoder): no letter, no digit,
-// no space, one unit long, as the half was. (`\\` first: a backslash the text
-// itself holds is not the start of such an escape.)
+// Replace escaped lone surrogates with U+FFFD before Rust parses JSON. One invalid
+// character would otherwise reject the request. Match escaped backslashes first to
+// preserve literal escape sequences.
 const rmWire = text => (text.includes('\\ud') || text.includes('\\uD')
   ? text.replace(/\\(?:\\|u[dD][89a-fA-F][0-9a-fA-F]{2})/g, m => (m.length === 2 ? m : '\\ufffd')) : text);
 
-/** Ask the engine. `nums`: the doubles beside the request, as one array or
- *  as the pieces of one (`rmPieces`). (An address is read with `>>> 0`: past 2 GiB the engine hands it over
- *  negative. And 0 is no address: the engine has no room left, and a new one
- *  is started.) */
+/** Send doubles in one array or via rmPieces. Read pointers with >>> 0 because
+ * addresses above 2 GiB arrive as negative integers. Zero means allocation failed.
+ * Never write there. */
 function rm(f, a, nums = null) {
   const x = rmEngine.x;
   if (!x) throw new Error(`[redaction_matching] the matching engine is not loaded${rmEngine.error ? ` (${rmEngine.error})` : ' yet'}`);
@@ -88,8 +59,8 @@ function rm(f, a, nums = null) {
   try {
     out = x.rm_call(req, written, at, n) >>> 0;
   } catch (e) {
-    // A trap: the engine says why if it can, and is then started afresh —
-    // a trap gives back neither the stack it stood on nor what it had taken.
+    // Read the panic message before replacing the instance. A trap leaks stack and
+    // memory.
     let why = '';
     try {
       const p = x.rm_panic() >>> 0, len = p ? new DataView(x.memory.buffer).getUint32(p, true) : 0;
@@ -99,12 +70,10 @@ function rm(f, a, nums = null) {
     rmEngineRestart();
     throw new Error(`[redaction_matching] ${f} failed in the engine: ${why || e.message}`);
   }
-  // What the page could not tell the engine while it worked: the answer is
-  // made of half a page, and is none. The question fails as it would have
-  // where the page is read directly — with the page's own error.
+  // Discard partial answers and rethrow the page error after Rust returns.
   const failed = rmPull.failed;
   rmPull.failed = null;
-  if (failed || !out) rmLookAgain();               // (nothing of a page that could not be read is kept for the next question)
+  if (failed || !out) rmLookAgain();               // Never reuse a partial page.
   if (!out || failed?.restart) {
     rmEngineRestart();
     throw failed?.error || new Error(`[redaction_matching] ${f}: the engine has no room left to answer`);
@@ -122,30 +91,26 @@ function rm(f, a, nums = null) {
   return answer.ok;
 }
 
-// A number for the wire, and back: what JSON cannot say goes as a word — no
-// number, the infinities, and the zero that is negative (JSON.stringify
-// writes it 0, and `(-0).toFixed(2)` is "-0.00").
+// Use strings for NaN, infinities and negative zero. JSON.stringify would turn them
+// into null or unsigned zero.
 const rmNum = v => (Number.isFinite(v) ? (v === 0 && 1 / v < 0 ? '-0' : v) : Number.isNaN(v) ? 'NaN' : v > 0 ? 'Infinity' : '-Infinity');
 const rmNumOf = v => (typeof v === 'string' ? Number(v) : v);
-// … of what a box holds: `undefined` where it holds nothing (left off the wire).
+// Omit absent box values from JSON.
 const rmOpt = v => (v == null ? undefined : rmNum(+v));
 
-/** Doubles to go beside a request: `d.f[i] = v` for a value, `d.miss(i)`
- *  where the host has none — a NaN no arithmetic makes (num::ABSENT_BITS), so
- *  the engine tells "not measured" from a width that is not a number. */
+/** Set d.f[i] for a measured value. Use d.miss(i) for a missing width. Its NaN bits
+ * (num::ABSENT_BITS) distinguish it from a measured NaN. */
 function rmDoubles(n) {
   const f = new Float64Array(n), u = new Uint32Array(f.buffer);
   return { f, miss(i) { u[2 * i] = 0x0a55; u[2 * i + 1] = 0x7ff80000; } };
 }
 
-/** Doubles that lie in several arrays, to go beside a request as one:
- *  `add(part)` → where it begins, as the arguments name it ([offset, length]). */
+/** Pack arrays together. add(part) returns [offset, length] in doubles. */
 function rmPieces() {
   const all = { length: 0, parts: [], add(part) { const at = [all.length, part.length]; all.parts.push([part, all.length]); all.length += part.length; return at; } };
   return all;
 }
-/** A double as it is from one array to another — by its bits where it is no
- *  number: a copy by value may lose which NaN it was, and "not there" is one. */
+/** Copy NaN bits exactly or a missing width can become an ordinary NaN. */
 function rmCopyDouble(from, i, to, j) {
   const v = from[i];
   if (v === v) { to[j] = v; return; }
@@ -162,9 +127,8 @@ const rmMissing = (f, i) => {
 
 const rmPxPerPt = () => ((typeof GEO !== 'undefined' && typeof GEO.docPxPerPt === 'function') ? GEO.docPxPerPt() : 96 / 72);
 
-// What text_tool's Letter case does to a name, as the engine names it: '' |
-// 'all' | 'first' | 'last' (utbApplyCase: anything truthy that is not "all" or
-// "first" capitalises the last word; without text_tool, all of it).
+// Match text_tool’s letter case. With utbApplyCase, unknown truthy modes uppercase
+// the last word. Without it, all truthy modes uppercase the whole name.
 const rmCaseOf = box => {
   const m = box?.uppercase;
   if (!m) return '';
@@ -172,13 +136,11 @@ const rmCaseOf = box => {
   return m === true || m === 'all' ? 'all' : m === 'first' ? 'first' : 'last';
 };
 
-// A page is told to the engine as a token; the host alone compares pages. The
-// tokens are a document's own, so that a bar's view can be kept as written
-// (rmBarJson): they are forgotten with the document, and where pages are named
-// without end.
+// Use stable page tokens so cached views survive between calls. Clear them on document
+// change and bound the cache.
 const rmPages = { of: new Map(), values: [], epoch: 0 };
 function rmPageToken(page) {
-  // (a page that is no number is no page twice: `page === page` is what the host compares)
+  // Give NaN a fresh token each time to preserve strict equality.
   if (page !== page) return rmPages.values.push(page) - 1;
   let k = rmPages.of.get(page);
   if (k === undefined) { k = rmPages.values.push(page) - 1; rmPages.of.set(page, k); }
@@ -189,20 +151,19 @@ function rmForgetPages() {
   rmBarsKept.clear();
 }
 
-/** What a bar's view is made of, read off the box. Nothing else of a bar
- *  reaches the engine, and the view is made of these alone (rmBarView) — so a
- *  bar that reads the same here is written the same. */
+/** List every input to rmBarView in order. A missing field could leave a stale cached
+ * view after an in-place edit. */
 function rmBarRaw(b) {
   const i = b.refineInfo, how = b.widthHow, ink = b.ink, l = i?.left, r = i?.right;
   return [b.id, b.page, b.x, b.y, b.w, b.h, b.sizePt, !!b.uppercase, b.tolerance, !!b.widthRule, how?.far, how?.lineLimit, !!b.widthFace, !!b.widthLoosePens, b.widthOpenSide,
     !!ink, ink?.x0, ink?.x1,
     !!i, !!i?.exact, i?.x, i?.w, i?.source, i?.tolerance, i?.slack, !!i?.margin?.left, !!i?.margin?.right, !!i?.blocked?.left, !!i?.blocked?.right,
     !!l, l?.kind, !!l?.partial, l?.space, !!r, r?.kind, !!r?.partial, r?.space,
-    // (a bar's names are counted only where the answer can turn on it)
+    // Check for measured names only when a width error can affect the grade.
     b.nameSettings?.field, !!b.widthError, !!b.widthError && !rmHasWidths(b)];
 }
 
-/** A bar as the engine reads it (host::Bar). `me`: the bar a question is about. */
+/** Build host::Bar. Set me for the bar being queried. */
 function rmBarView(b, me = false, raw = rmBarRaw(b)) {
   const [id, page, x, y, w, h, sizePt, upper, tolerance, rule, far, lineLimit, face, loose, open, ink, x0, x1,
     refined, exact, rx, rw, source, rtol, slack, ml, mr, bl, br, left, lkind, lpartial, lspace, right, rkind, rpartial, rspace, field, err, bare] = raw;
@@ -232,18 +193,15 @@ function rmBarView(b, me = false, raw = rmBarRaw(b)) {
   };
 }
 
-// A page's bars are pulled with nearly every look at one of them: on a page of
-// 300 bars, 300 views several times a bar in one pass. So a bar's view is
-// written once and kept while the bar reads the same (rmBarRaw, value for
-// value), and a list's bytes while each of its bars does. Which of them the
-// question is about goes beside the bytes, not in them.
+// Reuse serialized bars while all raw fields and the page epoch match. Keep the
+// current index separate so a different query can reuse the list bytes.
 const rmBarJsons = new WeakMap();      // bar → { raw, json, epoch }
 function rmBarJson(b) {
   const raw = rmBarRaw(b), kept = rmBarJsons.get(b);
   if (raw[1] !== raw[1]) return rmWire(JSON.stringify(rmBarView(b, false, raw)));      // (… and has a token of its own each time)
   if (kept && kept.epoch === rmPages.epoch) {
     let same = kept.raw.length === raw.length;
-    // (the same value — a zero by its sign too — or both no number)
+    // Compare like Object.is, including signed zeros and NaN.
     for (let k = 0; same && k < raw.length; k++) { const was = kept.raw[k], is = raw[k]; same = was === is ? was !== 0 || 1 / was === 1 / is : was !== was && is !== is; }
     if (same) return kept.json;
   }
@@ -252,7 +210,8 @@ function rmBarJson(b) {
   return json;
 }
 const rmBarsKept = new Map();          // what was pulled → { jsons, bytes }
-/** A list of bars as a pull's answer: its bytes, and the place of the bar the question is about (+ 1; 0: not among them). */
+/** Return the bar list bytes and a one-based index for the current bar, or zero if
+ * absent. */
 function rmBarsPulled(what, list, me) {
   const jsons = list.map(rmBarJson);
   let kept = rmBarsKept.get(what), same = !!kept && kept.jsons.length === jsons.length;
@@ -261,12 +220,9 @@ function rmBarsPulled(what, list, me) {
   return { bytes: kept.bytes, beside: me ? list.indexOf(me) + 1 : 0 };
 }
 
-/** Text boxes as a pull's answer (host::TextWire): a reader's lines or the
- *  PDF's own spans, each with its letters where `letters(box)` says so — their
- *  characters in the JSON, as one string where each is one UTF-16 unit (half a
- *  surrogate pair is told by itself), their places as doubles behind it, `x`
- *  and `w` a letter: a document's letters are a million, and spelling two
- *  numbers for each was most of the time a whole document took. */
+/** Pack OCR lines or embedded spans as host::TextWire. Include letters where
+ * letters(box) requests them. Combine single UTF-16 units when safe. Send x and w as
+ * trailing doubles to avoid formatting millions of coordinates. */
 function rmTextsPulled(boxes, letters, text = false) {
   const views = [], from = [];
   let n = 0;
@@ -300,17 +256,12 @@ function rmTextsPulled(boxes, letters, text = false) {
   return { bytes, beside: json.length };
 }
 
-// May two boxes share a row? Never narrower than the engine's own test
-// (link::same_row): the host hands over what could matter, the engine decides.
+// Include every possible row match. Rust applies the final link::same_row test.
 const rmMayShareRow = (a, b) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) >= Math.min(0, 0.5 * Math.min(a.h, b.h));
 const rmIsText = b => b.type === 'ocr' || b.type === 'embedded';
 
-/** A look at the page: the boxes the engine may ask for — `boxes` where the
- *  caller named some (linkFor, barLine), else text_tool's — grouped by page
- *  once, and what was asked about the bars in it. It is good for as long as
- *  nothing but this script runs and this script changes nothing a bar's view is
- *  made of (rmBarRaw): for one question, or for a run of them (rmLook). Under
- *  its number (`id`) the engine keeps what it pulled for it (abi.rs, "A look"). */
+/** Group the supplied boxes or text_tool’s boxes by page on demand. The engine caches
+ * data under this look’s id. Invalidate it if any rmBarRaw input changes. */
 let rmLooks = 0;
 function rmLookAt(boxes = null, { id = (rmLooks = (rmLooks + 1) % 0xffffffff) + 1, whole = false, pages = new Map() } = {}) {
   const all = typeof utbState !== 'undefined' ? utbState.boxes : [];
@@ -318,7 +269,7 @@ function rmLookAt(boxes = null, { id = (rmLooks = (rmLooks + 1) % 0xffffffff) + 
   const look = {
     id, whole, pages, boxes: boxes || all, all, byPage: null, bars: null,
     facts: new Map(), relations: new Map(), names: new Map(), labels: new Map(), drawn: [],
-    // the boxes of a page (by its token), and its bars, in the host's order
+    // Keep page boxes and bars in host order.
     page(token) {
       let p = id ? pages.get(token) : null;
       if (!p) {
@@ -333,7 +284,7 @@ function rmLookAt(boxes = null, { id = (rmLooks = (rmLooks + 1) % 0xffffffff) + 
       }
       return p;
     },
-    // a bar's place among the bars of its page, where the page was looked at already (else the engine asks for the page, and is told then)
+    // Return the bar index only if the page has already been read.
     placeOf(box) {
       const p = pages.get(rmPages.of.get(box.page));
       if (!p) return undefined;
@@ -348,11 +299,9 @@ function rmLookAt(boxes = null, { id = (rmLooks = (rmLooks + 1) % 0xffffffff) + 
   return look;
 }
 let rmOpen = null;                    // the look a run of questions shares (rmLook)
-/** Ask a run of questions about the page as it stands: `fn` runs at once and
- *  calls nothing but this script. What it draws (rmDraw) is drawn when the run
- *  is over — another plugin's function may change a box. `whole`: the run is
- *  about the bars of the whole document, so that what can be asked of a page or
- *  of all of them at once is. A run inside a run is part of it. */
+/** Run fn synchronously. Never await or call another plugin that might edit a box.
+ * Defer drawing with rmDraw. Nested calls share the batch. Set whole to group requests
+ * by page or document. */
 function rmLook(fn, whole = false) {
   if (rmOpen) { rmOpen.whole ||= whole; return fn(); }
   const drawn = [];
@@ -363,9 +312,8 @@ function rmLook(fn, whole = false) {
     if (typeof renderBox === 'function') for (const box of drawn) renderBox(box);
   }
 }
-/** Something a bar's view is made of is another now: the run goes on with a new
- *  look. (Which boxes there are and on which pages they stand this script does
- *  not change: that need not be gone through again.) */
+/** Start a fresh look after changing a view. This script leaves page membership
+ * unchanged, so reuse the grouping. */
 function rmLookAgain() {
   if (!rmOpen) return;
   const { whole, drawn, pages } = rmOpen;
@@ -377,9 +325,8 @@ function rmDraw(box) {
   if (rmOpen) rmOpen.drawn.push(box);
   else if (typeof renderBox === 'function') renderBox(box);
 }
-/** The box with an id, as `utbState.getBox` finds it — by looking first where it
- *  was found the last time: a document has a box for every line of text, and
- *  each bar is looked for several times while it is measured. */
+/** Check the last known position first. Scanning all text boxes for each lookup is
+ * expensive on long documents. */
 const rmWhere = new Map();             // id → its place in utbState.boxes
 function rmBox(id) {
   if (typeof utbState === 'undefined') return null;
@@ -390,16 +337,13 @@ function rmBox(id) {
   return box;
 }
 
-// The bar the question being asked is about, and the look it is asked in. (A
-// question that is about no page belongs to none: nothing is kept for it.)
+// Use look ID zero for calls without a page so Rust skips caching.
 let rmCtx = { box: null, look: rmLookAt(null, { id: 0 }) };
-// … and the last question about a bar: an answer names another bar by its
-// place among the bars of that page (rmBarOf).
+// Resolve references against the last query’s page order.
 let rmAsked = rmCtx;
 const rmBarOf = (box, ref) => (ref ? rmAsked.look.page(rmPageToken(box.page)).bars[ref.i] ?? null : null);
 
-/** Ask the engine about a bar: its view goes with the question, and the page
- *  it stands on answers what the engine pulls. */
+/** Send the current bar’s view and answer requests from its page. */
 function rmAsk(f, box, a = null, { boxes = null, nums = null } = {}) {
   const was = rmCtx;
   rmCtx = rmAsked = { box, look: boxes ? rmLookAt(boxes) : rmOpen || rmLookAt() };
@@ -410,7 +354,7 @@ function rmAsk(f, box, a = null, { boxes = null, nums = null } = {}) {
   }
 }
 
-// What the engine pulls (abi.rs: PULL_…), answered from the page as it is.
+// Answer the PULL_* requests in abi.rs.
 const RM_PULL = { PAGE_BARS: 1, ALL_BARS: 2, PADS: 3, ROW_TEXTS: 4, PAGE_KINDS: 5, DOC_TEXTS: 6, PAGE_TEXTS: 7 };
 const RM_PAD = { NUMS: 10, INK: 1, RI: 2, EXACT: 4, OPEN: 8, LEFT: 16, LEFT_COLUMN: 32, RIGHT: 64 };
 function rmPulled(kind, a, b) {
@@ -421,8 +365,7 @@ function rmPulled(kind, a, b) {
     case RM_PULL.ALL_BARS:
       return rmBarsPulled('all', bars(), null);
     case RM_PULL.PADS: {
-      // the document's bars as the padding census reads them (host::PadRow), ten
-      // doubles a bar — those it could count: a refiner is sure of both edges and the black is known
+      // Send ten doubles per bar for the padding count (host::PadRow).
       const list = bars().filter(x => x.ink && x.refineInfo?.exact), d = rmDoubles(list.length * RM_PAD.NUMS), { f } = d;
       const num = (j, v) => { if (typeof v === 'number') f[j] = v; else if (v == null) d.miss(j); else f[j] = +v; };
       let o = 0;
@@ -438,14 +381,14 @@ function rmPulled(kind, a, b) {
       return new Uint8Array(d.f.buffer);
     }
     case RM_PULL.ROW_TEXTS: {
-      // the text boxes that may stand on a bar's row: bar `b` of page `a`, or (−1) the bar asked about
+      // Find text near bar b on page a. An index of -1 means the current bar.
       const page = look.page(a), bar = b < 0 ? box : page.bars[b];
       return rmTextsPulled(bar ? page.boxes.filter(t => rmIsText(t) && rmMayShareRow(t, bar)) : [], () => true);
     }
     case RM_PULL.PAGE_KINDS:
       return rmPageKinds(a);
     case RM_PULL.DOC_TEXTS: {
-      // every box that shows text, with its letters where a bar of its page may share its row
+      // Include letters only where a bar could share the row.
       const all = typeof utbState !== 'undefined' ? utbState.boxes : [], byPage = new Map();
       for (const x of all) if (x.type === 'redaction') { if (!byPage.has(x.page)) byPage.set(x.page, []); byPage.get(x.page).push(x); }
       return rmTextsPulled(all.filter(t => rmIsText(t) && t.text), t => !!byPage.get(t.page)?.some(x => rmMayShareRow(t, x)), true);
@@ -458,22 +401,17 @@ function rmPulled(kind, a, b) {
   }
   return null;
 }
-// Which kinds of text a page has (host::PageKinds), by its token.
+// Report text sources by page token (host::PageKinds).
 function rmPageKinds(token) {
   const { look } = rmCtx, page = rmPages.values[token];
   let embedded = false, ocr = false;
   for (const x of look.boxes === look.all ? look.page(token).boxes : look.all) if (x.page === page) { if (x.type === 'embedded') embedded = true; else if (x.type === 'ocr') ocr = true; }
   return { embedded, ocr };
 }
-/** The import the engine calls: the answer written into its memory as
- *  [len: u32][beside: u32][bytes] — JSON, or the census's doubles, or both
- *  (rmTextsPulled); beside a list of bars, the place of the one the question is
- *  about (+ 1) — or 0.
- *  Where the page cannot be read (a box that throws when it is looked at) or
- *  the engine has no room for the answer, the engine is told "nothing" and
- *  works on — and the question that made it ask fails when it returns
- *  (rmPull.failed, read by rm): "nothing there" and "could not look" are not
- *  the same, and a pin must not be dropped for the second. */
+/** Write [length: u32][beside: u32][payload] in engine memory. For bars, beside is a
+ * one-based index or zero. For text, it is the JSON byte length before the doubles. On
+ * read or allocation failure, save the error in rmPull.failed and return zero. Let rm
+ * fail the call after Rust returns so an incomplete page cannot clear a pin. */
 function rmPull(kind, a, b) {
   const x = rmEngine.x;
   let bytes, beside = 0;
@@ -501,11 +439,8 @@ function rmPull(kind, a, b) {
 }
 rmPull.failed = null;
 
-/** After a trap: a new engine from the module the first was made of — its
- *  memory and stack its own, nothing of the fallen one's left in it. What the
- *  engine held is the lists, and those are sent again when next asked for
- *  (rmLists). Where a browser will not start one at once, the fallen engine
- *  goes on as far as it can (rm_reset). */
+/** Replace the instance after a trap to recover its stack and memory. Send lists again
+ * on demand. */
 function rmEngineRestart() {
   const fallen = rmEngine.x;
   rmEngine.restarts++;
@@ -514,9 +449,8 @@ function rmEngineRestart() {
     rmListsSent.clear();
     rmListsEpoch++;
   } catch (e) {
-    // (a browser may refuse to start one at once on the main thread: the fallen
-    // engine goes on, the call it stood in forgotten, until one started in the
-    // browser's own time takes its place — every fall costs it stack it never gets back)
+    // Some browsers block synchronous startup. Reset the old instance while its
+    // replacement loads. Reset alone cannot recover lost stack space.
     console.warn('[redaction_matching] the engine could not be started again at once', e);
     try { fallen.rm_reset(); } catch { /* nothing to forget */ }
     rmEngine.coming ||= WebAssembly.instantiate(rmEngine.module, RM_IMPORTS).then(instance => {
@@ -527,8 +461,8 @@ function rmEngineRestart() {
   }
 }
 
-/** The engine, fetched and started: resolves true once it answers — false,
- *  with the reason said on the page, if it cannot be had. */
+/** Resolve rmEngineReady to true after loading defaults. Report startup errors on the
+ * page and resolve to false. */
 const RM_IMPORTS = { rm: { pull: rmPull } };
 const rmEngineReady = (async () => {
   const file = 'engine.wasm';
@@ -556,51 +490,33 @@ const rmEngineReady = (async () => {
   }
 })();
 
-// ── Name lists ──────────────────────────────────────────────
+// Name lists apply to the whole document. Add a JSON file here and
+// register it below. The on flag selects the initial lists. assetURL
+// includes the file hash. Users can also type or paste names.
 //
-// A shipped list is a JSON file in this folder, fetched through assetURL (its
-// URL carries the file's hash). It holds entries { first: [...], middle,
-// last: [...], prefix, suffix, nickname, gender, email: [...], note, links }
-// — names.json's shape: a person's first spelling is their own, the others
-// are aliases; `middle` is a middle name or initial, `gender` 'f' or 'm',
-// `email` their addresses, `links` where the entry was read and where to read
-// more (nameEntryLinks), each null or empty where the list does not know it
-// — or plain strings, which every format writes as they stand (an e-mail
-// address). Adding a list is a file and a line here; `on` is whether bars
-// are matched against it from the start. The lists are the whole document's;
-// Your names are typed or pasted.
+// Objects follow names.json. The first spelling is primary, the rest
+// are aliases. Fields may be empty. Keep plain strings unchanged in
+// every format, for example when a list contains email addresses.
 const NAME_LISTS = [
   { id: 'people',     label: 'People',     file: 'names.json',               on: true },
   { id: 'businesses', label: 'Businesses', file: 'contacts-businesses.json', on: false },
 ];
 const YOUR_NAMES = 'yours';
 
-// ── Formats ─────────────────────────────────────────────────
+// Format tokens control spelling and case. {Last} keeps the original,
+// {LAST} uses capitals and {F} gives the first initial. Skip a missing
+// first or last name with its separator. Never emit a lone initial for
+// a single name. Any other part
+// that the entry lacks suppresses the variant.
 //
-// How a bar writes a name: a pattern of the name's parts and the characters
-// between them — `{First} {Last}`, `{LAST}, {First}`, `{F}. {Last}`,
-// `{first}.{last}`. A part is written the way it comes out: {LAST} in
-// capitals, {last} in lowercase, {Last} as the list spells it; {F}, {M} and
-// {L} are the initials. A part only some entries have — {Middle}, {Title},
-// {Suffix}, {Nick}, an e-mail address, {Mr} for a man or {Ms} for a woman —
-// writes nothing for an entry without it, and so neither does the format. A
-// missing first or last name drops out with the characters before it, so an
-// entry with one name — a business, "Abby" — reads the same under every
-// format (though never as a lone initial).
-//
-// Two signs make one pattern several: [ … ] is optional — names are made
-// with it and without it, `{First}[ {M}.] {Last}` — and {A|B} is either part,
-// each with text of its own: `{First|F.} {Last}`, `{Mr|Ms}. {Last}`. A \
-// writes the sign after it as it stands. A bar can have several formats on;
-// its names are all of theirs. Each bar has its own; with no bar selected the
-// panel edits the formats a new bar starts with.
+// Expand [ … ] with and without its contents. Try each alternative
+// in {First|F.}. A backslash escapes the next character. Combine the
+// outputs of all enabled formats for this bar.
 
-// Every part — the word it is written with (in braces, in any case), how the
-// editor offers it, whether only some entries have it — is the engine's to say
-// (pattern.rs, PART_DEFS): field → { word, label, kind, own, from }, in the
-// order the editor lists them. Filled when the engine is there.
+// Load field definitions from pattern.rs in editor order. Each gives the token, label,
+// kind and availability.
 let NAME_PART_DEFS = {};
-// (the engine's own default: the state below needs it before the engine is there)
+// Match the Rust default while the engine loads.
 const DEFAULT_NAME_FORMAT = '{First} {Last}';
 const NAME_FORMAT_PRESETS = [
   '{First} {Last}', '{Last} {First}', '{Last}, {First}', '{LAST}, {First}', '{First} {LAST}',
@@ -682,21 +598,15 @@ function _median(nums) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-// ── Formats: patterns ───────────────────────────────────────
-// A pattern is read into a tree — text, parts with their choices, optional
-// groups — and the tree is spelt out into its variants: plain runs of parts
-// and the text between them, each of which writes one name per spelling.
-// `{First}[ {M}.] {Last}` is `{First} {Last}` and `{First} {M}. {Last}`.
-// The editor's pills are the tree, and patternOfNameTree writes it back. The
-// reading, the spelling out and every edit are the engine's (pattern.rs).
+// Formats
+// pattern.rs builds the tree for the pill editor and expands it into variants. For
+// example, {First}[ {M}.] {Last} works with or without a middle initial. Use
+// patternOfNameTree to serialize the tree.
 
 const _namePatterns = new Map();
-/** A pattern read: { tree, variants: [{ parts: [{ field, kase }], lits }] },
- *  with { error } in words when it writes nothing — and no tree when it
- *  cannot be read at all, or nests its groups deeper than a tree is kept
- *  (pattern.rs, NAME_TREE_MAX_DEPTH: 60). A node of the tree is { t: 'text', s } | { t:
- *  'part', alts: [{ pre, word, post, field, kase }] } | { t: 'opt', body }.
- *  Kept: the tree is shared, so an edit works on a copy. */
+/** Return tree, variants (parts and literals) and any error. Text, part and optional
+ * nodes form the tree. Syntax errors or nesting beyond 60 levels can leave it absent.
+ * Edit a copy because the cache shares the tree. */
 function parseNamePattern(pattern) {
   const src = String(pattern ?? '');
   let parsed = _namePatterns.get(src);
@@ -731,12 +641,10 @@ function nameFormatLabel(pattern) {
   return label;
 }
 
-// ── Formats: editing the tree ───────────────────────────────
-// What the pills do to a format, on a copy of its tree. A path is a list of
-// indices: [2, 1] is the second node of the group that is the third. Each
-// edit is the engine's (pattern.rs); what it makes of the tree is put back
-// into the very array the pills hold, and the panel writes that back as the
-// pattern (patternOfNameTree).
+// Pill edits
+// Paths use zero-based indices. [2, 1] selects the second child of the third node.
+// Edit a copy in Rust, then update the editor’s existing array in place so references
+// stay valid.
 
 /** The node at a path and the run that holds it — { seq, i, node } — or null. */
 function nameTreeAt(tree, path) {
@@ -749,7 +657,7 @@ function nameTreeAt(tree, path) {
   return seq[i] ? { seq, i, node: seq[i] } : null;
 }
 
-// An edited run, put into the array it was read from.
+// Replace the contents of the original array.
 const rmInto = (seq, now) => { seq.splice(0, seq.length, ...now); };
 
 /** One choice of a part: its word written for a field in a case. */
@@ -823,16 +731,10 @@ function nameTreeAdd(tree, key, at = null) {
   return r.path;
 }
 
-// ── Name settings: one set per bar ──────────────────────────
-// A bar's settings (box.nameSettings) — its formats, whether every spelling
-// counts, and its filter — start as a copy of the template
-// (state.nameSettings), which the panel edits while no bar is selected.
-//
-// What stands beside a bar says what it hides: between < and > stands an
-// address, in quotes a display name, after "Mr." a last name. So a bar whose
-// place is known starts with the formats of that place (settings.field, see
-// barField) instead of the template's — until somebody sets a format, on that
-// bar or on the template: from then on formats are as set (settings.own).
+// Copy state.nameSettings into each bar. With no selection, the panel
+// edits the template. Use context (settings.field) to choose formats
+// until the user overrides them (settings.own) on the bar or template.
+// For example, angle brackets often surround an address.
 
 function defaultNameSettings() {
   return {
@@ -876,13 +778,10 @@ function ensureBoxNameSettings(box) {
   return completeNameSettings(box.nameSettings);
 }
 
-// ── The place a bar stands in ───────────────────────────────
-// What stands beside a bar says what it hides: between < and > an address, in
-// quotes a display name, after "Mr." a last name. The formats of each place
-// are the engine's table (place.rs, NAME_FIELDS — counted on the open text of
-// 15,000 documents): key → { label, why, on, off }, filled when the engine is
-// there. The engine reads the line too, and what the whole document says; the
-// host hands it the rows it asks for.
+// Formats from the bar’s context
+// place.rs reads visible text and document conventions. For example, angle brackets
+// suggest an address. Load NAME_FIELDS from the engine as { label, why, on, off } by
+// key.
 let NAME_FIELDS = {};
 
 /** What the bar's line shows before and after it, another bar as ■. Read from
@@ -898,28 +797,21 @@ function barField({ before, after }) {
   return rm('bar_field', { before, after });
 }
 
-/** Does the document write people by their last name alone, as a filing or a
- *  report does? And does it write last names in capitals after a first name
- *  that is not ("Jeffrey EPSTEIN")? → { alone, capitals } (place.rs,
- *  read_surnames).
- *  The text is read again only when something the answer comes from is another: a
- *  list, a line or where it stands, or any bar, since moving one changes which
- *  letters show — and then the pages where it is. (Every bar measured on its own
- *  asks, and a reader that learned something about a page has each of its bars
- *  measured so: reading a report of 340 pages took 0.1 s each time.) Each page is
- *  told to the engine with a number for the state it is in, a new one whenever it
- *  reads differently, and the engine keeps what it made of a page by it. */
+/** Return { alone, capitals } for standalone surnames and uppercase surnames after
+ * mixed-case given names. Recount after list changes or edits to text, geometry or
+ * bars. Moving a bar changes which letters are visible. Keep the version check in sync
+ * with place::tally. */
 let _surnames = { lists: null, pages: new Map(), says: null };
 let rmStates = 0;
 function surnameHabit() {
   const lists = state.nameLists.map(l => (l.on ? l.entries : null)), was = _surnames;
-  // (until the question is answered nothing is held: one that fails is asked again, of every page)
+  // Cache only successful results. Retry all pages after a failure.
   _surnames = { lists: null, pages: new Map(), says: null };
   const whole = was.lists?.length === lists.length && lists.every((l, i) => l === was.lists[i]);
   const pages = whole ? was.pages : new Map();
   for (const p of pages.values()) { p.k = 0; p.shows = false; p.changed = false; }
   let nowhere = false;
-  // (what a page reads as, value for value, over what it read as before)
+  // Compare each input with the previous page state.
   const tell = (p, v) => { if (p.k >= p.from.length || p.from[p.k] !== v) { p.from[p.k] = v; p.changed = true; } p.k++; };
   for (const b of utbState.boxes) {
     const bar = b.type === 'redaction';
@@ -930,7 +822,7 @@ function surnameHabit() {
     tell(p, b.type); tell(p, b.x); tell(p, b.y); tell(p, b.w); tell(p, b.h);
     if (!bar) { p.shows = true; tell(p, b.text); tell(p, b.baseCharPositions); }
   }
-  // (a box of a page that is no number is on no page twice: the document is read whole, and nothing kept)
+  // A NaN page has no stable identity. Recount the document without caching.
   if (nowhere) return readSurnames();
   let same = whole && !!was.says;
   for (const [page, p] of pages) {
@@ -942,28 +834,25 @@ function surnameHabit() {
   _surnames = { lists, pages, says };
   return says;
 }
-/** … of the whole document, or a page at a time: `pages` with the number of its state each. */
+/** Read all pages or pass each page with its state number. */
 function readSurnames(pages = null) {
   const { lists } = rmLists();
   return rmLook(() => rmAsk('read_surnames', null, pages ? { lists, pages: pages.map(([page, n]) => [rmPageToken(page), n]) } : { lists }), true);
 }
 
-/** The other bar that hides this bar's text once more — "a@b.org" <a@b.org>
- *  is how a mailer writes an address without a name — or null. Only a text
- *  that fits both fits either. */
+/** Look for the same email address twice, once in quotes and once in angle brackets. */
 function twinBar(box) {
   return rmOpen ? rmRelations(box).twin : rmBarOf(box, rmAsk('twin_bar', box));
 }
 
-/** Are the document's bars too narrow for a first and a last name? Counted on
- *  its independent bars in running text. */
+/** Count narrow independent bars in running text to decide whether to try short
+ * formats. */
 function narrowHabit() {
   return rmAsk('narrow_habit', null);
 }
 
-/** Give a bar the formats of its place, unless somebody set some. Asked before
- *  every measurement: a line may be read long after its bar was found. `pass`
- *  keeps what the whole document says for one pass over its bars. */
+/** Infer formats before each measurement unless the user chose them. Text may arrive
+ * after detection. Reuse document counts within this pass. */
 function settleField(box, pass = {}) {
   const s = ensureBoxNameSettings(box);
   if (s.own || typeof utbState === 'undefined') return false;
@@ -972,16 +861,15 @@ function settleField(box, pass = {}) {
   const { alone, capitals } = pass.surnames ??= surnameHabit();
   const template = nameFormatCopy(completeNameSettings(state.nameSettings)).formats;
   const r = rmAsk('settle_field', box, {
-    // (a place that is no string is no place, and not `null` either: `field === s.field` was never true of it)
+    // A nonstring field must never equal a recognized field or null.
     s: { field: typeof s.field === 'string' ? s.field : null, unset: s.field !== null && typeof s.field !== 'string', capitals: !!s.capitals, own: !!s.own },
     alone, capitals, narrow: pass.narrow ?? null,
     template: template.map(f => ({ id: f.id == null ? undefined : String(f.id), pattern: String(f.pattern ?? ''), on: !!f.on })),
   });
   if (r.narrow != null) pass.narrow = r.narrow;
   if (!r.changed) return false;
-  // A place's formats are the engine's. Where the place has none they are the
-  // template's: the copies of its own objects, whatever they hold, with the
-  // pattern the engine wrote where the document writes last names in capitals.
+  // Use the engine’s formats or copy the template when the field has none. Apply the
+  // document’s surname case to the copied patterns.
   s.formats = r.field != null && Object.hasOwn(NAME_FIELDS, r.field) ? r.formats.map(f => ({ id: f.id, pattern: f.pattern, on: f.on }))
     : template.map((f, k) => (r.capitals ? Object.assign(f, { pattern: r.formats[k].pattern }) : f));
   s.field = r.field ?? null;
@@ -1039,12 +927,9 @@ function matchesGenderFilter(e, settings) {
   return rm('gender_filter', { gender: e?.gender == null ? null : String(e.gender), g: g ? [!!g.f, !!g.m, !!g.x] : null });
 }
 
-// ── Name lists: entries ─────────────────────────────────────
-// What a list's entry is to the matcher, and what it says of its person, are
-// the engine's (entry.rs). An entry here is what the engine made of the
-// file's: { first: [...], middle: [...], last: [...], prefix, suffix,
-// nickname, email: [...], emailCut: [...], gender, note, links } — or
-// { text } for what every format writes as it stands.
+// List entries
+// entry.rs normalizes spellings, titles, gender, notes, links and addresses. Keep cut
+// addresses in emailCut. A literal { text } bypasses formatting.
 
 /** A list file's entry as the matcher reads it, or null for what is not a name. */
 function nameEntry(raw) {
@@ -1067,8 +952,7 @@ function typedNameEntry(s) {
 // ── Name lists: what an entry says about its person ─────────
 // The ℹ card beside a fitting name shows these (rmInfoHtml).
 
-// Wikipedia's list, and the address book an `adress-book` page is of: the
-// engine's (entry.rs), told when it is there.
+// Load the Wikipedia and address-book links from entry.rs.
 let NAME_WIKI_LIST = '', NAME_ADDRESS_BOOK = '';
 
 /** An entry's name as its list records it — title, first, middle, last,
@@ -1084,9 +968,8 @@ function nameEntryAlso(e) {
   return e && e.text == null ? rm('entry_also', { e }) : [];
 }
 
-/** An entry's links to show: { kind, text, href? } — the address-book page
- *  (a link to that page of the book's PDF), the Wikipedia section, and any
- *  other link key: an http(s) address as a link, anything else as text. */
+/** Return { kind, text, href? }. Link to the book page, wiki section or HTTP(S) URL.
+ * Display other values as text. */
 function nameEntryLinks(e) {
   return e ? rm('entry_links', { e }) : [];
 }
@@ -1095,11 +978,9 @@ function nameList(id) {
   return state.nameLists.find(l => l.id === id) || null;
 }
 
-// The lists live in the engine, which makes the names; the host keeps what a
-// file held (`raw`) and the entries the engine read (`entries`) for the panel
-// and for other plugins. Which lists are on and which entries are hidden goes
-// with every question (rmLists) — and should somebody have put other entries
-// on a list than the engine gave, the engine is given those first.
+// Rust generates names. Keep raw list data and normalized entries for the panel and
+// other plugins. Send replacement arrays before querying. Include enabled lists and
+// hidden entries in each request.
 const rmListsSent = new Map();     // list id → the entries array the engine holds
 let rmListsEpoch = 0;              // … counted up whenever the engine is given a list (rmNamesMade)
 function rmLists() {
@@ -1125,8 +1006,7 @@ function rmFillYours() {
  *  state.customCandidates. Entries keep their file positions (null where an
  *  entry is not a name), so `${list}:${index}` names one for good. */
 function rmKeepRaw(list, raw) {
-  // What a file held is kept as soon as it is read, engine or none: other
-  // plugins read it (state.namesData is a refiner's pool of whole words).
+  // Keep the raw file for state.namesData even if the engine fails to load.
   list.raw = Array.isArray(raw) ? raw : [];
   state.namesData = state.nameLists.filter(l => l.id !== YOUR_NAMES)
     .flatMap(l => l.raw.filter(e => e && typeof e === 'object'));
@@ -1135,9 +1015,7 @@ function setNameList(id, raw) {
   const list = nameList(id);
   if (!list) return;
   if (!rmEngine.x) {
-    // Until the engine is there, and where it cannot be had: what was given
-    // is kept (the typed names are in state.customCandidates already) and
-    // read by the engine when it comes — nothing is half done, nothing thrown.
+    // Save input during startup. Process it only once the engine is ready.
     if (id !== YOUR_NAMES) {
       rmKeepRaw(list, raw);
       const kept = list.raw;
@@ -1270,7 +1148,7 @@ async function loadNameLists() {
     try {
       const raw = await fetchNameList(file);
       rmKeepRaw(nameList(id), raw);
-      // (the names of a list are made by the engine: with it, or not at all)
+      // Wait for the engine to generate list names.
       if (await rmEngineReady) setNameList(id, raw);
     } catch (e) {
       const list = nameList(id);
@@ -1293,30 +1171,25 @@ async function loadNameLists() {
 function nameSpellings(e, aliases, uses = null) {
   return rm('spellings', { e, aliases: [rmEvery(aliases.first), rmEvery(aliases.last)], uses: uses ? [...uses] : null });
 }
-// (a spellings switch that is not there at all means every spelling, as a default parameter took it; null means the first only)
+// Only undefined enables every spelling by default. Preserve null.
 const rmEvery = v => v === undefined || !!v;
 
-// A bar's settings as the engine reads them (names.rs, Settings).
+// Encode settings for names::Settings.
 const rmSettings = s => ({
   formats: s.formats.map(f => ({ pattern: String(f.pattern ?? ''), on: !!f.on })),
   af: rmEvery(s.aliases.first), al: rmEvery(s.aliases.last),
   sw: String(s.startsWith || ''), ew: String(s.endsWith || ''),
   g: s.gender ? [!!s.gender.f, !!s.gender.m, !!s.gender.x] : null,
 });
-// Where a name came from, as the host says it: { list, index }.
+// Identify a source by { list, index }.
 const rmOrigins = (origins, ids) => origins.map(([l, index]) => ({ list: ids[l], index }));
 
-/** Every name the settings make: each enabled list's entries (but the
- *  hidden, and those the gender filter leaves out) in each variant of each
- *  format that is on, through the letter filter → Map name → [{ list,
- *  index }], the entries that wrote it. Both a format and the Text panel may
- *  set capitals: one spelling is kept per name as the bar writes it, with
- *  every entry behind it. */
+/** Map each formatted name to all its source entries after list, visibility, gender and
+ * letter filters. Merge identical results after applying the bar’s letter case. */
 function makeNames(settings, box = null) {
   return new Map(rmMadeNames(settings, box).names);
 }
-/** … as every bar that asks for the same names shares them: { names: the Map,
- *  list: its names in order, at, own }. Nobody writes on it. */
+/** Share the source map and ordered names across bars with identical settings. */
 function rmMadeNames(settings, box = null) {
   const s = completeNameSettings(settings);
   return rmKeptAnswer('make_names', { ...rmLists(), s: rmSettings(s), upper: !!box?.uppercase, case: rmCaseOf(box) }, r => {
@@ -1325,10 +1198,7 @@ function rmMadeNames(settings, box = null) {
     return { names, list: Object.freeze([...names.keys()]), at: null, own: null };
   });
 }
-// Most bars of a document ask the same question — the same lists, formats,
-// filters and letter case — and the engine's answer to it is the same until it
-// is given another list: what is made of the answer is kept by the question,
-// word for word.
+// Clear cached answers after a list change or when the cache reaches 64 entries.
 const rmNamesMade = { epoch: -1, by: new Map() };
 function rmKeptAnswer(f, a, make) {
   if (rmNamesMade.epoch !== rmListsEpoch || rmNamesMade.by.size >= 64) { rmNamesMade.by.clear(); rmNamesMade.epoch = rmListsEpoch; }
@@ -1356,8 +1226,7 @@ function barNames(box) {
   rmOpen?.names.set(box, c);
   return c;
 }
-// A name's place among a bar's candidates, and the places the user's own names
-// have: the engine is told of a bar's names by their places.
+// Send candidate indices and mark the indices of the user’s own names.
 const rmPlaces = ({ made }) => (made.at ||= new Map(made.list.map((name, i) => [name, i])));
 const rmOwnPlaces = ({ made }) => (made.own ||= made.list.flatMap((name, i) => (made.names.get(name).some(o => o.list === YOUR_NAMES) ? [i] : [])));
 
@@ -1412,13 +1281,8 @@ function applyNameFormatToAll() {
   calculateAllWidths();
 }
 
-// A refiner (when installed) announces, per bar, the letters it found
-// sticking out of the bar — slivers of the hidden name itself (the exposed
-// "S" of "SARAH"). They are the name's own first / last letters, so they
-// become that bar's starts-with / ends-with filter, unless the user typed
-// one (place.rs, remnant_filters: an explicit edit, including clearing the
-// field, overrides later reads). Generic hook, no plugin named; nothing fires
-// without a refiner.
+// Use exposed letters from redaction:refined as this bar’s prefix and suffix filters.
+// An explicit edit, including clearing a field, overrides later reads. See place.rs.
 window.PDFHooks?.on('redaction:refined', ({ boxId, remnants } = {}) => {
   if (!Array.isArray(remnants) || typeof utbState === 'undefined') return;
   const box = utbState.getBox(boxId);
@@ -1447,13 +1311,9 @@ window.PDFHooks?.on('redaction:refined', ({ boxId, remnants } = {}) => {
 
 // ── Width calculation ───────────────────────────────────────
 
-// A task of its own for each piece of a long job — a bar, a batch of names —
-// so the page answers while every bar of a document is measured (200 bars
-// with 2,320 names were 11.7 s without a pause).
-// (A message to itself, where the page has them: a timer that sets a timer is
-// held back 4 ms by the browser — a second in a tab nobody looks at — and a pass
-// over the bars was mostly that wait. What waits meanwhile, a click or a
-// frame or another plugin's timer, takes its turn all the same.)
+// Yield between bars and batches so clicks and animation frames can run.
+// MessageChannel avoids the browser’s 4 ms delay on nested timers. Use a timer only
+// when messaging is unavailable.
 const rmYield = (() => {
   if (typeof MessageChannel !== 'function') return () => new Promise(resolve => setTimeout(resolve, 0));
   let ports = null;
@@ -1485,25 +1345,14 @@ async function calculateAllWidths() {
   updateAllMatchesView(null);
 }
 
-// The inter-word space of the bar's line, settled once. The font's natural
-// space advance (HarfBuzz) is the truth for a line that is not justified —
-// exact, where the page's measured spaces carry rounding and coverage noise —
-// and justification only ever stretches spaces above it. So: drop measured
-// spaces clearly below natural (a space half under the bar reads small: the
-// lone 2.7 among ~4.0s), and look at the median of the rest — around natural
-// the line is not justified and takes the exact advance; clearly above, it
-// is justified and takes the measured median. The natural advance is taken
-// at the line's own face and size (from its embedded spans), so a size
-// mismatch cannot skew the comparison.
+// Compare gaps with the natural space of the line's font and size.
+// Discard gaps clearly below it. A bar can obscure part of a space.
+// Use the natural advance unless the remaining median shows stretching.
 //
-// It is settled again when the bar's face, size or line changes (a space set
-// here for a 12 pt regular bar stayed after the bar became 14 pt bold); a
-// space the user set by hand stays. And the space between a name's words is
-// the bar's face's: a bold bar on a regular line takes the bold face's own
-// advance, plus whatever justification added to the line's (Verdana's bold
-// space is 5.469 px where the regular is 5.625). And a bar somebody put back to
-// the font's own space (the Text panel's "Font's") after it was settled keeps
-// that: it was settled again at once, and the box could not be ticked.
+// Apply only the extra justification to the bar's own space. In Verdana
+// a bold space is 5.469 px and a regular one is 5.625 px. Recompute for
+// a new face, size or line. Preserve manual widths and an explicit reset
+// to the font's own spacing.
 const _settledSpace = new WeakMap();   // bar → { key, w, font }: the space this plugin set, for what, and whether the font's was chosen since
 const spaceKey = box => `${box.lineId}|${box.fontFamily}|${!!box.bold}|${!!box.italic}|${box.sizePt}|${!!box.kerning}`;
 // `stale`: the caller's "this measurement is no longer wanted" — another
@@ -1542,8 +1391,7 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
   const own = natural == null || (sameFace && sameSize) ? natural
     : await getNaturalSpaceWidth({ fontFamily: box.fontFamily, bold: !!box.bold, italic: !!box.italic,
         sizePt: Math.round(box.sizePt), kerning: box.kerning });
-  // the bar's face's own space and what justification added to the line's —
-  // or, with no font to go by, the line's median (fit.rs, space_width)
+  // Add the line’s justification stretch to the bar font’s own space.
   const settled = rm('space_width', { detected: detected.map(w => rmNum(+w)), natural: rmOpt(natural) ?? null, own: rmOpt(own) ?? null });
   const spaceW = rmNumOf(settled.space);
   if (stale()) return;
@@ -1555,40 +1403,28 @@ async function settleSpaceWidth(box, stale = () => !rmLive(box)) {
   if (typeof syncToolbarToBox === 'function' && utbState.selectedId === box.id) syncToolbarToBox(box);
 }
 
-// Names are measured by HarfBuzz (text_tool's Shaping.widths) in the bar's
-// face, size and style, in image px like box.w — the deterministic shaper
-// text_tool draws with (the browser's getBBox() reports fallback-font
-// metrics until the page font has laid out). Without ligatures: a producer
-// that set none (Word, by default) laid "Groff" at f + f, and HarfBuzz's
-// ff / tt ligatures would put such a name half a pixel short of its bar.
-// Then, where a reader has read the row, the optional ocrMeasureWidths lays
-// the names out in the face that drew the page, and its widths win. A name
-// its glyph set cannot draw keeps the HarfBuzz width only when the reader
-// measures plain advances. A name gets no width
-// rather than a wrong one: the shaper's 0 for a name it could not measure
-// fitted every bar narrower than the redactor's padding (a 5.5 px bar fitted
-// all 2,885 names), and a font that failed to load said "No name fits" on
-// every bar. The shaper says which face measured (`shaped`: a substitute
-// when the bar's family or style is not installed — Garamond measured in
-// Times New Roman said nothing) and which characters it has no glyph for: a
-// name it cannot draw gets no width ("王小明" in Times "fitted" at the
-// placeholder's 37.34 px). → { widths, face, rule, how, error, shaped, unshaped }
-// `rule`: where the reader did not measure a width at all but laid each name
-// into the bar's line, by the rule the page was laid with — a width it gives
-// is then the bar's own and how far the name is from fitting.
-// Before either: a bar whose edges and letters the PDF itself gives
-// (window.pdfMeasureWidths(box, strings) → { widths, face, lacking } or null).
-// Its widths are the font's own in the file; a name with a letter that font
-// lacks gets none, and no other font is asked.
+// Return { widths, face, rule, how, error, shaped, unshaped } in the
+// same pixel coordinates as box.w. Keep missing widths distinct from
+// zero. Zero would let unmeasurable names fit narrow padded bars.
+//
+// If `pdfMeasureWidths` returns a result, use only that font. A single
+// missing glyph leaves the whole name without a width. Do not skip the
+// character or try another font. Either could produce a false fit.
+//
+// Otherwise use `Shaping.widths` in the bar's style without ligatures.
+// Browser `getBBox` can measure a fallback face while loading. Report
+// substitutions and discard widths that include missing glyphs.
+//
+// `ocrMeasureWidths` can override HarfBuzz with the page's own metrics.
+// Keep a HarfBuzz fallback only for plain advances. With a layout rule,
+// each result is the bar width plus the signed error in the line.
 const RM_SHAPE_BATCH = 1500;   // names per shaping call: a task of ~40 ms where every name has to be shaped
 async function measureNames(box, strings) {
   const { w, odd, ...said } = await rmMeasure(box, rmStringsOf(strings));
   return { widths: odd || rmWidthsObject(strings, w), ...said };
 }
-/** … as numbers: { w: the widths in the strings' order, as doubles (a miss
- *  where a name has none), … }. `odd`: the widths as an object instead, where a
- *  provider gave one that is no number. `pass` keeps what the shaper said for
- *  one pass over the bars: most of them ask for the same names in the same face. */
+/** Return w in string order with a marker for missing widths. Preserve nonnumeric
+ * provider values in odd. Share shaping results only within this pass. */
 async function rmMeasure(box, strings, pass = null) {
   const all = strings.all;
   const none = () => { const d = rmDoubles(all.length); for (let i = 0; i < all.length; i++) d.miss(i); return d; };
@@ -1625,7 +1461,7 @@ async function rmMeasure(box, strings, pass = null) {
       report: true,
       chars: false,              // the widths alone, not where each letter stands
     };
-    // (the same strings of the same bar's case in the same face: the shaper has said it in this pass)
+    // Reuse shaping for the same strings, case and font settings in this pass.
     const known = asked && pass && ((pass.shaped ||= new Map()).get(strings) || pass.shaped.set(strings, new Map()).get(strings));
     const as = known && JSON.stringify([asked, lsPx, box.uppercase]), was = known?.get(as);
     if (was) ({ d, lacking, shaped } = was);
@@ -1651,7 +1487,7 @@ async function rmMeasure(box, strings, pass = null) {
     try {
       const r = await ocrMeasureWidths(box, all.slice());
       if (r && Array.isArray(r.widths)) {
-        // (what the shaper said is kept for the pass: the reader's goes over a copy)
+        // Apply reader overrides to a copy so other bars keep the original widths.
         const said = d;
         d = rmDoubles(all.length);
         if (said) d.f.set(said.f); else for (let i = 0; i < all.length; i++) d.miss(i);
@@ -1840,18 +1676,15 @@ function rmMeasureSoon(id) {
   }, 0));
 }
 
-// ── Matches: which names fit a bar ──────────────────────────
-// Whose edges a bar has, the tolerance in force and the range a name may
-// measure in and still fit are the engine's (fit.rs — the pen lattice, what a
-// refiner's anchors leave open, a printer's grid, the redactor's padding, each
-// with the measurement it rests on). The host asks, with the bar's view.
+// Width limits
+// Ask fit.rs which edges are anchored and how much rounding, printer variation or
+// padding the measured width permits.
 
-/** Everything the bar alone says (fit.rs, Facts): its grade, whose edges it
- *  has, the tolerance in force, its width as the black bounds it. */
+/** Return fit::Facts for the bar, including grade, anchors and tolerance. */
 function rmFacts(box) {
   const look = rmOpen;
   if (!look) return rmAsk('facts', box);
-  // (in a run over the whole document, every bar's in one question)
+  // Fetch all facts together for a document pass.
   if (look.whole && !look.facts.size) {
     const bars = look.bars ||= getRedactionBoxes(), all = rmAsk('all_facts', null);
     if (look === rmOpen) bars.forEach((b, i) => { if (!look.facts.has(b)) look.facts.set(b, all[i]); });
@@ -1861,53 +1694,53 @@ function rmFacts(box) {
   return facts;
 }
 const rmSideOf = side => (side === 'left' ? 0 : 1);
-// A number the engine works with, where the panel quotes it (fit.rs).
+// Use the constants from fit.rs in panel explanations.
 const rmK = name => rmEngine.defs.consts[name];
 
-// A printer can disprove a pen the refiner found, even between two words.
+// A printer can rule out an anchor, even between two words.
 const rmDetachedEdge = (box, side) => rmFacts(box).detached[rmSideOf(side)];
-// Is the edge a letter's own?
+// Check for a text anchor on this side.
 const rmAnchor = (box, side) => rmFacts(box).anchor[rmSideOf(side)];
-// A pen across a gap can put the refined box beyond the black. Keep the
-// detected edge on that side, without moving the user's box.
+// Use the detected edge if the pen lies beyond a gap. Leave the user's box in place.
 function rmBarWidth(box) {
   return rmNumOf(rmFacts(box).width);
 }
-/** Is the refiner's word still about this bar? Not once somebody moved or resized
- *  it: its edges are where they put them, whatever stood beside the old ones. */
+/** Use the refinement only while x and width match. */
 const rmRefinedHere = box => rmFacts(box).here;
-/** Are both of the bar's edges a refiner's pens, with nothing left to guess?
- *  Set on box.refineInfo; a bar moved or resized since is no longer exact. */
+/** Check for two exact anchors on an unchanged bar. */
 function exactAnchors(box) {
   return rmFacts(box).exact;
 }
-/** Is the bar judged to the pens? Where its anchors are exact — and where a
- *  reader laid each name into the bar's line (box.widthRule), or its paragraph
- *  gave the line's other end (box.widthHow.far). */
+/** Use pen positions when the original anchors are exact or the line
+ *  layout fixes both sides of an unchanged bar. The layout can try several
+ *  spacings and word fragments. If letters appear on one side only, far
+ *  can supply the common line start or the end of a justified line. */
 function penExact(box) {
   return rmFacts(box).pens;
 }
-/** What a pen-exact bar leaves a name. */
+/** Prefer the line limit or the tolerance from the PDF. For a matching
+ *  face, add the rounding allowance to the anchors' uncertainty, up to
+ *  the grid limit. Allow half a pixel for loose printer positions when
+ *  there is no line layout. */
 function penTolerance(box) {
   return rmNumOf(rmFacts(box).pen);
 }
 
-// The Tolerance field's value where it is empty (the engine's default for a
-// bar without one is the same: engine.test.mjs holds the two together).
+// Add Box uses this if it finds no valid tolerance. Keep it equal to the constant of
+// the same name in fit.rs (checked by engine.test.mjs).
 const RM_DEFAULT_TOLERANCE_PX = 3;
-/** The tolerance in force: the pens' when the width is pen-exact
- *  (a tighter user field still wins), else the user's pixel field. */
+/** Apply the tighter of the user setting and any limit from the pens. */
 function effectiveTolerance(box) {
   return rmNumOf(rmFacts(box).tol);
 }
 
-/** The widest padding seen on the document's pen-exact bars, px — null until
- *  enough sides say it. */
+/** Return null until PAD_SEEN_MIN sides qualify. Measure the largest
+ *  padding beside a space or at a left column edge. Use only bars with
+ *  exact anchors and known ink bounds. */
 function seenPadding() {
   return rmNumOf(rmAsk('seen_padding', null));
 }
-/** How much narrower (`under`) and wider (`over`) than the bar a name may
- *  measure and still fit. */
+/** Return the allowed shortfall (under) and excess (over). */
 function fitRange(box) {
   const r = rmAsk('fit_range', box);
   return { over: rmNumOf(r.over), under: rmNumOf(r.under) };
@@ -1916,26 +1749,24 @@ function fitRange(box) {
 // the limit can round the difference above it (e.g. 96.135 - 96).
 const fitsRange = (r, measured, bar) => !!rmEngine.x.rm_fits(r.over, r.under, measured, bar);
 
-// Page-pixel verdicts as the engine counts them: none, consistent,
-// no-evidence, contradicted, and anything else a tester may say.
+// Encode untested, consistent, no-evidence, contradicted and unknown verdicts
+// separately.
 const RM_VERDICTS = [null, 'consistent', 'no-evidence', 'contradicted'];
 const rmVerdictCode = v => (!v ? 0 : v === 'consistent' ? 1 : v === 'no-evidence' ? 2 : v === 'contradicted' ? 3 : 4);
 const verdictOf = (box, name) => box.verdicts?.[name]?.verdict || null;
 
-// ── Two bars, one name ──────────────────────────────────────
-// A name can be redacted as two bars: its halves a space apart on one row
-// ("[Nadia] [Marcinkova]"), or split by a line break ("…, [Nadia]" ending
-// one row and "[Marcinkova], …" opening the next). A refiner's verdict on
-// each bar tells the two cases apart (link.rs). Either way the two bars are
-// read as ONE entry, each half within its own bar's fit range; the gap
-// between them is detector ink, not a measured pen, so the halves are never
-// summed across it. Pair readings sit beside the single readings, and
-// picking one pins both bars. Without a refiner no bar is ever linked.
+// Link bars only with refiner evidence. On one row, blocked with
+// no intervening neighbour indicates adjacent bars. Across a break,
+// pair the last bar of one row with the first of the next.
+//
+// Test each half of one entry separately. The gap measures the black
+// rectangles, so adding the two widths would be misleading. Offer pairs
+// alongside single readings. Pinning a pair labels both bars.
 
 function emPx(box) {
   return rmNumOf(rmFacts(box).em);
 }
-// A bar with nothing readable on `side`: no word and no sibling bar.
+// A column start can be open if a name wraps from the preceding line.
 const openSide = (b, side) => rmAsk('open_side', b, { side });
 
 /** The bar this one forms a name with — { other, role, kind } or null.
@@ -1948,10 +1779,8 @@ function linkFor(box, boxes = null) {
   return r ? { other: rmBarOf(box, r), role: r.role, kind: r.kind } : null;
 }
 
-/** A bar's link and its twin: { link, twin }, each null where there is none
- *  (rank.rs, relations; link.rs, page_relations). In a run of questions they
- *  are asked once — of all the bars of a page at once, where the run is about
- *  the whole document. */
+/** Return { link, twin }, using null for missing relations. During a document pass
+ * fetch the page’s relations together. */
 function rmRelations(box) {
   const look = rmOpen;
   if (look?.relations.has(box)) return look.relations.get(box);
@@ -1971,31 +1800,28 @@ function rmRelations(box) {
   return of;
 }
 
-// The halves a format's variant writes on two bars: everything before and
-// after the space between the given names and the last name (pattern.rs,
-// variant_halves) — or null where the names are joined by anything else.
+// Split only at a space between the surname and given names, in
+// either order. Keep a title or punctuated initial with the given names.
+// A comma in {Last}, {First} would be visible between the bars.
 function nameVariantHalves(p) {
   return rm('variant_halves', { variant: p });
 }
 
-// Every entry as the two halves the bars could show: under the formats on
-// either bar, every spelling either bar asks for, each half through its own
-// bar's letter filter — and only an entry both bars' gender filters let
-// through, as it is one person (names.rs, pair_persons).
+// Try formats and spellings from either bar. Each half must pass its
+// own letter filter. Both gender filters apply to the same person.
+// Split typed names at the last space. Plain strings cannot split.
 const _pairPersons = new WeakMap();
 function pairPersons(A, B) {
   const key = `${B.id}|${barNames(A).key}|${barNames(B).key}`;
   const hit = _pairPersons.get(A);
   if (hit && hit.key === key) return hit.out;
   const sA = ensureBoxNameSettings(A), sB = ensureBoxNameSettings(B), ids = state.nameLists.map(l => l.id);
-  // (the two bars' switches are joined before they are read — `a || b`, then a
-  // switch that is not there means every spelling — and the engine is told the result for both)
+  // Combine switches with || before applying the missing-value default.
   const af = rmEvery(sA.aliases.first || sB.aliases.first), al = rmEvery(sA.aliases.last || sB.aliases.last);
   const a = { ...rmLists(), a: { s: { ...rmSettings(sA), af, al }, case: rmCaseOf(A) }, b: { s: { ...rmSettings(sB), af, al }, case: rmCaseOf(B) } };
-  // (two bars that ask the same as two others share the answer: nobody writes on it)
+  // Keep shared pair results read-only.
   const out = rmKeptAnswer('pair_persons', a, said => said.map(p => {
-    // one reading per spelling; a list that holds the person twice gives it
-    // every entry, so hiding it hides them all
+    // Keep all sources per spelling so hiding a pair hides duplicate entries too.
     const origins = rmOrigins(p.origins, ids);
     return { first: p.first, last: p.last, origin: origins[0], origins };
   }));
@@ -2003,9 +1829,7 @@ function pairPersons(A, B) {
   return out;
 }
 
-// What a list of pair persons is made of, found once a list: the halves on
-// either bar in the persons' order, whose each half is, and which persons the
-// user's own lists wrote.
+// Index both halves in person order once per list.
 const _halves = new WeakMap();
 function rmHalves(persons) {
   let h = _halves.get(persons);
@@ -2025,16 +1849,10 @@ function halfStrings(box, link) {
   return [...rmHalves(pairPersons(A, B)).whose[link.role].keys()];
 }
 
-// ── A bar's widths ──────────────────────────────────────────
-// `box.widths` is an object, name → px, and anybody may read it or write on
-// it. The matcher reads it for every name each time a bar is labelled, and
-// looking three thousand names up was most of what a label cost. So a
-// measurement leaves the widths on the bar as numbers in the order the names
-// were measured in, and `box.widths` as a property that makes the object the
-// moment somebody asks for it: from then on the bar has that object and
-// nothing else, as ever, and what is written on it is what counts. What nobody
-// has seen nobody has changed — so the numbers are never compared with
-// anything, and never stale.
+// Width storage
+// Keep doubles in measurement order to avoid thousands of property lookups per label.
+// The first read of box.widths creates a writable name-to-pixel object for that bar.
+// Use subsequent edits to that object until the next measurement.
 const _held = new WeakMap();           // bar → { strings, w } while its widths are held as numbers
 const rmHeldWidths = box => (Object.getOwnPropertyDescriptor(box, 'widths')?.get === rmWidthsGet ? _held.get(box) : undefined);
 function rmWidthsGet() {
@@ -2046,7 +1864,7 @@ function rmWidthsSet(widths) {
   _held.delete(this);
   Object.defineProperty(this, 'widths', { value: widths, writable: true, enumerable: true, configurable: true });
 }
-// (bars measured alike hold the same numbers, and what was found in them: nobody writes on them)
+// Never mutate shared measurements or their cached subsets.
 const _numbers = new WeakMap();        // the numbers → { strings, w, by: list → its widths among them }
 function rmHoldWidths(box, strings, w) {
   let held = _numbers.get(w);
@@ -2059,9 +1877,9 @@ function rmWidthsObject(all, w) {
   all.forEach((s, i) => { if (!rmMissing(w, i)) widths[s] = w[i]; });
   return widths;
 }
-/** Has a bar any width at all? */
+/** Does the bar have any measured widths? */
 const rmHasWidths = box => { const held = rmHeldWidths(box); return held ? held.any : !!Object.keys(box.widths || {}).length; };
-/** A name's width on a bar: undefined where it has none. */
+/** Return undefined for an unmeasured name. */
 function rmWidthOf(box, name) {
   const held = rmHeldWidths(box);
   if (!held) return box.widths?.[name];
@@ -2069,10 +1887,8 @@ function rmWidthOf(box, name) {
   return i === undefined || rmMissing(held.w, i) ? undefined : held.w[i];
 }
 
-/** The strings a bar has measured, told once: its candidates, and its halves of
- *  the pair persons where it is linked. Shared by the bars that ask for the
- *  same: { all: every string once, list: the candidates, the first n of them,
- *  at: string → place, in: list → places }. */
+/** Keep candidates first, then unique pair halves. Share the ordered strings and index
+ * maps across bars measuring the same text. */
 const _strings = new WeakMap();        // the candidates' list → { alone, by: persons → { first, last } }
 function rmStrings(list, persons = null, role = null) {
   let of = _strings.get(list);
@@ -2082,8 +1898,8 @@ function rmStrings(list, persons = null, role = null) {
   if (!by) of.by.set(persons, by = {});
   return by[role] ||= rmStringsOf([...new Set([...list, ...rmHalves(persons)[role]])], list.length, list);
 }
-// (`odd`: a name that is a property of every object — "constructor", "__proto__" —
-// reads as something where nothing was measured; such a bar keeps the plain object)
+// `odd` marks a list with a name that every object inherits, such as constructor or
+// __proto__. A bar with such a list keeps a plain widths object.
 const rmStringsOf = (all, n = 0, list = all) => ({ all, list, n, at: null, in: new WeakMap(), odd: all.some(s => s in Object.prototype) });
 const rmPlaceIn = (strings, s) => (strings.at ||= new Map(strings.all.map((x, i) => [x, i]))).get(s);
 function rmPlacesIn(strings, list) {
@@ -2092,14 +1908,13 @@ function rmPlacesIn(strings, list) {
   return places;
 }
 
-/** What a bar has measured of a list of names, in their order, as doubles —
- *  a miss where it has none. `nil`: a width that is null is none (a twin's);
- *  else it reads as JavaScript's `+null` does. */
+/** Return doubles in list order with markers for missing widths. With nil, treat null
+ * as missing for a twin. Otherwise +null gives zero. */
 function rmWidthsFor(box, list, nil = false) {
   const held = rmHeldWidths(box);
   if (held) {
     if (held.strings.n && held.strings.list === list) return held.w.subarray(0, held.strings.n);
-    // (kept: neither the numbers nor a list that was made once changes)
+    // Reuse subsets only for immutable measurements and lists.
     let of = held.by.get(list);
     if (!of) {
       const places = rmPlacesIn(held.strings, list), d = rmDoubles(list.length);
@@ -2115,8 +1930,7 @@ function rmWidthsFor(box, list, nil = false) {
   }
   return d.f;
 }
-/** The page's verdicts on the halves of pair persons on a bar, as codes in
- *  their order — null where it has judged nothing. */
+/** Encode verdicts for the pair halves in order. Return null if none apply. */
 function rmHalfVerdicts(box, persons, role) {
   const said = box?.verdicts && Object.keys(box.verdicts);
   if (!said?.length) return null;
@@ -2127,13 +1941,13 @@ function rmHalfVerdicts(box, persons, role) {
   }
   return codes;
 }
-// A pair reading as the panel shows it on a bar: this bar's half, the other's beside it.
+// Show this bar’s half first and its partner’s beside it.
 const rmPairEntry = (p, diff, link, mine) => ({
   key: `pair:${p.first}|${p.last}`, kind: 'pair', full: `${p.first} ${p.last}`, first: p.first, last: p.last,
   name: mine ? p.first : p.last, partnerName: mine ? p.last : p.first,
   partnerId: link.other.id, link: link.kind, diff, origin: p.origin, origins: p.origins,
 });
-// A bar's place among the bars of its page, as the engine is given them.
+// Use the order sent to the engine for this page.
 const rmPlaceOf = bar => (rmOpen ? rmOpen.page(rmPageToken(bar.page)) && rmOpen.placeOf(bar) : undefined)
   ?? (typeof utbState !== 'undefined' ? utbState.boxes : []).filter(b => b.type === 'redaction' && b.page === bar.page).indexOf(bar);
 
@@ -2150,30 +1964,26 @@ function pairReadings(box, link = linkFor(box)) {
     .map(([k, diff]) => rmPairEntry(persons[k], rmNumOf(diff), link, mine));
 }
 
-/** A reading's page verdict. A pair is judged on both bars: contradicted
- *  anywhere is contradicted, consistent on both is consistent, otherwise
- *  no evidence — null while neither half has been scored (rank.rs). */
+/** A contradiction on either half ranks the pair last without removing it.
+ *  Both halves must be consistent to support it. Otherwise return no-evidence,
+ *  or null if neither was scored. */
 function entryVerdict(box, e) {
   if (e.kind !== 'pair') return verdictOf(box, e.name);
   const other = rmBox(e.partnerId);
   return RM_VERDICTS[rmEngine.x.rm_verdict(1, rmVerdictCode(verdictOf(box, e.name)), rmVerdictCode(other ? verdictOf(other, e.partnerName) : null))] ?? null;
 }
 
-/** Readings that fit the bar, best first: by page verdict when a hypothesis
- *  tester scored them, then the user's own names on a page nobody read, then
- *  a pair before a single name, then a fit before a near miss, then
- *  closeness (rank.rs, match_info). In Times many names share a width to the
- *  font unit ("SARAH KELLEN" 15416/2048 em, "JUSTIN NELSON" 15417), so this
- *  is a list, not a winner. Returns { entries, matches, near, tol, loose,
- *  link }: `entries` are the readings ({ key, kind: 'single' | 'pair', name,
- *  full, diff, … }), `matches` the names they show on this bar. When nothing
- *  fits the pen-exact width, the nearest single names within the user's pixel
- *  tolerance are returned with loose = true — as near misses, never fits.
+/** Rank readings by pixel verdict. Within each rank, prefer the user's
+ *  own names on unread pages, then pairs, fits and smaller offsets.
+ *  Keep all readings because names can differ by just one font unit.
+ *  Return `{ entries, matches, near, tol, loose, link }`.
+ *  `entries` are the readings ({ key, kind: 'single' | 'pair', name, full,
+ *  diff, … }), `matches` the names they show on this bar. `loose` marks
+ *  a list containing only fallback suggestions.
  *
- *  The names stay here: the engine is told what the bar has measured for
- *  each, in the candidates' order — the widths, the twin bar's widths, the
- *  page's verdicts, and the same for the halves of a linked pair — and
- *  answers with their places. */
+ *  Keep names in the host. Send widths and verdicts in candidate order.
+ *  Resolve the indices from rank::match_info against the same lists,
+ *  including the twin's measurements and the linked halves. */
 function getBoxMatchInfo(box) {
   return rmLook(() => {
     const q = rmReadingsAsked(box), { list, link, persons, mine } = q;
@@ -2181,13 +1991,12 @@ function getBoxMatchInfo(box) {
     const single = ([i, diff], near) => ({ key: list[i], kind: 'single', name: list[i], full: list[i], diff: rmNumOf(diff), near });
     const made = [r.fits.map(x => single(x, false)), r.pairs.map(([k, diff]) => rmPairEntry(persons[k], rmNumOf(diff), link, mine)), r.near.map(x => single(x, true))];
     const entries = r.order.map(([which, k]) => made[which][k]);
-    // (where nothing fits, the list is the near misses themselves, as they were sorted)
+    // In fallback mode the sorted entries are the near misses.
     return { entries, matches: entries.map(e => e.name), near: r.loose ? entries : made[2], tol: rmNumOf(r.tol), loose: r.loose, link };
   });
 }
-/** What the engine is told when it is asked for a bar's readings (match_info,
- *  label_bar): the arguments `a`, the doubles beside them, and what its answer
- *  is about — the candidates, the bar's link, the pair persons. */
+/** Build arguments, doubles and the candidate and pair lists needed to interpret
+ * indices returned by match_info or label_bar. */
 function rmReadingsAsked(box) {
   const c = barNames(box), { list } = c, { link, twin } = rmRelations(box);
   const mine = link?.role === 'first', A = link && (mine ? box : link.other), B = link && (mine ? link.other : box);
@@ -2213,15 +2022,14 @@ function rmReadingsAsked(box) {
   }
   return { a, nums, list, link, persons, mine };
 }
-/** A bar's label where no pin has a say, in one question (rank.rs, label_bar):
- *  { shown: the name it shows, written, v, tone, align, n, standing, loose },
- *  n the readings listed and `standing` those the page has not ruled out. */
+/** For unpinned bars ask label_bar once. n counts listed readings and standing counts
+ * those the pixels have not ruled out. */
 function rmLabel(box) {
   const kept = rmOpen?.labels.get(box);
   if (kept) return kept;
   const { a, nums, list, persons, mine } = rmReadingsAsked(box);
   a.tester = typeof ocrTestHypothesis === 'function';
-  // (a bar of a page the engine has is told by its place)
+  // Use the index if the engine already has this page.
   const look = rmOpen, page = look && rmPageToken(box.page);
   let r;
   if (look?.placeOf(box) !== undefined) {
@@ -2239,24 +2047,16 @@ function getBoxMatches(box) {
   return getBoxMatchInfo(box).matches;
 }
 
-// ── Page-pixel verdicts (optional seam) ─────────────────────
-// A hypothesis tester may define window.ocrTestHypothesis(box, name) →
-// { verdict: 'consistent' | 'contradicted' | 'no-evidence', open, edge,
-//   unexplained, … } | null   (ocr_tool over tol0's engine/hypothesis.js —
-// guide/plugins/redaction-refiner/pixel-evidence-plan.md). It draws the name
-// where the refiner put the bar and lets the page bytes outside the bar's
-// body contradict it. Every name a reading shows on this bar is tested — a
-// pair's half on its own bar, so the halves are judged independently and
-// never summed across the gap. Verdicts live on box.verdicts and are made
-// again with the widths; without a provider nothing runs.
-// Only the newest scoring of a bar writes its verdicts: an older one that
-// finishes later (the bar moved and was measured again meanwhile) used to
-// leave the old geometry's verdicts on it. `keep`: the bar is where it was —
-// only the names not judged yet are tested (a wider tolerance let them in, or
-// they were left for later).
-// Later: where each name was laid into the bar's line, a near miss can change
-// nothing the bar shows (getBoxMatchInfo). There are several times as many of
-// them as of fits, so every bar gets its answer first; `keep` then judges them.
+// Optional ocrTestHypothesis(box, name) returns null or a verdict
+// (consistent, contradicted or no-evidence) with pixel counts. It tests
+// the visible pixels outside the bar body. Test each half of a pair
+// on its own bar. See the refiner's pixel-evidence-plan.md.
+//
+// Only the latest measurement may update box.verdicts. A slower request
+// may refer to an earlier position. With unchanged geometry, keep reuses
+// existing verdicts and checks new candidates. Defer near misses for
+// whole-line layout until every bar has a result. Those checks cannot
+// change the displayed choice (getBoxMatchInfo).
 const laidIn = box => rmFacts(box).laid;
 const RM_BREATHE_MS = 12;                               // the page stays usable: no longer than this at a stretch
 async function scoreMatches(box, { keep = false } = {}) {
@@ -2284,7 +2084,7 @@ const asEntry = e => (typeof e === 'string' ? { key: e, kind: 'single', name: e,
 
 /** A pin wins while it is on either list. A folded near miss has no index
  *  in the fits and never changes their count or rank. Otherwise follow the
- *  partner's pair pin, then the best-ranked reading (rank.rs, shown_pick). */
+ *  partner's pair pin, then the best-ranked reading. */
 function shownMatch(box, entries, near) {
   const list = entries.map(asEntry);
   if (!list.length) return { name: null, index: -1, entry: null };
@@ -2300,9 +2100,7 @@ function shownMatch(box, entries, near) {
   return shown.near ? { name: miss.name, index: -1, entry: miss } : { name: list[shown.index].name, index: shown.index, entry: list[shown.index] };
 }
 
-/** Pin a reading as the bar's label, by key — a name, or a pair's
- *  `pair:first|last` — or unpin with null. A pair pins (and unpins) both bars
- *  (rank.rs, pin_plan). */
+/** Pin a single name or a pair:first|last key. Pass null to unpin. */
 function setBoxMatch(boxId, key) {
   const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction' || !rmEngine.x) return;
@@ -2321,9 +2119,8 @@ function setBoxMatch(boxId, key) {
   rmRenderBar();
 }
 
-/** Step the shown label through the bar's readings (wraps around). Where no
- *  reading of the list is on the bar, the first step writes the best one
- *  (backwards, the last) (rank.rs, cycle_target). */
+/** Cycle with wraparound. Without a listed label, start at the first reading going
+ * forward or the last going back. */
 function cycleBoxMatch(delta, boxId = typeof utbState !== 'undefined' ? utbState.selectedId : null) {
   const box = boxId ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction' || !rmEngine.x) return;
@@ -2365,19 +2162,12 @@ const isPinned = (box, e) => {
     pair && !box.matchPick && rmBox(e.partnerId)?.matchPick === e.key);
 };
 const isOwnName = (box, e) => readingOrigins(box, e).some(o => o?.list === YOUR_NAMES);
-// A printer moved the letters and the line could not be laid again.
+// Detect printer spacing when line layout failed.
 const printerFallback = box => rmFacts(box).fallback;
-/** Is a bar's shown reading written on the page? A near miss is no fit, and one
- *  the page's pixels speak against is nobody's claim: both stay in the panel,
- *  and are written only when the user pins them. So does a name from a shipped
- *  list on a page no reader has read letter by letter (a digital PDF, whose bar
- *  shows no pixel of the text): that a stranger's name is as wide as the bar is
- *  no reason to write it into somebody's letter. A name of the user's own is
- *  written. Even a unique width can belong to somebody else if the true
- *  spelling is absent from the list: on a Word grid, and where a printer moved
- *  the letters but the line could not be laid again, the pixels must support
- *  the one name left. And where a bar's width is not known, letters that show
- *  at its edge may still be one name's and no other's (rank.rs, is_written). */
+/** Ask rank::is_written before drawing. Pins override automatic labels. Suppress loose
+ * lists and contradictions. Require unique pixel support for unknown widths, Word
+ * grids or failed printer layout. On unread pages only the user’s own names qualify
+ * automatically. Width alone cannot identify anyone. */
 const isWritten = (box, e, loose, entries) => rmAsk('is_written', box, {
   pinned: isPinned(box, e), loose: !!loose, v: rmVerdictCode(entryVerdict(box, e)), own: isOwnName(box, e),
   standing: entries ? standing(box, entries) : 0,
@@ -2411,7 +2201,8 @@ function rmTrackPartner(box, other) {
 function labelBar(box) {
   rmLook(() => {
     if (!rmLive(box) || !rmEngine.x) return;
-    // (asked before a partner that is gone is forgotten: a page that cannot be read costs no pin)
+    // Read the page before clearing a missing partner’s pin. A read error must
+    // preserve it.
     const said = rmLabel(box), { link } = rmRelations(box);
     rmTrackPartner(box, link?.other);
     const { label, tone, align } = !box.matchPick && !link?.other.matchPick
@@ -2423,14 +2214,13 @@ function labelBar(box) {
     rmDraw(box);
   });
 }
-/** … of a bar that is pinned, or whose partner is: the pin is found among the readings. */
+/** Resolve pins on either bar against the readings. */
 function rmPinnedLabel(box) {
   const { entries, near, loose } = getBoxMatchInfo(box);
   const { name: shown, entry } = shownMatch(box, entries, near);
   const label = shown && isWritten(box, entry, loose, entries) ? caseName(box, shown) : '';
   const v = label ? entryVerdict(box, entry) : null;
-  // green says "this one": while the page leaves another name standing, the
-  // label is one of several and stays amber (rank.rs, label_tone)
+  // Use green only when pixel support leaves one reading.
   return { label, ...rmAsk('label', box, {
     labelled: !!label, v: rmVerdictCode(v), tester: typeof ocrTestHypothesis === 'function',
     others: v === 'consistent' && entries.some(e => e !== entry && entryVerdict(box, e) !== 'contradicted'),
@@ -2506,7 +2296,7 @@ function rmOnUndoStack() {
 // ── Selection and new bars ──────────────────────────────────
 
 async function selectRedaction(boxId) {
-  // (a bar is selected with or without the engine: its label and the panel follow when it is there)
+  // Allow selection before startup. Refresh the label and panel when ready.
   const box = typeof utbState !== 'undefined' ? utbState.getBox(boxId) : null;
   if (!box || box.type !== 'redaction') return;
   if (state.currentPage !== box.page && typeof goToPage === 'function') await goToPage(box.page);
@@ -2688,7 +2478,7 @@ const RM_GRADES = {
   raster: ['Estimated', 'The edges are taken from the picture of the page, not from letters.'],
   none: ['Not measured', 'No name could be measured against this bar.'],
 };
-/** → 'exact' | 'guess' | 'side' | 'bound' | 'raster' | 'none' (fit.rs, grade) */
+/** Return the grade from fit.rs (exact, guess, side, bound, raster or none). */
 function rmGrade(box) {
   return rmFacts(box).grade;
 }
@@ -2796,7 +2586,7 @@ function rmRangeText(box) {
     ? `A name may be ${n(r.over)} px wider than the bar and up to ${n(r.under)} px narrower: an edge is the black's, drawn with room to spare.`
     : `A name fits within ±${n(r.over)} px (Tolerance in Settings).`;
 }
-// (letters read at a tolerance place the edges as well, and that is said: nothing read within ±2 may pass for byte-exact)
+// Show the reading tolerance even when both edges are exact.
 const rmReadTol = box => { const n = box.refineInfo?.readTol; return n && rmRefinedHere(box) ? ` The letters beside the bar were read within ±${n} gray levels, not byte for byte.` : ''; };
 const rmGradeWhat = (box, grade) => (grade === 'exact' && box.widthHow?.far
   ? 'One edge is worked out from letters beside the bar, the other from the paragraph the line belongs to.' : RM_GRADES[grade][1]) + rmReadTol(box);
@@ -3027,16 +2817,13 @@ async function rmRenderTry() {
     <span class="rm-try-hint">· Enter adds it</span>`;
 }
 
-// ── The panel: the ℹ card ───────────────────────────────────
-// The ℹ behind a fitting name opens a card with everything about it: how it
-// fits (rmInfoFitHtml — the row has no tooltip), then who it is: every entry that
-// writes the name (a pair's one), as its list records it — the full name,
-// other spellings, a gender, e-mail addresses, a note, the address-book page,
-// the Wikipedia section. Hovering the ℹ shows it, and it stays while the
-// pointer is on it, so its links can be followed; a click (a tap, Enter)
-// pins it until Escape or a click elsewhere, and from the keyboard the focus
-// goes into it. It hangs in the panel (#rm-info-card, outside the scrolling
-// body), under the ℹ or, with more room there, above it.
+// Hover over ℹ to see the fit and up to three source entries. A pair
+// shares one entry. Keep the card open as the pointer moves to a link.
+// Click, tap or press Enter to pin it. Escape or an outside click
+// closes it. Move focus inside only for keyboard activation.
+//
+// Position #rm-info-card outside the scrolling area, above or below
+// the button depending on available space.
 
 const RM_INFO_ENTRIES = 3;
 const RM_INFO_OPEN_MS = 120;    // a pointer passing over an ℹ does not open it
@@ -3168,17 +2955,12 @@ function rmInfoPointer(e) {
   }
 }
 
-// ── The panel: format ───────────────────────────────────────
-// A format opens in the pill editor: its tree as pills on a track — a part
-// (its choices, its case, a full stop after it), the text between parts, a
-// dashed group around what is optional — the selected pill's controls, a
-// palette that adds parts, and the names the format makes. A pill is clicked
-// to change it and dragged to move it; *Type a pattern* is the same format
-// as text, and either follows the other.
+// Keep the pill editor and typed pattern in sync. Pills represent
+// parts, separators and optional groups. Click to edit or drag to move.
+// The preview shows names generated by the current pattern.
 
-// A format's examples: the first person of the enabled lists each variant
-// can write — a whole name if there is one —, the richest variant first: the
-// same people every time, so formats compare at a glance (names.rs).
+// Give stable examples by choosing the first eligible entry per variant, preferring
+// full names and showing the richest variant first.
 function rmSampleNames(parsed, n = 1) {
   return rm('sample_names', { lists: rmLists().lists, variants: parsed.variants || [], n });
 }
@@ -3676,11 +3458,9 @@ function rmRenderNames() {
 
 // ── The panel: wiring ───────────────────────────────────────
 
-// The right side is shared with the host's other side panels (Recto's Text
-// panel, another plugin's), one at a time: a panel shown says so on the bus
-// ('sidepanel:shown', { id }) and every other one hides — so this panel's tool
-// switches to it from whichever panel was showing, and that panel's tool back.
-// Whether it is shown is kept in this browser; the first time, it is.
+// Only one side panel can be visible. Announce this one with
+// sidepanel:shown and hide it when another opens. Remember visibility
+// in this browser. Show the panel on first use.
 const RM_PANEL_KEY = 'recto.nameMatching.open';
 function rmSetPanelOpen(open, { announce = true } = {}) {
   const panel = els.namesPanel;
@@ -3695,14 +3475,10 @@ window.PDFHooks?.on('sidepanel:shown', ({ id } = {}) => {
   const panel = els.namesPanel;
   if (panel && id !== panel.id && !panel.classList.contains('hidden')) rmSetPanelOpen(false, { announce: false });
 });
-// A bar pressed on the page brings its names up: the panel is shown, from
-// whichever panel was showing, and a bar partly out of view comes into it. On
-// release, not on the press: either one moves the page, and the bar would be
-// dragged along under the pointer (a click on a bar half out of view took it,
-// and the whole line it stands on, 190 px down the page). A bar that was dragged
-// stays as it was put: the page does not go after it. A bar chosen in another
-// panel's list leaves that panel where it is, and with a tool in hand a press on
-// the page is the tool's.
+// Wait for pointer release before showing the panel or scrolling a
+// clicked bar into view. Moving the page during a press can drag
+// the bar and its line. Do not scroll after a drag, switch panels
+// for a selection from another list, or intercept an active tool.
 let rmHeld = null, rmResizing = null;   // rmHeld: the bar under a pressed button — { id, at: where it stood, opens, show }
 document.addEventListener('mousedown', e => {
   const id = e.target.closest?.('svg.text-layer .utb-group')?.dataset.id, box = id ? utbState.getBox(id) : null;
@@ -4012,15 +3788,14 @@ function rmWirePanel() {
   rmWireResize(panel);
 }
 
-// The panel is wired and the lists are fetched at once; the panel is drawn,
-// and the lists are read into names, when the engine is there — a moment later.
+// Attach handlers and fetch lists immediately. Draw the panel and process entries once
+// the engine loads.
 document.addEventListener('DOMContentLoaded', () => {
   window.utbUndo?.onChange?.(rmOnUndoStack);
   rmWirePanel();
   loadNameLists();
-  // Until the engine is there the panel's body takes no input: nothing could be
-  // done with it, and what was typed — a letter in the filter, a name entered —
-  // would be dropped, or wiped when the panel is drawn from the settings.
+  // Block input during startup. The first redraw would overwrite edits made before the
+  // engine could process them.
   const body = els.namesPanel?.querySelector?.('.rm-body');
   if (body && !rmEngine.x) body.inert = true;
   rmEngineReady.then(ok => {

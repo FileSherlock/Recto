@@ -1,7 +1,6 @@
-// Every name of the lists, in every face: as wide by the shaper's table as
-// HarfBuzz sets it. Use Recto's shaper and faces with this checkout's lists.
-//
-//   node --test tests/plugins/redaction_matching/widths.test.mjs
+// Compare the advance table with HarfBuzz for every name and installed
+// face. Use Recto's shaper and fonts with this checkout's lists.
+// Run node --test tests/plugins/redaction_matching/widths.test.mjs.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

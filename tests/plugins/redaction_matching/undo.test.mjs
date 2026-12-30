@@ -1,7 +1,5 @@
-// What somebody does to a bar in the panel, on Recto's own undo stack: the
-// host's undo.js and box model with this checkout's api.js, under Node.
-//
-//   node --test tests/plugins/redaction_matching/undo.test.mjs
+// Use Recto's box model and undo stack with the local api.js under Node.
+// Run node --test tests/plugins/redaction_matching/undo.test.mjs.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -27,7 +25,7 @@ async function open(widths, boxes) {
     },
     PDFHooks: { on() {}, emit() {} }, state: { currentPage: 1 }, els: {}, assetURL: p => p, renderBox() {},
     GEO: { docScale: () => 400 / 3, docPxPerPt: () => 4 / 3, docPtToPx: pt => pt * 4 / 3 },
-    // the engine as the page fetches it, and the lists
+    // Load the local engine and serve the test lists.
     fetch: async file => (/\.wasm$/.test(file)
       ? { ok: true, arrayBuffer: async () => fs.readFileSync(new URL(`../../../web/plugins/redaction_matching/${path.basename(String(file))}`, import.meta.url)) }
       : { ok: true, text: async () => JSON.stringify(/names/.test(file) ? [person('Ada', 'Quinn'), person('Bo', 'Marsh'), person('Cy', 'Dee')] : []) }),

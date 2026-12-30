@@ -1,12 +1,6 @@
-// matching.test.mjs — the matcher under Node with the viewer's globals
-// stubbed: which names fit a bar (pixel tolerance vs the pen-exact lattice a
-// refiner can vouch for), the loose fallback, how page-pixel verdicts from an
-// optional hypothesis tester rank the list, two bars read as one name, the
-// formats (their parts, optional groups and choices, and what the pill
-// editor does to them), the lists and filters the names come from, and what
-// the ℹ card says of the entries behind a name. Run directly
-// (`node tests/plugins/redaction_matching/matching.test.mjs`) or with the
-// whole suite (`node --test "tests/**/*.test.mjs"`).
+// Run api.js under Node with viewer stubs. Check width limits, fallback
+// matches, pixel ranking, pairs, formats, filters, lists and the info card.
+// Run node tests/plugins/redaction_matching/matching.test.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -42,7 +36,7 @@ globalThis.GEO = { docScale: () => 100 * 96 / 72, docPxPerPt: () => 96 / 72, doc
 const HB = { Ada: 30.0, Bob: 40.0, 'Cy Dee': 50.0 };
 globalThis.assetURL = (p) => p;
 globalThis.Shaping = { widths: async (body) => ({ results: body.strings.map((s) => ({ width: HB[s] ?? 0 })) }) };
-// The engine (engine.wasm, beside api.js) is fetched as the page fetches it; no list is.
+// Load engine.wasm beside api.js as the browser does. Do not fetch lists.
 globalThis.fetch = async (url) => (/\.wasm$/.test(url)
   ? { ok: true, arrayBuffer: async () => fs.readFileSync(path.join(root, path.basename(String(url)))) }
   : { ok: false, status: 404 });
@@ -1992,11 +1986,11 @@ test('a width needs two fixed points: with one, or none, it is said to be unknow
   assert.doesNotMatch(rmEdgeText(doubt, 'left')[1] + rmTolChip(doubt), /further off|undefined|NaN/);
   assert.match(rmTolChip(doubt), /covers nearly all of the letter there/);
   assert.match(rmTolChip(mk({ left: ink, right: word })), /further off than a space/);
-  // … and one that shows and was not told
+  // Part of a hidden letter extends past the bar.
   const tip = mk({ left: { kind: 'ink', reason: 'tip', token: 'only', space: 4 }, right: word });
   assert.match(rmEdgeText(tip, 'left')[1], /hidden letter shows past the black/);
   assert.match(rmTolChip(tip), /hidden letter shows past the black/); assert.doesNotMatch(rmTolChip(tip), /further off|covers nearly all/);
-  // letters read at a tolerance are said to be, whatever the grade
+  // Show the grey-level tolerance even for an exact width.
   const loose = mk({ ...two['two words'][0], readTol: 2 });
   assert.equal(rmGrade(loose), 'exact');
   assert.match(rmHowHtml(loose), /read within ±2 gray levels, not byte for byte/);

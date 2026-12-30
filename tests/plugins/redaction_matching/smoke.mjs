@@ -1,6 +1,5 @@
-// A bar pressed on the page brings its names up, in the real app: from a closed
-// panel and from another panel, and without the bar being dragged along when the
-// opening panel moves the page, or when the page goes to a bar half out of view.
+// Click a bar with the panel closed or another panel open. Opening
+// the panel or scrolling the bar into view must leave the bar in place.
 export async function exercise(page, doc, note) {
   if (doc.name !== 'startup') return;
   const bar = () => page.evaluate(() => {

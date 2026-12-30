@@ -1,9 +1,5 @@
-// The engine beside api.js (engine.wasm): built from the sources it says it
-// was built from, its letters this JavaScript's and its Letter case
-// text_tool's — the matcher was JavaScript once, and a name must not fit a bar
-// in one language and miss it in the other.
-//
-//   node --test tests/plugins/redaction_matching/engine.test.mjs
+// Check engine.wasm against its sources, Node’s Unicode rules and text_tool’s letter
+// case. Run node --test tests/plugins/redaction_matching/engine.test.mjs.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,12 +12,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..', '..'), plugin = path.join(repo, 'web', 'plugins', 'redaction_matching');
 const skip = !fs.existsSync(path.join(plugin, 'api.js')) && 'plugin not installed';
 
-// The engine the suite runs: the plugin's own — or the one RM_WASM names, an
-// engine built with one thing changed, to see whether a test notices
-// (tools/mutants.mjs abi). That one carries no stamp of the sources.
+// Use the shipped binary unless RM_WASM selects a mutation build. Those builds lack
+// the source stamp.
 const ENGINE = process.env.RM_WASM || path.join(plugin, 'engine.wasm');
 
-// The page api.js needs to start: nothing but the core's names, and the engine's file.
+// Stub the core globals and serve the local binary.
 async function page(extra = {}) {
   const ctx = vm.createContext({
     console, setTimeout, clearTimeout, performance, structuredClone, TextEncoder, TextDecoder,
@@ -45,7 +40,7 @@ test('the host\'s defaults are the engine\'s, and every format it offers reads',
   const p = await page(), defs = p.sees('rmEngine.defs');
   assert.equal(p.sees('DEFAULT_NAME_FORMAT'), defs.default_format);
   assert.equal(p.sees('RM_DEFAULT_TOLERANCE_PX'), defs.consts.RM_DEFAULT_TOLERANCE_PX);
-  // (the parts as the editor offers them, in their order: written here, so that the engine's answer is held to something)
+  // Check editor order against an independent list of fields.
   assert.equal(Object.keys(p.sees('NAME_PART_DEFS')).join(), 'first,firstInitial,middle,middleInitial,last,lastInitial,nickname,prefix,suffix,mr,ms,mrs,miss,email,emailUser,emailDomain');
   assert.equal(defs.parts.map(d => d.field).join(), Object.keys(p.sees('NAME_PART_DEFS')).join());
   const offered = [...p.sees('NAME_FORMAT_PRESETS'), ...defs.fields.flatMap(f => [...f.on, ...f.off])];
@@ -63,23 +58,21 @@ test('a question the engine cannot answer is said in words, and the next one is 
   assert.throws(() => p.rm('parse_pattern', { src: 5 }), /parse_pattern: arguments/);
   assert.throws(() => p.rm('fit_range', {}), /fit_range: arguments/);
   assert.equal(p.rm('format_label', { src: '{LAST}, {First}' }), 'LAST, First');
-  // numbers JSON cannot say cross as words, both ways
+  // Special numbers must survive a round trip.
   const box = { id: 'b', type: 'redaction', page: 1, x: 10, y: 0, w: 50, h: 16, tolerance: NaN, refineInfo: { x: 10, w: 50, left: { kind: 'word' }, right: null, margin: { right: true } } };
   assert.ok(Number.isNaN(p.effectiveTolerance(box)));
   assert.equal(p.fitRange({ ...box, tolerance: 3 }).under, Infinity);
-  // … the scale of the page among them: an em is the size times whatever the core says a point is
+  // Include the page scale when converting type size to pixels.
   for (const [scale, em] of [[2, 24], [NaN, NaN], [Infinity, Infinity], ['1.5', 18], [null, 0], [undefined, NaN]]) {
     p.GEO = { docPxPerPt: () => scale };
     assert.ok(Object.is(p.emPx(box), em), `a scale of ${scale}`);
   }
 });
 
-// Whatever the page hands over, the engine answers or says in words why not:
-// it never falls over (a trap would leave every later question unanswered too).
+// Malformed requests must return a result or an error without trapping. A trap would
+// interrupt subsequent calls.
 test('no question, however malformed, makes the engine fall over', { skip }, async () => {
-  // … asked of a page with nothing on it, and of one with a line of text, bars
-  // between pens whose padding shows, a pair of halves and a name in quotes
-  // before its address: there the engine's own questions to the page are answered
+  // Exercise both an empty page and one with text, measured padding and linked bars.
   const chars = [...'From: "'].map((c, k) => ({ c, x: k * 6, w: 6 }));
   const pen = (id, x, more = {}) => ({ id, type: 'redaction', page: 1, x, y: 5, w: 50, h: 16, sizePt: 12, ink: { x0: x - 2, x1: x + 52.5 },
     refineInfo: { exact: true, source: 'ocr', x, w: 50, left: { kind: 'word', space: 1 }, right: { kind: 'word', space: 1 } }, ...more });
@@ -130,10 +123,7 @@ test('no question, however malformed, makes the engine fall over', { skip }, asy
   for (const [name, args] of [['rm_verdict', [9, 9, 9]], ['rm_fits', [NaN, NaN, NaN, NaN]], ['rm_pinned', [1, 2, 3, 4]]]) assert.equal(typeof p.sees('rmEngine.x')[name](...args), 'number');
 });
 
-// The engine by itself, as api.js holds it: a question in, an answer out, and
-// `pull` what the page says when the engine asks about it — a text, or
-// [a text, the word beside it] (beside a list of bars: the place of the bar
-// the question is about, + 1).
+// Call the binary directly and supply a callback for page data.
 async function engine(pull) {
   let x;
   const enc = new TextEncoder(), dec = new TextDecoder();
@@ -156,22 +146,21 @@ async function engine(pull) {
   return Object.assign(ask, { exports: x });
 }
 
-// A page the engine cannot read is not an empty page: the question fails, in
-// words, where an answer made of half a page would be a wrong one.
+// Reject unreadable replies. A partial page could silently change a match.
 test('an answer of the page the engine cannot read fails the question', { skip }, async () => {
   const bar = { id: 'b', me: true, page: 0, x: 10, y: 5, w: 50, h: 16, ri: { x: 10, w: 50 } }, asked = [];
   let page = () => null;
   const ask = await engine((kind, a) => { asked.push(kind); return page(kind, a); });
   assert.deepEqual(ask('link_for', { bar }), { ok: null }, 'a page with nothing to say is an empty page');
   assert.deepEqual(asked, [1], 'the page\'s bars are asked for');
-  // … but only where the answer can turn on them: a bar no refiner looked at has no link, one that is no address no twin
+  // Ask only when relevant. For example, an unrefined bar cannot have a link.
   assert.deepEqual([ask('link_for', { bar: { ...bar, ri: undefined } }), ask('twin_bar', { bar })], [{ ok: null }, { ok: null }]);
   assert.deepEqual(asked, [1], 'the page is not asked');
   page = () => [JSON.stringify([{ ...bar, me: undefined }, { ...bar, id: 'c', me: undefined, x: 70 }]), 1];
   assert.deepEqual(ask('link_for', { bar }), { ok: null });
   for (const said of ['[{"id":', '{"bars":[]}', '[{"id":"c","x":"wide"}]', 'no']) {
     page = () => said;
-    // (… each time it is asked: what could not be read is not kept, as an empty page, under its bytes)
+    // Never cache a failed read as an empty page.
     for (const time of ['first', 'second', 'third'])
       assert.match(ask('link_for', { bar }).err ?? '', /^the page's answer to pull 1: /, `${said}, the ${time} time`);
   }
@@ -180,10 +169,7 @@ test('an answer of the page the engine cannot read fails the question', { skip }
   assert.deepEqual(ask('format_label', { src: '{First} {Last}' }), { ok: 'First Last' });
 });
 
-// There is one engine, and a call in progress has it: a question asked from
-// inside the page's answer to a pull is refused in words by the engine itself,
-// and the question around it is answered as if nothing had been asked. (The
-// host then fails the outer one too: the test after next.)
+// Reject nested calls during a pull. The outer call already owns the engine.
 test('a question asked while the page answers a pull is refused by the engine', { skip }, async () => {
   const word = { kind: 'word' };
   const a = { id: 'a', page: 0, x: 60, y: 100, w: 18, h: 16, size: 12, ri: { x: 60, w: 18, left: word, br: true } };
@@ -199,9 +185,7 @@ test('a question asked while the page answers a pull is refused by the engine', 
   assert.deepEqual(ask('link_for', { bar: { ...a, me: true } }), alone, 'and the next one');
 });
 
-// Beside a list of bars the page says which of them the question is about (its
-// place, + 1). A place past the list's end is none of them — "it is not among
-// them" — and no fall.
+// The host sends a one-based bar position. Treat an out-of-range index as absent.
 test('a place of the asked bar past the end of the page\'s bars is none', { skip }, async () => {
   const word = { kind: 'word' };
   const a = { id: 'a', page: 0, x: 60, y: 100, w: 18, h: 16, size: 12, ri: { x: 60, w: 18, left: word, br: true } };
@@ -217,9 +201,7 @@ test('a place of the asked bar past the end of the page\'s bars is none', { skip
   assert.deepEqual(ask('link_for', { bar: { ...b, me: true } }), { ok: { i: 0, id: 'a', role: 'last', kind: 'row' } });
 });
 
-// The engine gives back what it takes — a question, an answer, what the page
-// said to a pull, whatever their size (the answer "[]" is two bytes), why it
-// fell: its memory after a thousand rounds is its memory after twenty thousand.
+// Check that requests, replies and page data release their memory across sizes.
 test('the engine gives back the room it takes', { skip }, async () => {
   const bar = { id: 'b', me: true, page: 0, x: 10, y: 5, w: 50, h: 16, ri: { x: 10, w: 50 } };
   let said = '[]';
@@ -238,9 +220,7 @@ test('the engine gives back the room it takes', { skip }, async () => {
   assert.equal(x.memory.buffer.byteLength, size, 'no room is lost');
 });
 
-// Three questions are asked for every name of every bar, and so are plain
-// numbers in and out, exports of their own (abi.rs). Each must say what the
-// question in words says, argument for argument.
+// Compare the three numeric shortcuts with their full JSON calls.
 test('the three numeric exports answer as the questions they stand for', { skip }, async () => {
   const p = await page(), x = p.sees('rmEngine.x'), num = p.sees('rmNum');
   const codes = [0, 1, 2, 3, 4, 5];
@@ -249,23 +229,21 @@ test('the three numeric exports answer as the questions they stand for', { skip 
   assert.ok(codes.some(a => codes.some(b => x.rm_verdict(0, a, b) !== x.rm_verdict(1, a, b))), 'a pair is judged by both its halves');
   for (const over of [0, 0.5, 3, NaN, Infinity]) for (const under of [0, 0.25, 6.4, NaN, Infinity]) for (const measured of [47, 50, 50.5, 53, 56.4, NaN]) for (const bar of [50, NaN])
     assert.equal(!!x.rm_fits(over, under, measured, bar), p.rm('fits_range', { over: num(over), under: num(under), measured: num(measured), bar: num(bar) }), `rm_fits(${over}, ${under}, ${measured}, ${bar})`);
-  // isPinned: this reading is the bar's pick — or it is a pair's, the bar has none of its own and its partner's is this one
+  // Check the partner’s pair pin only if this bar has no pin.
   for (let m = 0; m < 16; m++) {
     const [same, pair, has, partner] = [m & 1, m & 2, m & 4, m & 8].map(Boolean);
     assert.equal(!!x.rm_pinned(same, pair, has, partner), same || (pair && !has && partner), `rm_pinned(${same}, ${pair}, ${has}, ${partner})`);
   }
 });
 
-// A page's bars are the same bytes whichever of them a question is about, and
-// the engine reads them once and keeps them while they are (abi.rs, Kept).
-// What it keeps must not show: an engine that has answered a thousand
-// questions about a handful of pages says what a new one says.
+// Reuse decoded bars only for identical bytes. Compare with a fresh read after
+// changing the current bar, page or contents.
 test('the engine keeps a page\'s bars from question to question and answers as one that keeps nothing', { skip }, async () => {
   let s = 99;
   const r = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const pick = list => list[Math.floor(r() * list.length)];
   const side = () => pick([undefined, undefined, { kind: 'word' }, { kind: 'column' }]);
-  // nine pages (more than the engine keeps), bars in rows, a pair of halves on some
+  // Use nine pages to exceed the cache and include linked bars.
   const pages = Array.from({ length: 9 }, (_, p) => Array.from({ length: 2 + Math.floor(r() * 6) }, (_, k) => {
     const x = 40 + k * 90, left = side(), right = side();
     return { id: `p${p}b${k}`, page: p, x, y: 100 + 22 * Math.floor(k / 3), w: 70 + Math.floor(r() * 20), h: 16, size: 12, field: pick([undefined, undefined, 'twin', 'address']),
@@ -277,7 +255,7 @@ test('the engine keeps a page\'s bars from question to question and answers as o
   let asked = 0, linked = 0, twins = 0;
   for (let n = 0; n < 1500; n++) {
     at = { p: Math.floor(r() * pages.length) }; at.k = Math.floor(r() * pages[at.p].length);
-    // (now and then a bar changes: the page's bytes are others)
+    // Change a bar periodically to invalidate the bytes.
     if (r() < 0.1) pages[at.p][at.k].x += pick([0.5, -3, 40]);
     const bar = { ...pages[at.p][at.k], me: true };
     for (const f of [pick(['link_for', 'relations']), pick(['twin_bar', 'relations'])]) {
@@ -291,10 +269,8 @@ test('the engine keeps a page\'s bars from question to question and answers as o
   assert.ok(asked === 3000 && linked > 100 && twins > 20, `${asked} questions, ${linked} with a link, ${twins} with a twin`);
 });
 
-// The host writes a bar's view once and keeps it while the bar reads the same
-// (rmBarRaw); a list's bytes while each of its bars does. Whatever is changed
-// on a box, in place or by a new object, the bytes a pull hands over are those
-// of the views made afresh.
+// Change every input to rmBarRaw, including nested values. Compare cached and fresh
+// views so edits cannot leave stale data.
 test('what the host keeps of a bar\'s view is never stale', { skip }, async () => {
   const p = await page();
   let s = 7;
@@ -306,7 +282,7 @@ test('what the host keeps of a bar\'s view is never stale', { skip }, async () =
     margin: pick([undefined, { left: r() < 0.5, right: r() < 0.5 }]), blocked: pick([undefined, { left: r() < 0.5, right: r() < 0.5 }]), left: side(), right: side() }]);
   const fresh = k => ({ id: `b${k}`, type: 'redaction', page: pick([1, 2, '1']), x: num(), y: num(), w: num(), h: num(), sizePt: num(), uppercase: pick([false, true, 'last']), tolerance: num(),
     refineInfo: refine(), ink: pick([undefined, { x0: num(), x1: num() }]), widthHow: pick([undefined, { far: pick(['left', undefined]), lineLimit: num() }]), nameSettings: pick([undefined, { field: pick(['twin', 'address', null]) }]) });
-  // one change to a box: a field set, an object replaced, or something inside one set in place
+  // Set a field, replace an object or edit it in place.
   const change = b => pick([
     () => { b[pick(['x', 'y', 'w', 'h', 'sizePt', 'tolerance'])] = num(); },
     () => { b[pick(['widthRule', 'widthFace', 'widthLoosePens', 'widthOpenSide', 'widthError', 'uppercase'])] = pick([undefined, true, 'left', 'both', '', 0]); },
@@ -342,9 +318,7 @@ test('what the host keeps of a bar\'s view is never stale', { skip }, async () =
   assert.ok(changed > 1000 && same > 500, `${changed} pulls after a change that shows, ${same} with nothing changed`);
 });
 
-// A page of bars and lines for the tests of what is kept between questions:
-// rows of bars that a refiner looked at, some of them halves, in quotes or
-// addresses, over text of a reader's and the PDF's own.
+// Build rows of refined bars and text for cache tests.
 function crowd(r, pick, { pages = 3, bars = 8 } = {}) {
   const side = () => pick([undefined, null, { kind: 'word', space: pick([1, 2.5]) }, { kind: 'column', space: 1 }, { kind: 'ink' }]);
   const boxes = [];
@@ -367,9 +341,8 @@ const PEOPLE = [{ first: ['Ada'], last: ['Quinn'] }, { first: ['Bo'], last: ['Ma
 const shaper = (asked = []) => ({ widths: async body => { asked.push(body); return { results: body.strings.map(s => ({ width: [...s].reduce((w, c) => w + 5 + (c.charCodeAt(0) % 7) / 2, 0) * (body.family === 'Arial' ? 1.1 : 1) })) }; } });
 const GEO = { docScale: () => 400 / 3, docPxPerPt: () => 96 / 72, docPtToPx: pt => pt * 96 / 72 };
 
-// A run of questions reads the page once (rmLook; abi.rs, "A look"). What it
-// answers is what each question answers by itself — also when a box was changed
-// between two runs, or in the middle of one by the plugin's own hand.
+// Compare a shared rmLook with separate calls. Each page should be read once per
+// batch.
 test('a run of questions answers as each question does alone', { skip }, async () => {
   const r = seeded(11), pick = list => list[Math.floor(r() * list.length)], bar = o => o && { other: o.other?.id, role: o.role, kind: o.kind };
   const p = await page({ utbState: model([]), Shaping: shaper(), GEO, renderBox() {} });
@@ -387,12 +360,12 @@ test('a run of questions answers as each question does alone', { skip }, async (
       const single = bars.map(alone);
       for (const whole of [true, false]) assert.deepEqual(p.rmLook(() => bars.map(alone), whole), single, `round ${round}, step ${step}, ${whole ? 'the whole document' : 'a few bars'}`);
       single.forEach(x => { linked += !!x.link; twins += !!x.twin; });
-      // … a bar is moved while the run is on, and the run told so
+      // Signal a move during the batch.
       const b = pick(bars), by = pick([0.5, -40, 90]);
       const during = p.rmLook(() => { bars.map(alone); b.x += by; p.rmLookAgain(); return bars.map(alone); }, r() < 0.5);
       assert.deepEqual(during, bars.map(alone), `round ${round}, step ${step}: moved in the middle`);
       again++;
-      // a label in one question, and in the several it is made of
+      // Compare label_bar with its individual calls.
       for (const x of bars) {
         const { entries, near, loose } = p.getBoxMatchInfo(x), said = p.rmLabel(x), { tone, align, label } = p.rmPinnedLabel(x), { name } = p.shownMatch(x, entries, near);
         assert.deepEqual([said.shown, said.tone, said.align, said.n, said.standing, said.loose], [name, tone, align, entries.length, p.sees('standing')(x, entries), loose]);
@@ -405,9 +378,8 @@ test('a run of questions answers as each question does alone', { skip }, async (
   assert.equal(p.sees('rmEngine.restarts'), 0);
 });
 
-// What is measured stays on a bar as numbers until somebody asks for
-// `box.widths` (rmHoldWidths): then it is an object like any other, and what is
-// written on it counts — on that bar, and no other that was measured alike.
+// Check that widths stay numeric until first access. Changes to the resulting object
+// must affect only that bar.
 test('a bar\'s widths are numbers until they are asked for, and then what is written on them counts', { skip }, async () => {
   const bar = (id, more) => ({ id, type: 'redaction', page: 1, x: 100, y: 100, w: 60, h: 16, sizePt: 12, tolerance: 3, fontFamily: 'Times New Roman', ...more });
   const two = [bar('a'), bar('b', { y: 200 })], held = b => typeof Object.getOwnPropertyDescriptor(b, 'widths').get === 'function';
@@ -419,7 +391,7 @@ test('a bar\'s widths are numbers until they are asked for, and then what is wri
   assert.equal(p.rmWidthOf(a, names[0]), (await p.measureNames(a, [...names])).widths[names[0]]);
   assert.equal(p.rmWidthOf(a, 'Nobody'), undefined);
   assert.ok(held(a));
-  // looked at: an object with every name, own, enumerable and to be written on
+  // Check that the properties are writable, enumerable and owned by the object.
   const keys = Object.keys(a), widths = a.widths;
   assert.ok(!held(a) && held(b) && a.widths === widths);
   assert.deepEqual([Object.keys(a), Object.keys(widths)], [keys, [...names]]);
@@ -431,7 +403,7 @@ test('a bar\'s widths are numbers until they are asked for, and then what is wri
   assert.equal(fits(b), before, 'the bar measured alike keeps its own');
   delete widths[other];
   assert.ok(!p.getBoxMatches(a).includes(other));
-  // put there by somebody else, copied, taken away
+  // Replace, copy and delete widths.
   b.widths = { [other]: 60 };
   assert.deepEqual([...p.getBoxMatches(b)], [other]);
   await p.calculateWidthsForRedaction('b');
@@ -441,15 +413,15 @@ test('a bar\'s widths are numbers until they are asked for, and then what is wri
   await p.calculateWidthsForRedaction('b');
   delete b.widths;
   assert.deepEqual([...p.getBoxMatches(b)], []);
-  // a name every object answers to is no width where it has none
+  // An inherited key must not count as a measured name.
   p.setNameList('people', ['constructor', 'toString', 'Ada Quinn'].map(n => ({ last: [n] })));
   p.Shaping.widths = async body => ({ results: body.strings.map(s => ({ width: s === 'constructor' ? 60 : s === 'toString' ? 0 : 61 })) });
   await p.calculateAllWidths();
   assert.deepEqual([...p.getBoxMatches(a)], ['constructor', 'Ada Quinn']);
 });
 
-// Most bars of a document ask for the same names in the same face: in one pass
-// the shaper is asked once — and what a reader says of one bar is that bar's.
+// Shape identical inputs once per pass. Keep reader overrides and errors local to each
+// bar.
 test('a pass asks the shaper once for what its bars share, and the next pass asks again', { skip }, async () => {
   const bar = (id, more) => ({ id, type: 'redaction', page: 1, x: 100, y: 100 + 30 * id, w: 60, h: 16, sizePt: 12, tolerance: 3, fontFamily: 'Times New Roman', ...more });
   const bars = [bar(1), bar(2), bar(3), bar(4, { fontFamily: 'Arial' }), bar(5, { sizePt: 14 }), bar(6, { bold: true }), bar(7, { uppercase: true }), bar(8, { letterSpacing: 0.1 }), bar(9, { spaceWidth: 5, defaultSpaceWidth: false })];
@@ -464,14 +436,14 @@ test('a pass asks the shaper once for what its bars share, and the next pass ask
   await p.calculateAllWidths();
   assert.equal(asked.length, 7, 'the next pass asks again');
   bars.forEach((b, i) => assert.deepEqual({ ...b.widths }, alone[i], `bar ${b.id}`));
-  // a reader has other widths for one bar, and none for one name of another
+  // Override one bar and omit one width on another.
   p.ocrMeasureWidths = async (box, strings) => (box.id === 2 ? { widths: strings.map((_, i) => 50 + i) } : box.id === 3 ? { rule: 'Word', widths: strings.map((_, i) => (i ? 60 : null)) } : null);
   await p.calculateAllWidths();
   assert.deepEqual({ ...bars[0].widths }, alone[0]);
   assert.deepEqual(Object.values(bars[1].widths), [...p.getBoxCandidates(bars[1])].map((_, i) => 50 + i));
   assert.deepEqual([Object.keys(bars[2].widths).length, bars[2].unshaped], [p.getBoxCandidates(bars[2]).length - 1, 1]);
   assert.deepEqual([bars[0].unshaped, bars[1].unshaped], [0, 0]);
-  // an error is not kept: the shaper that failed for one bar is asked for the next
+  // Retry shaping after an error.
   delete p.ocrMeasureWidths;
   let failed = 0;
   const well = p.Shaping.widths;
@@ -480,9 +452,7 @@ test('a pass asks the shaper once for what its bars share, and the next pass ask
   assert.ok(bars[0].widthError && !Object.keys(bars[0].widths).length && !bars[1].widthError && Object.keys(bars[1].widths).length);
 });
 
-// The document's habits are read a page at a time, and a page only when it
-// reads differently (surnameHabit; place.rs, surname_habit). Whatever changes,
-// they are what the whole document says read afresh.
+// Compare incremental surname counts with a full recount. Reread only changed pages.
 test('the habits of a document are those of its pages as they stand', { skip }, async () => {
   const r = seeded(5), pick = list => list[Math.floor(r() * list.length)];
   const p = await page({ utbState: model([]), renderBox() {} });
@@ -520,7 +490,7 @@ test('the habits of a document are those of its pages as they stand', { skip }, 
       p.surnameHabit();
     }
   }
-  // the one page that said so goes, and what it said with it
+  // Remove the only page contributing that count.
   const line = (id, page, text) => ({ id, type: 'ocr', page, x: 0, y: 0, w: 300, h: 14, text });
   p.utbState.boxes = [line('a', 1, 'nothing here'), line('b', 2, 'saw Quinn, saw Quinn and saw Quinn')];
   assert.equal(p.surnameHabit().alone, true);
@@ -529,9 +499,8 @@ test('the habits of a document are those of its pages as they stand', { skip }, 
   assert.ok(quiet > 10 && one > 30 && seen.alone > 15 && seen.capitals > 15 && seen.neither > 30, JSON.stringify({ quiet, one, ...seen }));
 });
 
-// Half a surrogate pair is no letter to the JavaScript matcher, and the page
-// goes on with it. To the engine it crosses as U+FFFD — no letter either, one
-// unit long — and nothing is refused: not a page's text, not a name, not a format.
+// A lone surrogate crosses as U+FFFD. It must neither count as a letter nor prevent
+// other names from matching.
 test('half a surrogate pair crosses to the engine, in a text, a name and a format', { skip }, async () => {
   const half = '\ud83d', other = '\udc00';
   const boxes = [
@@ -551,9 +520,7 @@ test('half a surrogate pair crosses to the engine, in a text, a name and a forma
   assert.equal(p.nameFromPattern(parsed.variants[0], { first: 'Ada', last: 'Quinn' }), 'Ada\ufffdQuinn');
 });
 
-// A trap gives back neither its stack nor what it had taken: the host starts
-// a new engine from the same module, and what the engine held — the lists —
-// is sent again when next asked for.
+// Simulate a trap. The replacement instance must reload lists and answer later calls.
 test('after a trap the engine is started afresh and answers as before', { skip }, async () => {
   const p = await page();
   p.setNameList('people', [{ first: ['Ada'], last: ['Quinn'] }, { first: ['Bo'], last: ['Marsh'], gender: 'm' }]);
@@ -572,9 +539,7 @@ test('after a trap the engine is started afresh and answers as before', { skip }
     assert.equal(names(), before, 'with the lists it held');
   }
   assert.notEqual(p.sees('rmEngine.x'), engine0);
-  // … and real ones. No question the page asks makes the engine fall over, so
-  // it has one that does nothing else (`fall`): the engine says why in its own
-  // words, a new one is started, and it answers as before.
+  // Trigger a real trap with the test-only fall request.
   for (let fall = 1; fall <= 2; fall++) {
     const fallen = p.sees('rmEngine.x'), restarts = p.sees('rmEngine.restarts');
     assert.throws(() => p.rm('fall'), /fall failed in the engine: panicked at [^]*asked to fall/);
@@ -583,7 +548,7 @@ test('after a trap the engine is started afresh and answers as before', { skip }
     assert.equal(p.rm('format_label', { src: '{LAST}' }), 'LAST');
     assert.equal(names(), before);
   }
-  // … and a trap that says nothing: a request that lies outside the engine's memory
+  // An out-of-bounds request traps without a panic message.
   {
     const fallen = p.sees('rmEngine.x'), restarts = p.sees('rmEngine.restarts');
     p.sees('rmEngine').x = { ...fallen, rm_call: () => fallen.rm_call(0xfffffff0, 64, 0, 0) };
@@ -592,9 +557,8 @@ test('after a trap the engine is started afresh and answers as before', { skip }
     assert.equal(p.rm('format_label', { src: '{LAST}' }), 'LAST');
     assert.equal(names(), before);
   }
-  // Where a browser will not start another at once, the fallen engine goes on:
-  // what it was doing is forgotten (rm_reset), what it holds is kept — until
-  // one started in the browser's own time takes its place.
+  // If immediate restart fails, reset the trapped instance until the asynchronous
+  // replacement is ready.
   const WA = p.sees('WebAssembly'), Instance = WA.Instance, same = p.sees('rmEngine.x'), warned = [];
   WA.Instance = function () { throw new Error('no new engine to be had'); };
   p.console = { ...console, warn: (...a) => warned.push(a.join(' ')) };
@@ -607,7 +571,7 @@ test('after a trap the engine is started afresh and answers as before', { skip }
     // … and again, as often as it falls
     assert.throws(() => p.rm('fall'), /asked to fall/);
     assert.equal(names(), before);
-    // the one that was started meanwhile takes its place, and is given the lists
+    // Check the replacement and its lists.
     await p.sees('rmEngine.coming');
     assert.notEqual(p.sees('rmEngine.x'), same, 'a new engine has taken its place');
     assert.equal(p.sees('rmEngine.coming'), null);
@@ -616,18 +580,14 @@ test('after a trap the engine is started afresh and answers as before', { skip }
     WA.Instance = Instance;
     p.console = console;
   }
-  // a pattern nested 40,000 deep is no fall: it is read without a stack of its own
+  // Parse 40,000 nested groups without exhausting the stack.
   const restarts = p.sees('rmEngine.restarts');
   assert.match(p.parseNamePattern(`${'['.repeat(40000)}{First}${']'.repeat(40000)}`).error, /^It makes 40001 variants/);
   assert.equal(p.sees('rmEngine.restarts'), restarts);
 });
 
-// "Nothing there" and "could not look" are two answers. A box that throws
-// when it is read — a letter that is no object, a getter of another plugin's —
-// makes the JavaScript's question throw. Here the engine asks the page while
-// it works: the page says nothing, the engine finishes, and the question
-// fails with the page's own error. Nothing is made of half a page — no link
-// taken for missing, no pin dropped, no habit of the document kept.
+// Propagate exceptions after the pull returns. Reading part of the page must never
+// clear a pair pin.
 test('a page that cannot be read fails the question, with the page\'s own error', { skip }, async () => {
   const bar = (id, x, more = {}) => ({ id, type: 'redaction', page: 1, x, y: 5, w: 50, h: 16, sizePt: 12,
     refineInfo: { exact: true, source: 'ocr', x, w: 50, left: { kind: 'word', space: 1 }, right: { kind: 'word', space: 1 } }, ...more });
@@ -642,7 +602,7 @@ test('a page that cannot be read fails the question, with the page\'s own error'
   assert.deepEqual(link(), ['b2', 'first']);
   const line = p.barLine(b1).before;
   assert.match(line, /^Seen by Quinn and/);
-  // the other bar cannot be read, once: the question throws what the page threw, and the engine is the same one
+  // Fail one read of the partner. Propagate the original error and keep the engine.
   const x = p.sees('rmEngine.x');
   let thrown = 0;
   Object.defineProperty(b2, 'y', { get() { if (!thrown++) throw new Error('this box cannot be read just now'); return 5; }, set() {}, configurable: true });
@@ -651,7 +611,7 @@ test('a page that cannot be read fails the question, with the page\'s own error'
   assert.deepEqual(link(), ['b2', 'first'], 'the next question reads the page whole');
   assert.equal(p.sees('rmEngine.x'), x, 'the engine did not fall');
   assert.equal(p.sees('rmEngine.restarts'), 0);
-  // a letter that is no object: the line is not read as half a line
+  // Reject the entire line if a character record is invalid.
   boxes[0].baseCharPositions = chars.map((c, k) => (k === 3 ? null : c));
   const typeError = e => e.name === 'TypeError';      // (the page's own TypeError, of another realm than this test's)
   assert.throws(() => p.barLine(b1), typeError);
@@ -659,7 +619,7 @@ test('a page that cannot be read fails the question, with the page\'s own error'
   boxes[0].baseCharPositions = chars;
   assert.equal(p.barLine(b1).before, line);
   assert.equal(typeof p.surnameHabit().alone, 'boolean');
-  // a question asked from inside the page's answer is refused, and fails the one that asked
+  // Reject the nested request and fail its caller.
   let inside = false, nested = 0;
   Object.defineProperty(b2, 'y', { get() { if (!inside && !nested++) { inside = true; try { p.linkFor(b2); } finally { inside = false; } } return 5; }, set() {}, configurable: true });
   assert.throws(link, /a call is in progress/);
@@ -668,11 +628,10 @@ test('a page that cannot be read fails the question, with the page\'s own error'
   assert.deepEqual(link(), ['b2', 'first']);
 });
 
-// What the engine cannot give room for is said, and a new engine started — an
-// answer is never written where there is no room (address 0), and an address
-// past 2 GiB, which WebAssembly hands over negative, is read as it is meant.
+// Allocation failure must raise an error and restart the engine. Never write to
+// address zero.
 test('no room in the engine is said, and an address past 2 GiB is read unsigned', { skip }, async t => {
-  // the engine by itself: a length nothing can have is answered 0, not by falling over
+  // Impossible sizes must return zero without trapping.
   const pulls = [];
   const ask = await engine(kind => { pulls.push(kind); return null; });
   const bare = ask.exports;
@@ -680,7 +639,7 @@ test('no room in the engine is said, and an address past 2 GiB is read unsigned'
   assert.equal(bare.rm_alloc(0xffffffff), 0);
   bare.rm_free(0, 0x7ffffff9);
   assert.deepEqual(ask('format_label', { src: '{First}' }), { ok: 'First' });
-  // the page: no room for the question, none for the answer, none for what the page says
+  // Simulate failures allocating the request, reply and page data.
   const boxes = [{ id: 'b1', type: 'redaction', page: 1, x: 10, y: 5, w: 50, h: 16, refineInfo: { x: 10, w: 50 } }];
   const p = await page({ utbState: { boxes, selectedId: null, editingId: null, getBox: id => boxes.find(b => b.id === id) } });
   p.setNameList('people', [{ first: ['Ada'], last: ['Quinn'] }]);
@@ -699,7 +658,7 @@ test('no room in the engine is said, and an address past 2 GiB is read unsigned'
     assert.equal(p.linkFor(boxes[0]), null);
     assert.equal(names(), before);
   }
-  // past 2 GiB (the engine's memory grown by hand; skipped where so much is not to be had)
+  // Grow memory beyond 2 GiB where available to exercise unsigned pointers.
   const x = p.sees('rmEngine.x');
   let grown = 0;
   try { grown = x.rm_alloc(0x7ffffff0) >>> 0; } catch { /* no such memory here */ }
@@ -707,7 +666,7 @@ test('no room in the engine is said, and an address past 2 GiB is read unsigned'
   const high = x.rm_alloc(4 << 20);
   assert.ok(high < 0, 'the engine now hands out addresses that JavaScript sees as negative');
   x.rm_free(high >>> 0, 4 << 20);
-  // (a question and an answer too large for the room left below)
+  // Force both allocations above the boundary.
   const big = Array.from({ length: 20000 }, (_, k) => `Ada Quinn${k}`).join('\n');
   assert.equal(p.sees('splitNames')(big).length, 20000);
   assert.equal(names(), before);
@@ -716,10 +675,8 @@ test('no room in the engine is said, and an address past 2 GiB is read unsigned'
   p.sees('rmEngineRestart')();      // (its memory is let go)
 });
 
-// Where the engine cannot be had — its file is missing, the browser has no
-// WebAssembly — the page says so and no name is compared. But nothing throws,
-// what needs no matcher goes on: a bar is selected (Add Box selects the bar it
-// made), and a list's file is fetched and kept for the plugins that read it.
+// Without WebAssembly or the file, report the error, keep selection and raw list data,
+// and skip matching.
 test('without the engine nothing throws, a bar is still selected and a list\'s file is kept', { skip }, async t => {
   const { WEB } = await import(pathToFileURL(path.join(repo, 'tools', 'build.mjs')).href);
   const box = path.join(WEB, 'plugins', 'text_tool', 'unified-text-box.js');
@@ -741,7 +698,7 @@ test('without the engine nothing throws, a bar is still selected and a list\'s f
   for (const fn of listeners.DOMContentLoaded || []) fn();
   await new Promise(done => setTimeout(done, 30));
   assert.equal(ctx.state.namesData.length, 2, 'the list\'s file is kept (a refiner reads it)');
-  // a bar pressed on the page, and one made with the Add Box tool
+  // Select an existing bar and add another with Add Box.
   const bar = ctx.utbState.addBox(new ctx.UnifiedTextBox({ type: 'redaction', page: 1, x: 10, y: 10, w: 60, h: 16, sizePt: 12 }));
   await ctx.selectRedaction(bar.id);
   assert.equal(ctx.utbState.selectedId, bar.id);
@@ -749,7 +706,7 @@ test('without the engine nothing throws, a bar is still selected and a list\'s f
   const made = ctx.utbState.boxes.at(-1);
   assert.ok(made !== bar && made.type === 'redaction' && made.bold === true);
   assert.equal(ctx.utbState.selectedId, made.id, 'the bar Add Box made is selected at once');
-  // what Recto calls does nothing, and says nothing
+  // Later calls should neither match nor repeat the warning.
   await ctx.calculateAllWidths();
   await ctx.calculateWidthsForRedaction(bar.id);
   ctx.updateAllMatchesView(bar.id); ctx.updateAllMatchesView(); ctx.renderCandidates(); ctx.syncNameSettingsUI();
@@ -759,15 +716,15 @@ test('without the engine nothing throws, a bar is still selected and a list\'s f
   assert.ok(!bar.labelText && !Object.keys(bar.widths || {}).length, 'no name is compared');
 });
 
-// JSON has one zero, JavaScript two — and a page shows which: (-0).toFixed(2)
-// is "-0.00". The negative one crosses as a word, and comes back as -0.0.
+// Object.is distinguishes the two zeros. Send negative zero as a string and read it
+// back as -0.0.
 test('a zero keeps its sign across the boundary, and in a bar that is kept', { skip }, async () => {
   const p = await page(), num = p.sees('rmNum'), back = p.sees('rmNumOf');
   const median = list => back(p.rm('space_width', { detected: list.map(num), natural: null }).space);
-  // (each as JavaScript's own median has it: the middle one, or the mean of the two)
+  // Use the middle value or the mean of the middle pair.
   for (const [list, is] of [[[-0], -0], [[0], 0], [[-0, -0], -0], [[-0, 0, -0], 0], [[0, -0], 0]]) assert.ok(Object.is(median(list), is), `the median of ${list.map(v => (Object.is(v, -0) ? '-0' : v))}`);
   assert.equal(JSON.stringify([num(-0), num(0), num(-1e-320)]), '["-0",0,-1e-320]');
-  // a bar whose x goes from 0 to -0 in place is written anew
+  // Changing x from 0 to -0 in place must invalidate the cached view.
   const bar = { id: 'z', type: 'redaction', page: 1, x: 0, y: 10, w: 60, h: 16, sizePt: 12 };
   const was = p.rmBarJson(bar);
   assert.equal(p.rmBarJson(bar), was);
@@ -779,7 +736,7 @@ test('a zero keeps its sign across the boundary, and in a bar that is kept', { s
   assert.equal(p.rmBarJson(bar), was);
 });
 
-// A number where a list should hold a name is written as JavaScript writes it.
+// Format numeric entries as JavaScript String() does.
 test('a number in a list reads as String() writes it', { skip }, async () => {
   const p = await page();
   let s = 5;
@@ -787,7 +744,7 @@ test('a number in a list reads as String() writes it', { skip }, async () => {
   const bits = new DataView(new ArrayBuffer(8));
   const numbers = [0, -0, 1, -1, 0.5, 1e21, 1e-7, 123456789012, 2 ** 64, 2 ** 50 + 0.25, -(2 ** 50 + 0.25), 2 ** 50 + 0.75, 5e-324, Number.MAX_VALUE, Number.MIN_VALUE, 1e-6, 1.5e-6, 9.999999999999999e22, 1e300, 0.1 + 0.2, 4.35, 2 ** 53 + 2, 100, 1e20, 123456.789];
   for (let k = 0; k < 4000; k++) {
-    // any double; a small integer or a short decimal; a number half-way between two short spellings
+    // Cover arbitrary doubles, short decimals and ties between short representations.
     if (k % 3 === 0) { bits.setUint32(0, Math.floor(r() * 2 ** 32)); bits.setUint32(4, Math.floor(r() * 2 ** 32)); const v = bits.getFloat64(0); if (Number.isFinite(v)) numbers.push(v); }
     else if (k % 3 === 1) numbers.push(Math.round((r() - 0.5) * 10 ** Math.floor(r() * 22)) / 10 ** Math.floor(r() * 8));
     else numbers.push((2 ** (40 + Math.floor(r() * 13)) + Math.floor(r() * 4096) + 0.5) / 2 ** Math.floor(r() * 8));
@@ -800,9 +757,7 @@ test('a number in a list reads as String() writes it', { skip }, async () => {
   assert.equal(wrong, 0, `${wrong} of ${numbers.length} numbers, the first ${first}`);
 });
 
-// A bar's place that is no string, and a hidden entry that is none, are what
-// they were to the JavaScript's `===`: no place of the table's, no entry of a
-// list — and nothing is refused.
+// Preserve strict comparisons for nonstring fields and hidden entries.
 test('a bar\'s place or a hidden entry that is no string is none, and the bar is settled all the same', { skip }, async () => {
   const boxes = [{ id: 'b1', type: 'redaction', page: 1, x: 60, y: 100, w: 54, h: 16, sizePt: 12 }];
   const p = await page({ utbState: { boxes, selectedId: null, editingId: null, getBox: id => boxes.find(b => b.id === id) } });
@@ -814,7 +769,7 @@ test('a bar\'s place or a hidden entry that is no string is none, and the bar is
     assert.equal(boxes[0].nameSettings.field, null);
     assert.equal(boxes[0].nameSettings.formats.map(f => f.pattern).join(), '{First} {Last}', 'it is given the formats a new bar starts with');
   }
-  // … nor is a list that reads as the place the bar does stand in: a greeting
+  // An array that converts to the field name still differs from the string.
   boxes.push({ id: 't1', type: 'ocr', page: 1, x: 30, y: 100, w: 200, h: 16, text: 'Dear', baseCharPositions: [...'Dear '].map((c, k) => ({ c, x: k * 6, w: 6 })) });
   boxes[0].nameSettings = settings(['greeted']);
   assert.equal(p.settleField(boxes[0]), true);
@@ -826,7 +781,7 @@ test('a bar\'s place or a hidden entry that is no string is none, and the bar is
   assert.equal(names(), 'Quinn,Marsh', 'nothing is hidden by what is no string');
   p.sees('state').hiddenEntries.add('people:0');
   assert.equal(names(), 'Marsh');
-  // … and a spellings switch that is not there at all means every spelling, of one bar and of a pair's two
+  // Missing spelling switches enable all spellings for singles and pairs.
   p.sees('state').hiddenEntries.clear();
   p.setNameList('people', [{ first: ['Ann', 'Annie'], last: ['Lee', 'Leigh'] }]);
   const spelt = aliases => [...p.makeNames({ formats: [{ id: 'f1', pattern: '{First} {Last}', on: true }], aliases }).keys()].join();
@@ -837,7 +792,7 @@ test('a bar\'s place or a hidden entry that is no string is none, and the bar is
 
 test('letters, digits, white space and letter case are this JavaScript\'s, for every character', { skip }, async t => {
   const p = await page(), [classes, casing] = p.sees('rmEngine.defs.unicode');
-  // (a letter added to Unicode since is a letter to one of the two only: nothing to hold them to — skipped, not passed)
+  // Skip comparisons across Unicode versions because the character sets differ.
   if (classes !== process.versions.unicode || casing !== process.versions.unicode)
     return t.skip(`the engine's letters are Unicode ${classes} (its case ${casing}), this Node's ${process.versions.unicode}`);
   const tests = [/\p{L}/u, /\p{Lu}/u, /\p{Ll}/u, /\p{N}/u, /\p{Nd}/u, /\s/u];
@@ -853,8 +808,7 @@ test('letters, digits, white space and letter case are this JavaScript\'s, for e
     });
   }
   assert.equal(wrong, 0, `${wrong} characters differ, the first ${first}`);
-  // … and where a letter's case turns on its neighbours (a sigma at a word's
-  // end), or makes more letters of one (ß): whole words, both ways
+  // Include context-dependent case (final sigma) and expansions (ß).
   for (const s of ['ΟΔΟΣ', 'ΟΔΟΣ ΟΔΟΣ.', 'Σ', 'ΑΣ’Σ', 'ὈΔΥΣΣΕΎΣ', 'İstanbul', 'STRAẞE', 'straße', 'ǅ', 'ﬁn', 'ŉ']) {
     const lower = s.toLowerCase();
     assert.ok(p.matchesLetterFilter(s, { startsWith: lower }) && p.matchesLetterFilter(s, { endsWith: lower }), `${s} in lowercase`);
@@ -876,6 +830,6 @@ test('the engine\'s Letter case is text_tool\'s, for every name of the lists', {
   for (const uppercase of [false, true, 'all', 'first', 'last', 1, 'other'])
     for (const name of names)
       wrong += p.rm('apply_case', { s: name, case: p.sees('rmCaseOf')({ uppercase }) }) !== p.utbApplyCase(name, uppercase);
-  // (a count and no name: this output is read in chats)
+  // Report counts only. Logs can appear in chat.
   assert.equal(wrong, 0);
 });
