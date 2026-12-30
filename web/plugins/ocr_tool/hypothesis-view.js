@@ -24,8 +24,8 @@
 //                              detectObjects (objects + edge model), quant
 //   the sets                   pvSetsForBox / pvEnsureSets
 // null, with the reason in OCRHypothesisView.reasons, when the row has no
-// OCR segments, no set is loaded for the face, the raster is not 1:1, or no
-// detected box overlaps the bar.
+// OCR segments, no set is loaded for the face, the raster is not 1:1, the
+// line is in another ink (hvOtherInk), or no detected box overlaps the bar.
 'use strict';
 
 const hypothesisView = { reasons: new Map(), last: null };
@@ -285,6 +285,21 @@ function hvGap(s, side, fallback, sx) {
   return (side === 'left' ? s.edge - s.inkEdge : s.inkEdge - s.edge) / sx;
 }
 
+// Is a neighbour of the bar on a line read through a pen the page's colour
+// step does not know (box.ocr.inks: gray, pale or thin coloured text)? The
+// pixel test draws a name in black ink, and holds colour to the bands of the
+// page's own pens. The reader's pen has bands for the letters it read only, not
+// for the strip beside the bar: there the true name was contradicted on 26 of
+// 34 lines (2026-12-29). So no verdict. The bar's width is measured from pens
+// and advances, whatever the ink is, and stays.
+// The two looks can name one pen a level apart (0,0,238 by the page, 0,0,237 by
+// the reader, which tries only the bytes a PDF's web colour can have).
+function hvOtherInk(nb, page) {
+  const same = (pen, ink) => ink.every((v, c) => Math.abs(v - pen[c]) <= 2);
+  const known = ink => (page.pens || []).some(p => same(p, ink));
+  return [nb.left, nb.right].some(w => w?.span?.ocr?.inks?.some(c => !known(c.split(',').map(Number))));
+}
+
 async function ocrTestHypothesis(box, name) {
   if (typeof OCRHypothesis === 'undefined' || typeof OCRRender === 'undefined') return hvReason(box, 'engine not loaded');
   if (typeof RedactionRefiner === 'undefined') return hvReason(box, 'no refiner');
@@ -301,6 +316,7 @@ async function ocrTestHypothesis(box, name) {
 
   const info = pvPageInfo(box.page);
   if (!info || !info.det) return hvReason(box, 'page raster not ready (or not 1:1 with the viewBox)');
+  if (hvOtherInk(nb, info.page)) return hvReason(box, 'the line is in another ink');
   const sx = (state.pageWidth || info.page.w) / info.page.w;
 
   const leftChars = nb.left ? hvWordChars(nb.left) : [];
@@ -308,6 +324,8 @@ async function ocrTestHypothesis(box, name) {
   const set = hvNameSet(box, leftChars, rightChars, setInfo);
 
   const ri = box.refineInfo;
+  // the words beside the bar are in two faces: drawn in the wrong one, the true text would be contradicted
+  if (ri?.twoFaces) return hvReason(box, 'the words beside the bar are in two faces');
   const spaceLine = await hvRowSpace(box, span, set, sx, nb.spans);
   // a side the refiner put at the bar's ink has a neighbour that is not the
   // name's (a label a tab stop away: "From:" 50 px before its field) — no pen
@@ -449,8 +467,15 @@ async function ocrMeasureWidths(box, strings) {
   const space = await hvRowSpace(box, span, set, sx, nb.spans);
   const law = await hvLaw(box, span, set);
   const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
+  // Words in two faces beside the bar (the refiner says so): the text may be in
+  // either, so no line is laid, and each string is measured in both faces.
+  const lastLeft = leftChars[leftChars.length - 1], firstRight = rightChars[0];
+  const setAt = (w, c) => { const si = pvSetsForBox(w.span); return (c?.cp.src && si?.byName?.get(c.cp.src)) || si?.primary; };
+  const other = ri0?.twoFaces && nb.left && nb.right ? [setAt(nb.left, lastLeft), setAt(nb.right, firstRight)].find(s => s && s !== set) || null : null;
+  const otherLaw = other ? await hvLaw(box, nb.right.span, other) : null;
+  const otherKerning = other ? await hvKerning(box, nb.right.span, other, otherLaw, lastLeft, firstRight) : null;
   const cased = strings.map(s => (typeof utbApplyCase === 'function' ? utbApplyCase(String(s), box.uppercase) : box.uppercase ? String(s).toUpperCase() : String(s)));
-  const laid = lone ? null : (!prefix && await hvHole(box, nb, set, law, sx)) || await hvPrinterHole(box, nb, set, cased, prefix);
+  const laid = lone || ri0?.twoFaces ? null : (!prefix && await hvHole(box, nb, set, law, sx)) || await hvPrinterHole(box, nb, set, cased, prefix);
   const hole = typeof laid === 'function' ? laid : null;
   if (prefix && !Number.isFinite(hole?.lineLimit)) return null;
   // (the start the page's lines share is a pen of its own: with a word on the
@@ -475,8 +500,12 @@ async function ocrMeasureWidths(box, strings) {
       const miss = Math.abs(r.offset) - r.slack + slack;
       return box.w + (miss > 0 ? Math.sign(r.offset) * miss : 0) * sx;
     }
-    const lay = OCRRender.layoutLine(set, text, 0, { spaceAdv: space / sx, metrics: law });
-    return lay.missing.length ? null : (lay.advanceW + (text ? kerning.inside(text) + kerning.before(text) + kerning.after(text) : 0)) * sx;
+    const plain = (set, law, kerning) => {
+      const lay = OCRRender.layoutLine(set, text, 0, { spaceAdv: space / sx, metrics: law });
+      return lay.missing.length ? null : (lay.advanceW + (text ? kerning.inside(text) + kerning.before(text) + kerning.after(text) : 0)) * sx;
+    };
+    const w = plain(set, law, kerning), v = other ? plain(other, otherLaw, otherKerning) : null;
+    return v == null || (w != null && Math.abs(w - box.w) <= Math.abs(v - box.w)) ? w : v;
   });
   // readings: what was tried beside each text (hvReadings), the refiner's own
   // first; reads: for each string the one it fits by, null where that is the
@@ -484,7 +513,7 @@ async function ocrMeasureWidths(box, strings) {
   // a page without a rule whose letters stand a little off the font's own advances: moved by a printer's grid, by the look of it
   // — or by the word of the plugin that knows whose page it is
   const off = !hole && typeof OCRProducerRule !== 'undefined' && !hvPageRule(box.page).rule(false) && (hvPrinterKnown() || hvPageRule(box.page).loosePens().loose);
-  return { widths, face: set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(laid?.side && !(started && laid.side === 'left') ? { openSide: laid.side } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}),
+  return { widths, face: other ? `${set.name} or ${other.name}` : set.name, ...(lone ? { lone: true } : {}), ...(open ? { open } : {}), ...(laid?.side && !(started && laid.side === 'left') ? { openSide: laid.side } : {}), ...(pitch ? { pitch } : {}), ...(off ? { loosePens: true } : {}),
     ...(hole ? { rule: hole.rule, ...(hole.far ? { far: hole.far } : {}), ...(hole.lineLimit != null ? { lineLimit: hole.lineLimit * sx, ...(hole.loose ? { loose: true } : {}) } : {}),
       offsets, slacks, justified: hole.justified, readings: hole.readings.map(hvReadingOut), reads } : {}) };
 }

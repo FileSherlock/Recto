@@ -35,7 +35,7 @@ test('five pages of e-mail: a box per segment at the pens, the bars split the li
   const data = cached();
   const p1 = data.pages[0];
   const { boxes, tally } = X.pageBoxes(1, p1.res, p1.pass, opts());
-  assert.deepEqual(tally, { lines: 54, clean: 54, unread: 0, boxes: 3 });
+  assert.deepEqual(tally, { lines: 54, clean: 54, cleanAt: { 0: 54 }, unread: 0, boxes: 3 });
   // line 1, `From: "[bar]"`: the bold label, then the regular quotes either
   // side of the bar — a box per face and per side, no separator space
   const [a, b, c] = boxes;
@@ -127,7 +127,7 @@ test('an unread band is a red □ at its ink; an unclean line is orange', { skip
     line('ab', [{ ch: 'a' }, { ch: 'b' }], { clean: false, fails: [140] }),
   ], objects: [] };
   const { boxes, tally } = X.pageBoxes(3, res, { tol: 0 }, opts());
-  assert.deepEqual(tally, { lines: 1, clean: 0, unread: 1, boxes: 0 });
+  assert.deepEqual(tally, { lines: 1, clean: 0, cleanAt: {}, unread: 1, boxes: 0 });
   assert.deepEqual([boxes[0].data.text, boxes[0].data.x, boxes[0].data.y, boxes[0].data.color], ['□', 120, 290, X.UNREAD_COLOR]);
   assert.deepEqual(boxes[0].ocr, { clean: false, unread: true });
   assert.deepEqual([boxes[1].data.color, boxes[1].ocr.clean, boxes[1].ocr.trusted, boxes[1].ocr.fails], [X.UNCLEAN_COLOR, false, false, 1]);
@@ -161,6 +161,91 @@ test('trusted: one letter at ±2 or better, three on a looser rung', { skip }, (
   assert.deepEqual(of(marks(), 10), [false, false, true]);
   assert.deepEqual(of({ lines: marks().lines.slice(0, 2), objects: [] }, 0), [false, false], 'no line with letters: nothing backs the mark');
   assert.deepEqual(of(marks([], 'other16'), 0)[0], false, 'a mark in a set no line with letters proved');
+});
+
+const word = (text, more) => line(text, [...text].map(ch => ({ ch })), more);
+const boxesOf = (lines, pass = { tol: 0 }) => X.pageBoxes(1, { lines, objects: [] }, pass, opts());
+
+test('a line says its own tolerance: an exact line beside tolerant ones stays exact, and they are never exact', { skip }, () => {
+  const lines = [word('exact', { tol: 0, quant: false, union: false }), word('loose', { tol: 2, quant: true, union: true }), word('near', { tol: 1, quant: true, union: false })];
+  // whatever the page's pass was
+  for (const pass of [{ tol: 0 }, { tol: 2, quant: true, union: true }]) {
+    const { boxes, tally } = boxesOf(lines, pass);
+    assert.deepEqual(boxes.map(b => [b.ocr.tol, b.ocr.quant, b.ocr.union]), [[0, false, false], [2, true, true], [1, true, false]]);
+    assert.deepEqual([tally.clean, tally.cleanAt], [3, { 0: 1, 1: 1, 2: 1 }]);
+  }
+  // a line that does not say it has the page's
+  assert.deepEqual(boxesOf([word('old')], { tol: 2, quant: true, union: true }).boxes.map(b => [b.ocr.tol, b.ocr.quant, b.ocr.union]), [[2, true, true]]);
+});
+
+test('marks alone are trusted only at the tolerance their font was proven at, or a looser one', { skip }, () => {
+  const trusted = (mark, letters) => boxesOf([word('>', { tol: mark }), word('abc', { tol: letters })]).boxes[0].ocr.trusted;
+  assert.deepEqual([trusted(0, 0), trusted(2, 0), trusted(2, 2), trusted(0, 2), trusted(1, 2)], [true, true, true, false, false]);
+  // so is a stretch of an open line
+  const open = tol => boxesOf([word('abc', { tol }), word('def', { tol: 0, clean: false, fails: [300] })]).boxes[1].ocr.trusted;
+  assert.deepEqual([open(0), open(2)], [true, false]);
+});
+
+test('an open line read through another pen has no trusted stretch; a certified one is trusted', { skip }, () => {
+  const read = more => boxesOf([word('abc', { tol: 0 }), word('def', { tol: 0, ...more })]).boxes[1];
+  const open = { clean: false, fails: [300] }, inks = ['255,1,1'];
+  assert.deepEqual([read(open).ocr.trusted, read({ ...open, inks }).ocr.trusted, read({ inks }).ocr.trusted], [true, false, true]);
+  assert.equal(read({ ...open, inks }).data.color, X.UNCLEAN_COLOR);
+  assert.deepEqual([read({ inks }).ocr.inks, 'inks' in read({}).ocr], [inks, false]);
+  // an open line proves no font either
+  assert.equal(boxesOf([word('>', { tol: 0 }), word('def', { tol: 0, ...open })]).boxes[0].ocr.trusted, false);
+});
+
+test('what a bar left of its row is no line and no □', { skip }, () => {
+  const rest = { text: '', font: null, baseline: null, top: 290, bot: 305, fails: [], boxes: [], set: null, entries: [], fragOnly: true };
+  const { boxes, tally } = boxesOf([rest, word('abc')]);
+  assert.deepEqual(boxes.map(b => [b.data.text, b.data.lineId]), [['abc', 'ocr_p1_l2']]);       // the lines keep their numbers
+  assert.deepEqual(tally, { lines: 1, clean: 1, cleanAt: { 0: 1 }, unread: 0, boxes: 0 });
+  // a row that is open and no bar's leftover is said, as ever
+  assert.equal(boxesOf([{ ...rest, fragOnly: false }]).tally.unread, 1);
+});
+
+test('ink at a bar that is no letter of a certified line is handed on, and the status line says it', { skip }, () => {
+  const L = word('abc', { tol: 0, frags: [140], tips: [[139, 142]] });
+  const { boxes, tally } = X.pageBoxes(1, { lines: [L, word('def', { tol: 0 })], objects: [] }, { tol: 0 }, { ...opts(), sx: 2 });
+  assert.deepEqual(boxes.map(b => [b.data.text, b.ocr.clean, b.ocr.frags, b.ocr.tips]), [['abc', true, [280], [[278, 284]]], ['def', true, undefined, undefined]]);
+  assert.equal(X.summary([tally]), '2 lines, 2 byte-clean, 1 with unread ink at a bar');
+  // an open line is said to be open already
+  assert.equal(X.summary([boxesOf([{ ...L, clean: false, fails: [9] }]).tally]), '1 lines, 0 byte-clean');
+});
+
+test('a pool of two sizes gives each word the size of its set, and each set\'s law its own', { skip }, () => {
+  const glyphs = [...'big'].map(ch => ({ ch, src: 'times16' })).concat([...'low'].map((ch, i) => ({ ch, pen: 140 + 8 * i, src: 'times1466' })));
+  const pool = { ...set, sizes: { times16: 16, times1466: 14.66 } }, parts = { ...set, parts: [{ name: 'times16', sizePx: 16 }, { name: 'times1466', sizePx: 14.66 }] };
+  const fonts = { times16: { family: 'Times New Roman' }, times1466: { family: 'Times New Roman' } };
+  for (const s of [pool, parts]) {                  // slim, and as the reader gives it
+    const L = line('big low', glyphs, { set: s });
+    const { boxes } = X.pageBoxes(1, { lines: [L], objects: [] }, { tol: 0 }, { ...opts(), setFonts: fonts });
+    assert.deepEqual(boxes.map(b => [b.data.text, b.data.sizePt]), [['big', 12], ['low', 14.66 * 0.75]]);
+    assert.deepEqual([...X.lawInputs({ lines: [L] })].map(([n, v]) => [n, v.sizePx]), [['times16', 16], ['times1466', 14.66]]);
+  }
+  // one size: one box, as before
+  assert.equal(X.pageBoxes(1, { lines: [line('big low', glyphs)], objects: [] }, { tol: 0 }, { ...opts(), setFonts: fonts }).boxes.length, 1);
+});
+
+test('a set\'s law is learned from the lines of its lowest tolerance', { skip }, () => {
+  const learned = lines => [...X.lawInputs({ lines })].map(([n, v]) => [n, Object.keys(v).sort().join(), v.lines.map(l => l.entries.map(e => e.ch).join(''))]);
+  const lines = [word('loose', { tol: 2 }), word('exact', { tol: 0 }), word('near', { tol: 1 }), word('sharp', { tol: 0 }), word('other', { tol: 2, font: 'cour13' })];
+  assert.deepEqual(learned(lines), [['times16', 'lines,sizePx', ['exact', 'sharp']], ['cour13', 'lines,sizePx', ['other']]]);
+  // a read that does not say it: every certified line
+  assert.deepEqual(learned([word('one'), word('two')])[0][2], ['one', 'two']);
+});
+
+test('the status line counts by each line\'s tolerance, over all pages', { skip }, () => {
+  const unread = { text: '', font: null, baseline: 300, top: 290, bot: 305, fails: [120], boxes: [], set: null, entries: [] };
+  const loose = boxesOf([word('ab', { tol: 2 }), word('cd', { tol: 1 }), unread], { tol: 2 }).tally, exact = boxesOf([word('ef', { tol: 0 }), word('gh', { tol: 0, clean: false, fails: [9] })]).tally;
+  // the last page is not the document
+  assert.equal(X.summary([loose, exact]), '4 lines, 1 byte-clean, 1 within ±1, 1 within ±2, 1 unread (□)');
+  assert.equal(X.summary([exact, loose]), X.summary([loose, exact]));
+  assert.equal(X.summary([boxesOf([word('ab')], { tol: 10 }).tally]), '1 lines, 0 byte-clean, 1 within ±10');
+  const data = cached();
+  assert.match(X.summary(data.pages.map(pg => X.pageBoxes(pg.page, pg.res, pg.pass, opts()).tally)), /^(\d+) lines, \1 byte-clean$/);
+  assert.equal(X.summary([]), '0 lines, 0 byte-clean');
 });
 
 test('a line that is not certified: the stretches between its bars stand for themselves, a bullet aside', { skip }, () => {
@@ -223,6 +308,13 @@ test('ink: a glyph read through a pen takes the pen\'s colour; one pen\'s run is
   const res = { lines: [L], objects: [] };
   assert.equal(X.inkColours(res, { w, h, converted }, rgba), 3);
   assert.deepEqual(L.entries.map(e => e.ink ?? null), ['#c00000', '#c00000', '#c00000', null]);
+  // a letter the reader read through another pen has its ink already, and the others on such a line are black
+  const known = { ...L, entries: L.entries.map((e, i) => ({ ...e, ink: i ? undefined : '#123456' })) };
+  assert.equal(X.inkColours({ lines: [known] }, { w, h, converted }, rgba), 2);
+  assert.deepEqual(known.entries.map(e => e.ink ?? null), ['#123456', '#c00000', '#c00000', null]);
+  const second = { ...L, inks: ['135,135,135'], entries: L.entries.map((e, i) => ({ ...e, ink: i ? undefined : '#878787' })) };
+  assert.equal(X.inkColours({ lines: [second] }, { w, h, converted }, rgba), 0);
+  assert.deepEqual(second.entries.map(e => e.ink ?? null), ['#878787', null, null, null]);
   // a black page (nothing converted) inks nothing
   assert.equal(X.inkColours({ lines: [{ ...L, entries: L.entries.map(e => ({ ...e, ink: undefined })) }] }, { w, h, converted: null }, rgba), 0);
 });
@@ -232,6 +324,10 @@ test('a coloured run is its own box, in its colour; an uncertified line keeps th
   for (const e of L.entries.slice(1, 4)) e.ink = '#c00000';
   const { boxes } = X.pageBoxes(1, { lines: [L], objects: [] }, { tol: 0 }, opts());
   assert.deepEqual(boxes.map(b => [b.data.text, b.data.color]), [['a', null], ['red', '#c00000'], ['word', null]]);
+  // so are gray, blue and black words of one line
+  const three = line('a red word', L.entries.map(e => ({ ch: e.ch, pen: e.pen })), { inks: ['135,135,135', '5,99,193'] });
+  three.entries.forEach((e, i) => { if (!i) e.ink = '#878787'; else if (i < 4) e.ink = '#0563c1'; });
+  assert.deepEqual(boxesOf([three]).boxes.map(b => [b.data.text, b.data.color]), [['a', '#878787'], ['red', '#0563c1'], ['word', null]]);
   const unclean = X.pageBoxes(1, { lines: [{ ...L, clean: false }], objects: [] }, { tol: 0 }, opts()).boxes;
   assert.ok(unclean.every(b => b.data.color === X.UNCLEAN_COLOR));
 });

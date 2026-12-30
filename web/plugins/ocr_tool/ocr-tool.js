@@ -1,7 +1,8 @@
 // ocr-tool.js — Auto OCR plugin adapter (Recto-owned, NOT synced from tol0;
 // the others are ocr-worker.js, law-worker.js, ocr-result.js, box-rules.js,
 // line-boxes.js and pixel-view.js). Runs the
-// blind reader (engine/blindocr.js) on the page rasters the viewer already
+// blind reader (engine/readlookup.js, or engine/blindocr.js without it) on the
+// page rasters the viewer already
 // holds — inside a Worker (ocr-worker.js), so the page stays live while a
 // read runs — and feeds the results into the unified text box system exactly
 // like embedded_text_viewer feeds embedded spans: one UnifiedTextBox per read
@@ -18,8 +19,8 @@
 
 const ocrToolState = {
   engine: null,     // PageEngine (engine/ocr.js)
-  sets: null,       // parsed glyph sets — MAIN-thread copy: the pixel view and the inline fallback
-  setUrls: null,    // glyph bundle urls from index.json (what both threads load)
+  sets: null,       // parsed glyph sets — MAIN-thread copy: the pixel view
+  setUrls: null,    // glyph bundle urls from index.json (what both threads load without the library)
   worker: null,     // the reader's Worker (ocr-worker.js), once ready
   workerReady: null,  // promise of that worker; rejected = no Worker, read inline
   workerHandle: null, // that Worker from its creation on (ocrStopWorker ends it, ready or not)
@@ -27,9 +28,10 @@ const ocrToolState = {
   workerJob: null,  // the page read in flight: { id, resolve, reject, progress }
   workerSeq: 0,
   readVia: null,    // 'worker' | 'inline' — where the last page read ran (the smoke test asserts 'worker')
+  readBy: { lookup: 0, ladder: 0 },   // pages of this document read by each reader (ocr-worker.js); tol0's tools assert that the ladder read none
   running: false,
   cancel: false,
-  passHint: null,   // winning pass of the previous page (producer is stable)
+  passHint: null,   // the ladder's winning pass on the page it read last (producer is stable); the lookup takes no hint
   autoSeq: 0,       // auto-read generation — a new document supersedes the old cycle
   autoDone: false,  // true once the auto read + layer choice for this document settled
   isDefault: false, // current doc is the auto-loaded startup PDF
@@ -40,7 +42,7 @@ const OCR_WORKER_URL = assetURL('plugins/ocr_tool/ocr-worker.js');
 const OCR_CACHE_DIR = 'plugins/ocr_tool/cache/';       // shipped caches: <document sha256>.json
 const OCR_CACHE_DB = 'recto-ocr-cache';                // IndexedDB: this browser's own reads
 const OCR_CACHE_KEEP = 8;                              // documents kept there, most recent first
-const OCR_CACHE_VERSION = 5;   // bump when the slim payload shape changes (2: spaceAdv + entry src; 3: only black boxes are kept; 4: rules kept, entry ink; 5: a line's moved pixels, unproven entries)
+const OCR_CACHE_VERSION = 6;   // bump when the slim payload shape changes (2: spaceAdv + entry src; 3: only black boxes are kept; 4: rules kept, entry ink; 5: a line's moved pixels, unproven entries; 6: each line's own tolerance, palette, inks and set sizes, moved as one flat list)
 const OCR_READ_STAMP = ocrReadStamp(window.RECTO_ASSETS);  // the engine, bundle and worker a read made now is read with (ocr-result.js)
 
 function setOcrStatus(msg) {
@@ -48,8 +50,15 @@ function setOcrStatus(msg) {
   if (el) { el.textContent = msg; el.title = msg; }  // title: full text survives the ellipsis
 }
 
+// the glyphs with their lookup index in one file, or null where the site has none.
+// Absolute: the Worker resolves a relative url against its own script, not the page
+function ocrLibraryUrl() {
+  const file = OCR_GLYPHS_BASE + 'library.glz';
+  return window.RECTO_ASSETS?.[file] ? new URL(assetURL(file), document.baseURI).href : null;
+}
+
 // the glyph bundle urls index.json lists (a bare glyphs.bin = every set) —
-// what the worker loads for reading and the main thread for the pixel view
+// what either thread loads when the library does not
 async function ocrSetUrls() {
   if (ocrToolState.setUrls) return ocrToolState.setUrls;
   let names = [];
@@ -58,34 +67,31 @@ async function ocrSetUrls() {
     if (r.ok) names = await r.json();
   } catch { /* fall through to the error below */ }
   if (!names.length) throw new Error('no glyph sets — run "npm run sync:recto" in tol0');
-  // absolute: the Worker resolves a relative url against its own script, not the page
   ocrToolState.setUrls = names.map(n => new URL(assetURL(OCR_GLYPHS_BASE + n), document.baseURI).href);
   return ocrToolState.setUrls;
 }
+const ocrGlyphUrls = async () => ({ libraryUrl: ocrLibraryUrl(), setUrls: await ocrSetUrls() });
 
-// main-thread sets: the MuPDF pixel view draws from them, and a browser
-// without Workers reads with them; a worker read never needs them here
+// main-thread sets: the MuPDF pixel view draws from them. They come from the
+// same library file as the worker's, which the browser has kept by then; a
+// browser without Workers reads with that library too (OCRReading, ocr-worker.js)
 async function ocrLoadSets() {
-  if (ocrToolState.sets) return ocrToolState.sets;
-  const sets = await BlindOCR.loadSets(await ocrSetUrls());
-  if (!sets.length) throw new Error('glyph sets failed to load');
-  ocrToolState.sets = sets;
-  return sets;
+  return ocrToolState.sets ??= await OCRReading.allSets(await ocrGlyphUrls());
 }
 
 // ── The reader's Worker ───────────────────────────────────────
 // The engine is synchronous and yields to the event loop only between bands;
-// a page in an unmodelled face runs the whole tolerance ladder (tens of
-// seconds with the full bundle) and used to freeze zooming and page changes
+// a page in an unmodelled face can take tens of seconds and used to freeze zooming and page changes
 // for that long. ocr-worker.js runs the same engine files off the main
 // thread; what comes back is the slim result (ocr-result.js), the shape the
 // precomputed cache already replays through ocrAddBoxes.
 
 // the engine scripts exactly as this page loaded them (the build's content-hashed
 // urls), so the worker runs the synced bytes and never a stale copy
+const OCR_WORKER_FILES = ['engine/core.js', 'engine/ocr-engine.js', 'engine/blindocr.js', 'engine/lookup.js', 'engine/library.js', 'engine/readlookup.js', 'ocr-result.js'];
 function ocrWorkerScripts() {
-  return [...document.querySelectorAll('script[src]')].map(el => el.src)
-    .filter(src => /\/ocr_tool\/(engine\/(core|ocr-engine|blindocr)\.js|ocr-result\.js)/.test(src));
+  const onPage = [...document.querySelectorAll('script[src]')].map(el => el.src);
+  return OCR_WORKER_FILES.map(f => onPage.find(src => src.split('?')[0].endsWith(`/ocr_tool/${f}`)));
 }
 
 // the Worker, created on first use — resolves once its engine scripts are
@@ -95,7 +101,8 @@ function ocrWorker() {
   ocrToolState.workerReady = new Promise((resolve, reject) => {
     if (typeof Worker === 'undefined') return reject(new Error('no Worker support'));
     const scripts = ocrWorkerScripts();
-    if (scripts.length < 4) return reject(new Error('engine scripts not found on the page'));
+    const missing = OCR_WORKER_FILES.filter((f, i) => !scripts[i]);
+    if (missing.length) return reject(new Error(`not on the page: ${missing.join(', ')}`));
     let w;
     try { w = new Worker(OCR_WORKER_URL); } catch (e) { return reject(e); }
     ocrToolState.workerHandle = w;
@@ -114,7 +121,7 @@ function ocrWorker() {
       if (!job || m.id !== job.id) return;             // a reply to a job nobody waits for
       if (m.type === 'progress') { job.progress?.(m.pass, m.done, m.total); return; }
       ocrToolState.workerJob = null;
-      if (m.type === 'result') job.resolve({ res: m.res, pass: m.pass });
+      if (m.type === 'result') job.resolve({ res: m.res, pass: m.pass, reader: m.reader, noLibrary: m.noLibrary });
       else if (m.type === 'cancelled') job.resolve(null);
       else job.reject(new Error(m.message));
     };
@@ -123,7 +130,7 @@ function ocrWorker() {
   return ocrToolState.workerReady;
 }
 
-// one page through the worker → { res, pass } (slim), or null when cancelled.
+// one page through the worker → { res, pass, reader } (slim), or null when cancelled.
 // The page buffer goes by structured clone: the main thread keeps its copy
 // (PageEngine caches it and the pixel view reads the same buffer). The page
 // is whitenColored's whole product — the colour law's acceptance band
@@ -145,7 +152,7 @@ function ocrWorkerRead(w, page, opts) {
     w.postMessage({ type: 'read', id, w: page.w, h: page.h, gray: page.gray,
       rgbQuant: page.rgbQuant || null, converted: page.converted || null, bandLo: page.bandLo || null, bandHi: page.bandHi || null,
       whitened: page.whitened || null, graphics: page.graphics || null, lost: page.lost || null,
-      rgb: page.rgb || null, pens: page.pens || null, penAt: page.penAt || null, shown: page.shown || null, pictures: page.pictures || null, setUrls: opts.setUrls,
+      rgb: page.rgb || null, pens: page.pens || null, penAt: page.penAt || null, shown: page.shown || null, pictures: page.pictures || null, libraryUrl: opts.libraryUrl, setUrls: opts.setUrls,
       passHint: opts.passHint, carry: opts.carry });
   });
 }
@@ -166,7 +173,7 @@ function ocrCancel({ now = false } = {}) {
 
 // The reader's worker ends, started or still starting: the read in flight
 // resolves as cancelled, a start in progress rejects as stopped, and the next
-// read starts a new worker (its glyph sets load again).
+// read starts a new worker (it opens the glyph library again, from the browser's cache).
 function ocrStopWorker() {
   const w = ocrToolState.workerHandle, abort = ocrToolState.workerAbort, job = ocrToolState.workerJob;
   ocrToolState.worker = ocrToolState.workerReady = ocrToolState.workerHandle = ocrToolState.workerAbort = null;
@@ -352,7 +359,7 @@ async function ocrLearnProducer(pageNum, res) {
 // ── The read cache ─────────────────────────────────────────────
 // A finished whole-document read is kept, slimmed, under the document's
 // sha256 (state.docHash), and a later open of the same bytes replays the boxes
-// through ocrAddBoxes without the engine — or the ~10 MB glyph download.
+// through ocrAddBoxes without the engine — or the 5 MB glyph download.
 // Two tiers, the same JSON ({ version, readWith, pages }) and the same check:
 // the payload's shape, and the engine, bundle and worker it was read with.
 //   1. shipped: plugins/ocr_tool/cache/<sha256>.json, committed to the repo —
@@ -449,13 +456,10 @@ async function ocrApplyCached(cached) {
     ref && pg.w === ref.w && pg.h === ref.h && state.pageWidth ? { width: state.pageWidth, height: state.pageHeight }
       : Doc.pageSize(pg.page).catch(() => null)));
   if (hash !== state.docHash) return false;
-  const totals = { lines: 0, clean: 0, unread: 0, boxes: 0 };
-  const fonts = new Set();
+  const tallies = [], fonts = new Set();
   for (const [i, pg] of cached.pages.entries()) {
     ocrClearPage(pg.page);
-    const t = ocrAddBoxes(pg.page, { naturalWidth: pg.w, naturalHeight: pg.h }, pg.res, pg.pass, sizes[i]);
-    totals.lines += t.lines; totals.clean += t.clean;
-    totals.unread += t.unread; totals.boxes += t.boxes;
+    tallies.push(ocrAddBoxes(pg.page, { naturalWidth: pg.w, naturalHeight: pg.h }, pg.res, pg.pass, sizes[i]));
     for (const L of pg.res.lines) if (L.font) fonts.add(L.font);
   }
   if (typeof renderAllTextLayers === 'function') renderAllTextLayers();
@@ -464,9 +468,6 @@ async function ocrApplyCached(cached) {
   });
   ocrEmitTypography();
   // same status wording as a live run, flagged as precomputed
-  const lastPass = cached.pages[cached.pages.length - 1]?.pass || {};
-  const cert = lastPass.tol ? `clean@±${lastPass.tol}` : 'byte-clean';
-  const shownFonts = [...new Set([...fonts].map(f => f.includes('+') ? 'mixed fonts' : f))];
   // pages the read passed over (no paper and ink) — stored as pages with nothing on them
   const passed = cached.pages.filter(pg => pg.skipped).map(pg => pg.page);
   const notRead = !passed.length ? ''
@@ -474,12 +475,23 @@ async function ocrApplyCached(cached) {
     : ` · ${passed.length} pages not read: they look like photographs`;
   if (passed.length === cached.pages.length) { setOcrStatus(`OCR:${notRead.slice(2)} · precomputed`); return true; }
   PDFHooks.emit('text:read', { source: 'ocr', pages: cached.pages.map(pg => pg.page) });
-  setOcrStatus(`${totals.lines} lines, ${totals.clean} ${cert}` +
-    (totals.unread ? `, ${totals.unread} unread (□)` : '') +
-    (totals.boxes ? ` · ${totals.boxes} redaction boxes` : '') +
+  setOcrStatus(ocrReadSummary(tallies, { fonts, palette: cached.pages.some(pg => pg.pass?.quant) }) + notRead + ' · precomputed');
+}
+
+// What a read found, for the status line, live and replayed alike. The lines
+// are counted per tolerance over all pages (OCRLineBoxes.summary): the last
+// page's pass spoke for the whole document once, and tolerant pages before an
+// exact one were called byte-clean.
+function ocrReadSummary(tallies, { fonts, palette, dropped = 0 }) {
+  const bars = tallies.reduce((n, t) => n + t.boxes, 0);
+  // a union pool's set name is 'a+b+…' — too noisy for the status line;
+  // 'mixed fonts' already conveys what the (mixed-font) pass label would
+  const shownFonts = [...new Set([...fonts].map(f => f.includes('+') ? 'mixed fonts' : f))];
+  return OCRLineBoxes.summary(tallies) +
+    (bars ? ` · ${bars} redaction boxes` : '') +
+    (dropped ? ` · ${dropped} dark region(s) not redactions` : '') +
     ` · ${shownFonts.join(' ') || '—'}` +
-    (lastPass.quant ? ' · palette producer' : '') +
-    notRead + ' · precomputed');
+    (palette ? ' · palette producer' : '');
 }
 
 // ── Which boxes are redactions ────────────────────────────────
@@ -529,11 +541,10 @@ function ocrPageKind(img) {
 }
 const ocrPercent = x => `${Math.round(100 * x)} %`;
 
-// one page: { img, res, pass } — res slim when it came through the worker
-// (ocrAddBoxes reads the same fields either way) — or null when the page has
-// no raster or the read was cancelled. carry: null for a single page, the
-// run's { fresh } marker for Read-all-pages (cross-page baseline hints live
-// in the worker, per run; inline they live on this object).
+// one page: { img, res, pass } — res slim, from the worker or not — or null
+// when the page has no raster or the read was cancelled. carry: null for a
+// single page, the run's { fresh } marker for Read-all-pages (what a reader
+// keeps between pages lives in the worker, per run; inline on this object).
 async function ocrReadOnePage(pageNum, label, carry, { force = false } = {}) {
   const [img, size] = await Promise.all([ocrLoadPageImage(pageNum), Doc.pageSize(pageNum).catch(() => null)]);
   if (!img) return null;
@@ -555,27 +566,27 @@ async function ocrReadOnePage(pageNum, label, carry, { force = false } = {}) {
   if (w) {
     const mode = !carry ? 'none' : carry.fresh ? 'new' : 'keep';
     if (carry) carry.fresh = false;
-    out = await ocrWorkerRead(w, page, { setUrls: await ocrSetUrls(),
+    out = await ocrWorkerRead(w, page, { ...await ocrGlyphUrls(),
       passHint: ocrToolState.passHint, carry: mode, progress });
     if (!out) return null;                              // cancelled mid-page
   } else {
-    // inline, a Stop is seen between bands as in the worker
+    // inline, the same reader; a Stop is seen between bands as in the worker
     const stop = new Error('cancelled');
-    const sets = await ocrLoadSets();
     try {
-      out = await BlindOCR.readPageAuto(page, sets, { passHint: ocrToolState.passHint, carry,
+      out = await OCRReading.readPage(page, await ocrGlyphUrls(), { passHint: ocrToolState.passHint, carry,
         progress: (p, d, t) => { if (ocrToolState.cancel) throw stop; progress(p, d, t); } });
     } catch (e) {
       if (e === stop) return null;
       throw e;
     }
   }
-  ocrToolState.passHint = out.pass;
+  ocrToolState.readBy[out.reader]++;
+  if (out.reader === 'ladder') ocrToolState.passHint = out.pass;
   const dropped = ocrKeepRedactionBoxes(page, pageNum, out.res);
   // the ink of each glyph, from the raster read here (the worker has only the grays)
   OCRLineBoxes.inkColours(out.res, page, rgba);
   if (dropped) console.info(`OCR: page ${pageNum}: ${dropped} dark region(s) are not redactions —`, ocrDropped.get(`${state.docHash}|${pageNum}`).map(d => d.why).join(', '));
-  return { img, size, res: out.res, pass: out.pass, dropped };
+  return { img, size, res: out.res, pass: out.pass, dropped, noLibrary: !!out.noLibrary };
 }
 
 function ocrSetButtons(running) {
@@ -590,6 +601,10 @@ async function ocrRun(allPages) {
     setOcrStatus('OCR: text_tool and the synced engine are required');
     return;
   }
+  if (typeof OCRReading === 'undefined') {              // (ocr-worker.js: the reader itself)
+    setOcrStatus('OCR: a file of the reader did not load. Reload the page to try again');
+    return;
+  }
   if (!state.numPages) {
     setOcrStatus('OCR: no document loaded');
     return;
@@ -601,14 +616,17 @@ async function ocrRun(allPages) {
     const nums = allPages
       ? Array.from({ length: state.numPages }, (_, i) => i + 1)
       : [state.currentPage];
-    const totals = { lines: 0, clean: 0, unread: 0, boxes: 0, dropped: 0 };
+    const tallies = [];
+    let dropped = 0, palette = false;
     // sequential whole-document read: pages share one hint carry (same as
     // char_training's blindOcrDocument); single-page reads stay stateless
     const carry = allPages ? { fresh: true } : null;
     // a full read is cached under the document's hash (see "The read cache")
     const runHash = state.docHash;
     const collected = (allPages && runHash) ? [] : null;
-    let lastPass = null, fonts = new Set();
+    const fonts = new Set();
+    let poorer = false;                  // a page read without the library, though it is there and could be opened
+    OCRReading.retry();                  // (this thread's; the worker does the same at a document's first page)
     const skipped = [];                  // pages that are no document, not read
     for (const p of nums) {
       if (ocrToolState.cancel || runHash !== state.docHash) break;
@@ -626,41 +644,33 @@ async function ocrRun(allPages) {
           pass: ocrSlimPass(null), res: ocrSlimResult({ lines: [], objects: [] }) });
         continue;
       }
-      const t = ocrAddBoxes(p, out.img, out.res, out.pass, out.size);
-      totals.lines += t.lines; totals.clean += t.clean;
-      totals.unread += t.unread; totals.boxes += t.boxes; totals.dropped += out.dropped || 0;
-      lastPass = out.pass;
+      tallies.push(ocrAddBoxes(p, out.img, out.res, out.pass, out.size));
+      dropped += out.dropped || 0;
+      poorer ||= !!out.noLibrary && !!ocrLibraryUrl() && typeof DecompressionStream !== 'undefined';
+      palette ||= out.pass.quant;
       for (const L of out.res.lines) if (L.font) fonts.add(L.font);
       collected?.push({ page: p, w: out.img.naturalWidth, h: out.img.naturalHeight,
         pass: ocrSlimPass(out.pass), res: ocrSlimResult(out.res) });
     }
     if (runHash !== state.docHash) return;
-    if (collected?.length === nums.length && !ocrToolState.cancel)      // every page read: worth replaying
+    // every page read: worth replaying. Not where the library failed to load: the ladder's read has
+    // the same stamp and less in it, and would come back at every later visit
+    if (collected?.length === nums.length && !ocrToolState.cancel && !poorer)
       ocrStoreCache(runHash, { version: OCR_CACHE_VERSION, readWith: OCR_READ_STAMP, pages: collected });
     if (typeof renderAllTextLayers === 'function') renderAllTextLayers();
     await window.utbConnectRedactionsToLines?.();
     if (runHash !== state.docHash) return;
     if (typeof calculateAllWidths === 'function') calculateAllWidths();
     ocrEmitTypography();
-    if (lastPass) PDFHooks.emit('text:read', { source: 'ocr', pages: nums.filter(p => utbState.boxes.some(b => b.page === p && b.ocrSource)) });
+    if (tallies.length) PDFHooks.emit('text:read', { source: 'ocr', pages: nums.filter(p => utbState.boxes.some(b => b.page === p && b.ocrSource)) });
     const notRead = !skipped.length ? ''
       : skipped.length === 1
         ? ` · page ${skipped[0].page} not read: it looks like a photograph (${ocrPercent(skipped[0].near)} paper, ${ocrPercent(skipped[0].dark)} ink) — Read this page reads it anyway`
         : ` · ${skipped.length} pages not read: they look like photographs — Read this page reads the one shown anyway`;
-    if (lastPass) {
-      const cert = lastPass.tol ? `clean@±${lastPass.tol}` : 'byte-clean';
-      // a union pool's set name is 'a+b+…' — too noisy for the status line;
-      // 'mixed fonts' already conveys what the (mixed-font) pass label would
-      const shownFonts = [...new Set([...fonts].map(f => f.includes('+') ? 'mixed fonts' : f))];
-      setOcrStatus(`${totals.lines} lines, ${totals.clean} ${cert}` +
-        (totals.unread ? `, ${totals.unread} unread (□)` : '') +
-        (totals.boxes ? ` · ${totals.boxes} redaction boxes` : '') +
-        (totals.dropped ? ` · ${totals.dropped} dark region(s) not redactions` : '') +
-        ` · ${shownFonts.join(' ') || '—'}` +
-        (lastPass.quant ? ' · palette producer' : '') + notRead +
-        (ocrToolState.cancel ? ' · cancelled' : ''));
+    if (tallies.length) {
+      setOcrStatus(ocrReadSummary(tallies, { fonts, palette, dropped }) + notRead + (ocrToolState.cancel ? ' · cancelled' : ''));
     } else {
-      setOcrStatus(skipped.length ? `OCR:${notRead.slice(2)}` : 'OCR: no readable page rasters');
+      setOcrStatus(skipped.length ? `OCR:${notRead.slice(2)}` : ocrToolState.cancel ? 'OCR: stopped, no page read' : 'OCR: no readable page rasters');
     }
   } catch (e) {
     console.warn('OCR:', e);
@@ -811,6 +821,7 @@ PDFHooks.on('document:opening', () => {
 // abandon any run still working on the old document, and start the auto read.
 PDFHooks.on('document:loaded', (e) => {
   ocrToolState.passHint = null;
+  ocrToolState.readBy = { lookup: 0, ladder: 0 };
   ocrToolState.engine = null;
   if (ocrToolState.running) ocrCancel();
   ocrToolState.autoDone = false;

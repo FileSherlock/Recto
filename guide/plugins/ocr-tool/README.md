@@ -60,11 +60,11 @@ A finished whole-document read is kept, slimmed down to exactly the fields
 `ocrAddBoxes` consumes (`ocr-result.js`), under the document's SHA-256
 (`state.docHash`). A later open of the same bytes replays the boxes through
 the normal `ocrAddBoxes` path — no engine reads a page — and the status line
-ends in `precomputed`. The glyph bundle (~16 MB) still loads on the main thread
+ends in `precomputed`. The glyph library (*How it reads*) still loads on the main thread
 once a matcher measures a bar in the page's face or tests a name against its
 pixels (`hypothesis-view.js` → `pvEnsureSets`), or the pixel view is turned on:
-on the startup document, which has bars, that is every visit (the engine's
-fetch asks for no caching; the fix belongs in `tol0`). Two tiers hold the same JSON
+on the startup document, which has bars, that is every visit. Its URL carries the
+content's hash, so the browser downloads it once and keeps it. Two tiers hold the same JSON
 (`{ version, readWith, pages }`) under the same check:
 
 1. **Shipped reads** — `web/plugins/ocr_tool/cache/<sha256>.json`, committed
@@ -91,7 +91,12 @@ read that fails the check.
   `node tools/recto-cache.mjs` does the same headless: it serves this site,
   waits for the read and writes the file. Stale files of old documents can
   be deleted.
-- `version` (`OCR_CACHE_VERSION`, currently 5: since then a line keeps its `moved` pixels and an entry its `unproven` mark; 4 — the rules are kept beside the
+- `version` (`OCR_CACHE_VERSION`, currently 6: each line says how it was read, *Each line's own
+  tolerance* below: `tol`, `quant`, `union`, and `inks`, the pens besides black; a line that is only
+  what a bar left of its row says `fragOnly`; `frags` and `tips` name ink at a bar that is no letter
+  of the line (*Ink at a bar* below); `set.sizes` has the sizes of a pool that mixes them;
+  `moved` is one flat list, x, y, lo, hi after each other; a field that has nothing to say is left out.
+  5: a line keeps its `moved` pixels and an entry its `unproven` mark; 4 — the rules are kept beside the
   bars, and an entry carries its glyph's `ink`; 3: only black boxes are kept;
   2: per-page `spaceAdv`, per-line `phy`, per-entry `src`) guards the payload
   shape; a file or a stored read with another version is ignored.
@@ -113,9 +118,10 @@ read that fails the check.
 ## The engine is developed elsewhere
 
 `web/plugins/ocr_tool/engine/` (`core.js`, `ocr.js`, `ocr-engine.js`,
-`blindocr.js`, `render.js`, `set-fonts.js`, `hypothesis.js`, `ftraster.js`) and
-`web/plugins/ocr_tool/glyphs/` (`glyphs.bin` + the `index.json` that lists it)
-are **verbatim copies** from the external `tol0` repo (`../tol0`, the certified port of the older
+`blindocr.js`, `lookup.js`, `library.js`, `readlookup.js`, `render.js`, `set-fonts.js`,
+`hypothesis.js`, `ftraster.js`, `producer-rule.js`) and `web/plugins/ocr_tool/glyphs/`
+(`library.glz`, the glyph sets and their lookup index in one gzipped file; `glyphs.bin` and the
+`index.json` that lists it, the fallback) are **verbatim copies** from the external `tol0` repo (`../tol0`, the certified port of the older
 `char_training`), where the reader is developed and certified against a
 multi-document corpus gate. **Never edit those copies
 here.** The workflow:
@@ -154,8 +160,8 @@ here.** The workflow:
 Only `ocr-tool.js` (the adapter: UI wiring, page-raster → engine buffer,
 the read's boxes into `utbState`), `line-boxes.js` (which boxes a read makes —
 DOM-free, `OCRLineBoxes`, below), `box-rules.js` (which dark regions are
-redactions, DOM-free), `ocr-worker.js` (the Worker the adapter reads
-in), `law-worker.js` (the Worker it learns the producer's law in),
+redactions, DOM-free), `ocr-worker.js` (how a page is read, `OCRReading`, and the
+Worker that does it; the page loads the file as a plain script too), `law-worker.js` (the Worker it learns the producer's law in),
 `ocr-result.js` (the slim result shape shared by the worker, the cache
 and `ocrAddBoxes`), `pixel-view.js` (the MuPDF pixel view) and
 `hypothesis-view.js` (the hypothesis and width seams) are owned by this
@@ -165,6 +171,40 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
 
 ## How it reads
 
+- **The font lookup, and the full ladder behind it** (since 2026-12-29). A page is read by
+  tol0's font lookup (`engine/readlookup.js`): an index of small pixel patterns names the
+  page's fonts, and the page is read with those only, at tolerance 0. Gray, blue and other
+  coloured text is read through its own pen. A row that lacks a sign or two is read once more with every
+  font of its size. Rows still open then are tried at ±1 and ±2. The glyph
+  sets and the index come in one file, `glyphs/library.glz` (about 5 MB), so that the two are always
+  of one build; `engine/library.js` checks it when it opens. If it does not load or open — an
+  old browser without `DecompressionStream`, a file cut short — it is asked for once more past the
+  browser's cache; if that fails too the console says so and the
+  full ladder of passes reads instead (`BlindOCR.readPageAuto` with `glyphs.bin`), as it did
+  before the lookup: slower, and without the gray text. One page the lookup fails on is read by the
+  ladder too, and the pages after it by the lookup again. `OCRTool.state.readBy` counts the pages of the
+  document by reader (`{ lookup, ladder }`); the smoke test and tol0's `recto-test` want no page by the
+  ladder, or a library that does not load would show as slowness only. A failed library is tried again at the next
+  document, and a read made without it is shown but not kept in the read cache (it has the same stamp, and less in it). The passes described further down are that ladder's.
+- **Each line's own tolerance.** The lines of one page are not all read alike: most at
+  tolerance 0, a row in another build of a font at ±1 or ±2. So every line says how it was read
+  (`tol`, `quant`: through the page's palette map, `union`: with a pool of sets), and that is what
+  its boxes carry. The page's `pass` is the weakest of its lines, and speaks only for a line
+  that does not say it: a read of the full ladder, whose lines are all of one pass. The
+  status line counts by it, over all pages (`OCRLineBoxes.summary`): `54 lines, 50 byte-clean, 3
+  within ±2, 1 unread (□)`. Byte-clean are the lines read at tolerance 0 and no others. Before, the
+  last page's pass spoke for the whole document, and a tolerant page before an exact last
+  one was called byte-clean. A font counts as proven at the tolerance of the certified line
+  that proves it, and at a looser one; not at a stricter one. And the producer's law of a set is
+  learned from the lines of its lowest tolerance only (`lawInputs`).
+- **Text in other inks.** A line read through another pen than black names its pens
+  (`box.ocr.inks`, `r,g,b` each), and each letter in one carries its ink, so gray, blue and
+  black words of one line are boxes in their own colours. Its pixels are not the bytes black ink
+  gives: the read names each with the black-ink values it may stand for (`moved`), and the
+  pixel view holds them to that. A certified gray line is exact there like a black one. On an
+  open line in another pen no stretch between bars is trusted: a pen is proven by certified
+  letters, and without them garbage can fit (two such stretches on the 40 pages looked at, each with
+  25 pixels off). Names are not tested by their pixels beside such a line (*The hypothesis seam*).
 - **Paper and ink only.** The reader is made for pages of paper and ink; a
   photograph sent the colour step (on the main thread) and every pass of the
   reader through the whole page — a phone photo of a letter (5032 × 3355)
@@ -201,7 +241,7 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   colour photo's residue came back as rows of `llll'□□□`. The worker
   imports the same engine scripts the page loaded (their content-hashed
   URLs, read off the page's `<script>` tags, so it can never run a stale
-  copy), loads the glyph bundle once (`assetURL`, made absolute — a worker
+  copy), loads the glyph library once (`assetURL`, made absolute — a worker
   resolves relative URLs against its own script), and
   returns the **slim** result (`ocr-result.js`) — the shape the read cache
   stores, replayed through the same `ocrAddBoxes`. Zooming, page
@@ -251,8 +291,8 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   engine redraws the line through that step, and a pixel that comes out exactly as on
   the page is explained (tol0's `docs/LAWS.md` §4 and §16). On 39 pages of e-mail 17
   more lines are certified at tolerance 0 and none is lost, for 3 % more CPU time.
-  A line that needed this names its pixels: `moved`, a list of `[x, y, lo, hi]`, the
-  gray values each may stand for. The slim read keeps them, and `ocrAddBoxes` tells the
+  A line that needed this names its pixels: `moved`, x, y, lo, hi for each, `lo` to `hi` being the
+  gray values it may stand for. The slim read keeps them, and `ocrAddBoxes` tells the
   pixel view (`ocrMovedPixels`), or a certified line would show red there.
 - **An account of all ink** (synced 2026-12-29). The clean-up used to drop some typed text
   with not a word: rows of dashes or stars (`---------- Forwarded message ----------`),
@@ -265,8 +305,12 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   `shown` goes to the worker as well, and without it the account does not run on such a
   page. An open row more than twice as tall as the page's lines has no say in how tall a
   line is (`box-rules.js`), or a photograph would make a redaction bar "shorter than a
-  line". What still goes without a word is in tol0's `docs/LAWS.md` §18. Gray, blue and
-  small text that tol0 reads with its font lookup is not read here: the app has no lookup.
+  line". What still goes without a word is in tol0's `docs/LAWS.md` §18.
+- **Ink at a bar.** Beside a bar there is often ink that is no letter of the text: the edge of a hidden
+  letter, or a sign cut so far that several letters fit what shows. The line can be certified all the same, and it
+  says so: `box.ocr.frags` has the places, the status line counts such lines (`1 with unread ink at a bar`), and the
+  pixel view names the places for the selected box. Where a letter was found and refused because another fits as well,
+  `box.ocr.tips` has the columns in which it shows. The refiner takes them: the hidden text reaches out to there.
 - **Letters that are not proven.** Where a bar covers nearly all of a letter, fewer than
   three of its pixels are open. The engine keeps such a reading, because no other letter
   in the pool fits, and marks it `unproven`: in a font it was not given, another letter
@@ -296,11 +340,10 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
 - A nearly complete grayscale page with an occasional unread character gets
   one more try at ±1 with the same fonts. The reader uses that result only
   if every line is clean at ±1 and the glyph count holds or increases. The
-  status line reports the tolerance used.
+  status line counts its lines as `within ±1`.
 - The usual passes escalate from byte-exact matching (plain
   → palette-quantized → same-size mixed-font union pools), per-pixel
-  tolerances only after that, and the status line always names the weakest
-  machinery used (`byte-clean`, `clean@±1 (palette)`, …). The winning pass is
+  tolerances only after that. The winning pass is
   reused as the first try on the next page.
 - Per-glyph measured ¼-px pens go into `baseCharPositions`, so the SVG
   overlay reproduces the original character placement; the box `y/h` are
@@ -368,18 +411,19 @@ file is added to `scripts_after_app` in `plugin.json`, in load order.
   e-mail's header lines are set the same way and are paragraphs.
 - Line font/bold/italic/size come from the winning glyph set
   (`timesbd16` → Times New Roman bold 12 pt, `cour13` → Courier New 9.75 pt).
-- Non-byte-clean lines render in orange (`box.color` override); unreadable
-  bands become red `□` marker boxes. `box.ocr = {clean, tol, quant, union,
-  font, baseline, fails}` rides on every box for downstream tooling —
+- Lines that are not certified render in orange (`box.color` override); unreadable
+  bands become red `□` marker boxes, but for a row that is nothing but a bar's leftover
+  (`fragOnly`): it has no text, and gets no box. `box.ocr = {clean, tol, quant, union,
+  inks?, font, baseline, fails}`, all of the box's own line, rides on every box for downstream tooling —
   `trusted` marks a certified line whose letterforms are evidence of the
   face — one letter or figure at ±2 or better (`To: "`, byte-exact in times16),
   three on a looser rung (a row of dots certifies in any face at ±10). A line of
   marks alone — the `>` or `:` a redaction bar leaves of its line — is trusted
   where the page backs it: certified at ±2 or better in a set that a line with
-  letters proved on the same page, and never for dots and quotes. On a line that
+  letters proved on the same page at that tolerance or a stricter one, and never for dots and quotes. On a line that
   is not certified each stretch between two bars is judged for itself: three
   letters at ±2 or better in such a set, none unread among them and no ink of the
-  line left over, is trusted. An unread mark that opens its line with two spaces'
+  line left over, is trusted, unless the line is in another ink. An unread mark that opens its line with two spaces'
   room behind it is a list's bullet (`box.ocr.bullet`) and says nothing against
   the text after it. A detected
   redaction box carries `box.ink = { x0, x1 }`, the black ink's own extent in
@@ -473,6 +517,16 @@ engine's `hypothesis.js` (synced verbatim, certified in tol0 by
 `test/hypothesis.test.js` and `tools/hypothesis-bench.mjs`). Nothing in it
 identifies a sliver; it verifies a short list. Registered after
 `pixel-view.js`; without `redaction_refiner` it returns `null`.
+
+It returns `null` too beside a line in another ink ("the line is in another ink" in
+`OCRHypothesisView.reasons`): a neighbour's `box.ocr.inks` names a pen that is not one of the
+page's own (`page.pens`, the pens the colour step found, a dark blue link's for one; the two
+looks may name one pen a level or two apart). The
+test draws a name in black ink and does not know what the strip beside the bar may look like in
+that pen: with a bar painted over a word of 34 such lines it contradicted the true word on 26
+(2026-12-29). Widths are measured there as everywhere: they come from pens and
+advances. Reading the strip through the line's pen brought the truth back on 31 of 33; that
+is for the engine to learn.
 
 Where the name sits and how its words are spaced come from the refiner's
 verdict on the bar (`box.refineInfo`). The gap to each neighbour (`hvGap`) is
@@ -1085,8 +1139,8 @@ Byte-exact reading requires the document family's renderer to be modelled —
 the shipped glyph sets cover the corpus families proven in char_training
 (MuPDF Times/Arial/Georgia 16 px em, Courier New 13 px em, the eDiscovery
 linear-compositor and palette-quantized producers, mode-2 color pages).
-On an unmodelled producer the reader reports `□`s or escalates to tolerant
-mode and says so in the status line — it never silently guesses. New
+On an unmodelled producer the reader reports `□`s or reads lines at a
+tolerance, and the status line counts those apart — it never silently guesses. New
 families are added in char_training (new glyph exports / producer laws),
 then synced.
 
@@ -1099,7 +1153,7 @@ widths — with no Text panel it stays in the Settings panel.
 | Switch | id | What it does |
 |---|---|---|
 | Draw text as MuPDF pixels | `ocr-pixel-view` | Every text box is drawn from the reader's own glyph bitmaps on mupdf's ¼-px pen lattice and whole-pixel baseline, instead of SVG text — the raster mupdf would have produced. Tinted like the SVG text (alpha = ink darkness); pixelated when zoomed. |
-| Diff: pixels that differ from the page | `ocr-pixel-diff` | Matching ink pixels go faint, pixels whose predicted byte differs from the page turn solid red, and page ink inside the line's band that no drawn glyph explains turns solid orange (the reader's residual — a quote mark it never transcribed). The status line reports `OCR lines n/m exact` (reader-certified lines, which must all be exact — within the reader's own ±tol when a line was read on a tolerant rung) and `other boxes n/m exact` (embedded / hand-added text, compared but not expected to match) for the page and, on selection, the box's ink-pixel and differing-pixel counts. |
+| Diff: pixels that differ from the page | `ocr-pixel-diff` | Matching ink pixels go faint, pixels whose predicted byte differs from the page turn solid red, and page ink inside the line's band that no drawn glyph explains turns solid orange (the reader's residual — a quote mark it never transcribed). The status line reports `OCR lines n/m exact` (lines the reader certified at tolerance 0, which must all be exact), `n/m within ±2` (lines it certified at a tolerance, never counted as exact) and `other boxes n/m exact` (embedded / hand-added text, compared but not expected to match) for the page and, on selection, the box's ink-pixel and differing-pixel counts, and the page's ink where it is not black (`in its ink #878787`). |
 
 - **Which glyph set draws a box.** OCR lines: the set the reader picked
   (`box.ocr.font`; a union name resolves per glyph through
@@ -1116,8 +1170,9 @@ widths — with no Text panel it stays in the Settings panel.
   darker than the law — the producer's junction arithmetic is 1-ambiguous
   there — is accepted here too (`render.js diffLine`, since 2026-10-11:
   the warrant's 17 lines where an `f` overlaps its neighbour were certified
-  at tolerance 0 and drawn 1–4 px off). "Exact" in the status line means
-  exact to that standard.
+  at tolerance 0 and drawn 1–4 px off). "Exact" in the status line is said of
+  tolerance 0 only; what is judged at ±n is "within ±n", even where every
+  pixel happens to be the page's.
 - **Both halves of the certificate.** The renderer proves one direction:
   every drawn pixel is the page. The reader proves the other: no ink in the
   band was left unexplained (`box.ocr.residual`, its own residual count —
@@ -1203,12 +1258,13 @@ widths — with no Text panel it stays in the Settings panel.
 - **Diff compares against the reader's page**: the viewer's `<img>` through
   `PageEngine` + `whitenColored`, through the page's palette map when the
   line was read with a palette pass, with the pixels the read proved moved
-  (`moved`) held to the values they may stand for, and never under the reader's object
+  (`moved`: by the palette step, or because their letter is in another pen) held to the
+  values they may stand for, and never under the reader's object
   mask or box halos (`render.js objectMask`: `detectObjects` plus the ±2-column,
   ±3-row halo around every redaction box, where the reader forgives clipped
   glyph fragments; a descender dipping into a box's padding or a glyph
   half-swallowed by the redactor is reported as "under a box/rule", not as a
-  difference) — so zero differing pixels means the same thing as
+  difference) — so zero differing pixels at tolerance 0 means the same thing as
   the reader's byte-clean. Hidden layers (`hide-ocr-text` /
   `hide-embedded-text`) are not drawn or counted.
 - **Every text setting is drawn.** The bundle holds the faces, styles and
@@ -1240,8 +1296,8 @@ widths — with no Text panel it stays in the Settings panel.
   kerned-or-not — never its tables.
 - **The terms a typed box is judged by.** A read line is judged by its own
   terms (`box.ocr`: y-phase, its rung's tolerance, its palette map); text typed
-  over the page — a typed box, a story's piece — by its page's (`pvTerms`: the
-  pass every line of the page was read with). Before 2026-10-18 typed text was
+  over the page — a typed box, a story's piece — by those of the read line on its
+  row, else by the strictest tolerance among the page's lines (`pvTerms`). Before 2026-10-18 typed text was
   judged at tolerance 0 without the palette, so on a colour page read through
   its palette the Diff showed red where the pens and glyphs were the page's
   (Artistic text over the FBI summary's page 2: 532 and 555 px on two lines
@@ -1262,10 +1318,11 @@ widths — with no Text panel it stays in the Settings panel.
   `node --test "tests/**/*.test.mjs"` — `tests/plugins/ocr_tool/page.test.mjs`
   checks the controls on the generated page and that the engine loads before
   the adapters, `line-boxes.test.mjs` the boxes a read makes (replayed from the
-  startup document's shipped read); `tests/plugins/ocr_tool/smoke.mjs` adds this plugin's steps
+  startup document's shipped read), `pixel-view.test.mjs` that a gray line is the
+  page and a line at ±2 is never counted as exact; `tests/plugins/ocr_tool/smoke.mjs` adds this plugin's steps
   (wait for the auto read, pixel view on and off) to the browser smoke test,
   `node tests/smoke/smoke.mjs`. Browser: tol0's `npm run recto-test`
-  asserts every byte-clean OCR box reports 0 differing pixels; its
+  asserts every box of a line read at tolerance 0 reports 0 differing pixels; its
   `tools/verify-recto-pixels.mjs` runs the same check over a folder of PDFs.
 
 ## Faces: `engine/set-fonts.js` and the toolbar default

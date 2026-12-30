@@ -6,7 +6,8 @@
 // the same here by hand. The input is the reader's lines in reading order, so a
 // line carries what the reader knows about it: `fails` counts the ink clusters
 // no glyph explained (each a □ in its text), `unread` marks a band no set read,
-// `tol` the rung it was read on, `pens` its glyphs' places. A character the
+// `tol` the rung it was read on, `extraInk` ink on it that no letter explains,
+// `pens` its glyphs' places. A character the
 // read did not certify is DAMAGE: its place is kept, so that nothing after it
 // shifts, and the card says so.
 //
@@ -212,7 +213,8 @@
   }
 
   // Why a line's characters are not certified, whatever they look like.
-  const doubtOf = L => (L.edited ? 'edited by hand' : L.tol > 0 ? `read at tolerance ${L.tol}` : null);
+  // (a line can be uncertified without a □: ink stands on it that no letter explains, so a letter may be missing or another one)
+  const doubtOf = L => (L.edited ? 'edited by hand' : L.tol > 0 ? `read at tolerance ${L.tol}` : L.extraInk ? 'ink on the line that no letter explains' : null);
 
   // ── wide glyphs ─────────────────────────────────────────────────────────
   // A base64 line has no spaces, so every pen step is the advance of the glyph
@@ -225,7 +227,7 @@
   // a certified line's body characters and pens; a step across a space is kept:
   // the space may be the reader's own, in the gap a wide glyph left
   function bodyPens(L, q) {
-    if (!L.pens || L.fails || L.tol || L.edited || !q.t) return null;
+    if (!L.pens || L.fails || doubtOf(L) || !q.t) return null;
     let k0 = 0;
     while (k0 < L.pens.length && L.pens[k0][0] === '>') k0++;
     const g = L.pens.slice(k0 + q.off, k0 + q.off + q.t.length);
@@ -1085,6 +1087,7 @@
         if (read == null || read !== (s.text || '').replace(/\s+/g, '')) L.edited = true;
         L.fails += s.ocr?.fails ?? 0;
         L.tol = Math.max(L.tol, s.ocr?.tol ?? 0);
+        if (s.ocr?.clean === false && !s.ocr.fails) L.extraInk = true;
         for (const e of entries ?? []) if (e.ch !== LOST && e.ch !== ' ') L.pens.push([e.ch, e.pen]);
       }
       return L;

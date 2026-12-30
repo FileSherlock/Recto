@@ -2656,7 +2656,7 @@ function rmTolChip(box) {
       : box.refineInfo?.source === 'pdf' ? "Both edges come from the PDF itself: this is how far the page's own words stray from their font's widths."
       : penTolerance(box) < rmK('PEN_TOL_PX') ? "Both edges are worked out from all letters of the words beside the bar: this is what they leave open."
       : "Both edges come from the reader's ¼-px pens: the width is exact to the lattice.";
-    return `<span class="rm-chip is-pens" title="${escAttr(why)}">±${+tol.toFixed(2)} px · pens</span>`;
+    return `<span class="rm-chip is-pens" title="${escAttr(why + rmReadTol(box))}">±${+tol.toFixed(2)} px · pens</span>`;
   }
   const ri = rmRefinedHere(box) ? box.refineInfo : null;   // (what bounded the bar before it was moved bounds it no more)
   const ink = ['left', 'right'].filter(s => ri?.[s]?.kind === 'ink');
@@ -2666,9 +2666,10 @@ function rmTolChip(box) {
   if (range.under > range.over && Number.isFinite(range.under)) why.push(seenPadding() != null && range.under < Math.min(rmK('DETECTOR_PAD_MAX_PX'), rmK('DETECTOR_PAD_EM') * emPx(box))
     ? `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and that is the room this document's redactor leaves, measured on its bars between two words.`
     : `A name may be up to ${+range.under.toFixed(1)} px narrower: an edge is the detector's, and a redactor draws the box with room to spare.`);
-  const far = ink.filter(s => ri[s].reason !== 'unproven'), unsure = ink.filter(s => ri[s].reason === 'unproven');
+  const far = ink.filter(s => !['unproven', 'tip'].includes(ri[s].reason)), unsure = ink.filter(s => ri[s].reason === 'unproven'), tip = ink.filter(s => ri[s].reason === 'tip');
   if (far.length) why.push(`The bar ends at its black ink on the ${far.join(' and ')}: the nearest word there is further off than a space.`);
   if (unsure.length) why.push(`The bar ends at its black ink on the ${unsure.join(' and ')}: it covers nearly all of the letter there, too much to be sure which letter it is.`);
+  if (tip.length) why.push(`On the ${tip.join(' and ')} a little of a hidden letter shows past the black, too little to be sure which one: nothing says where the text ends there.`);
   if (margin.length) why.push(`The ink reaches the text column's ${margin.join(' and ')} edge: the name may end anywhere before it.`);
   const note = [ink.length ? `ink ${ink.join(' + ')}` : '', margin.length ? `${margin.join(' + ')} margin` : ''].filter(Boolean).join(' · ');
   return `<span class="rm-chip" title="${escAttr(why.join(' '))}">${known ? `±${+tol.toFixed(2)} px` : `black ${rmBarWidth(box).toFixed(2)} px`}${note ? ` · ${escAttr(note)}` : ''}</span>`;
@@ -2681,7 +2682,7 @@ function rmTolChip(box) {
 // cannot be measured at all — and why.
 const RM_GRADES = {
   exact: ['Exact', 'Both edges are worked out from letters beside the bar.'],
-  guess: ['Likely', 'Both edges come from letters, but one of them rests on a guess — a second space, the rest of a word, a word the bar partly covers — so the Tolerance in Settings applies.'],
+  guess: ['Likely', 'Both edges come from letters, but something rests on a guess — a second space, the rest of a word, a word the bar partly covers, the face where the words beside the bar are in two — so the Tolerance in Settings applies.'],
   side: ['Width unknown', 'A width needs two fixed points, and only one edge comes from letters. The other is the bar\'s own black: the hidden text ends somewhere under it.'],
   bound: ['Width unknown', 'A width needs two fixed points, and no letters beside the bar place it: only the black\'s own width is known, and the text under it is narrower by an unknown padding.'],
   raster: ['Estimated', 'The edges are taken from the picture of the page, not from letters.'],
@@ -2743,7 +2744,8 @@ function rmEdgeText(box, side) {
     case 'column': return ['pen', `The bar opens its line: the hidden text starts where ${s.lines || 'the'} other lines of the page start, known to ±${+(s.slack || 0).toFixed(3)} px.`];
     case 'given': return ['pen', escAttr(s.says)];
     // (the refiner's neighbour is there, but the bar leaves one or two pixels of its letter)
-    case 'ink': if (s.reason === 'unproven') return ['black', `The bar covers nearly all of the letter ${other} it${s.token ? `, in ${rmQuote(s.token)}` : ''}: too little of it shows to be sure which letter it is, so nothing is measured from it. The edge is where the black ends.`];
+    case 'ink': if (s.reason === 'tip') return ['black', 'A little of a hidden letter shows past the black here, too little to be sure which one: nothing is measured from it. The edge is where that ink ends.'];
+      if (s.reason === 'unproven') return ['black', `The bar covers nearly all of the letter ${other} it${s.token ? `, in ${rmQuote(s.token)}` : ''}: too little of it shows to be sure which letter it is, so nothing is measured from it. The edge is where the black ends.`];
       return ['black', `The nearest word${s.token ? ` (${rmQuote(s.token)})` : ''} is ${+(s.gap || 0).toFixed(1)} px further off than a space — a tab or a column, not the hidden text's neighbour: the edge is where the black ends.`];
     case 'fragment': return ['pen', `${rmQuote(s.token)} is not a word on its own: read as part of ${rmQuote(s.word)}, whose other letters (${rmQuote(s.hidden)}) the bar hides with a space and the name.${box.widthRule ? ' Each name is also tried without them.' : ' A guess: not exact.'}${sliver}`];
     case 'punct': return ['pen', s.reason === 'abuts'
@@ -2774,6 +2776,7 @@ function rmMeasureText(box) {
   }
   if (box.refineInfo?.source === 'pdf' && box.widthFace) return `Each name's width is added up from the letter widths of ${escAttr(box.widthFace)}, the font the PDF itself carries,${box.refineInfo.kerning === 'on' ? ' with the letter pairs this line sets closer (Ta, Av),' : ''} and compared with the bar's width.${box.refineInfo.kerning === 'open' ? ' Whether this line sets letter pairs like Ta and Av closer cannot be seen on the page, so a name counts if it fits either way.' : ''} If the hidden text is set in another style than the words beside it, switch Bold or Italic on for this bar.`;
   if (box.widthFace && box.widthLoosePens) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}) and compared with the bar's width. The names could not be laid into the line itself: on this page every letter stands up to a quarter of a pixel off the font's own widths, as where a printer's grid has moved it, and this line does not come back by any printer's rule known here. So a fit says less than on a line that can be laid again.`;
+  if (box.widthFace && box.refineInfo?.twoFaces) return `The words on the two sides of the bar are in two faces (${escAttr(box.widthFace)}), and the hidden text may be in either: each name is measured in both, and the width nearer to the bar's counts.`;
   if (box.widthFace) return `Each name's width is added up from the page's own letters (${escAttr(box.widthFace)}), advanced as its producer advanced them, and compared with the bar's width. The names could not be laid into the line itself: the page's lines do not follow one rule, or an edge is not a letter's.`;
   const f = box.shapedFace;
   return `Each name's width is measured in ${escAttr(f?.family || box.fontFamily || 'the bar\'s face')} from the font file${f?.substitute ? ' — a substitute for the face asked for' : ''} and compared with the bar's width. The page's own letters could not be used: the text beside the bar is not a line a reader has read.`;
@@ -2793,8 +2796,10 @@ function rmRangeText(box) {
     ? `A name may be ${n(r.over)} px wider than the bar and up to ${n(r.under)} px narrower: an edge is the black's, drawn with room to spare.`
     : `A name fits within ±${n(r.over)} px (Tolerance in Settings).`;
 }
+// (letters read at a tolerance place the edges as well, and that is said: nothing read within ±2 may pass for byte-exact)
+const rmReadTol = box => { const n = box.refineInfo?.readTol; return n && rmRefinedHere(box) ? ` The letters beside the bar were read within ±${n} gray levels, not byte for byte.` : ''; };
 const rmGradeWhat = (box, grade) => (grade === 'exact' && box.widthHow?.far
-  ? 'One edge is worked out from letters beside the bar, the other from the paragraph the line belongs to.' : RM_GRADES[grade][1]);
+  ? 'One edge is worked out from letters beside the bar, the other from the paragraph the line belongs to.' : RM_GRADES[grade][1]) + rmReadTol(box);
 function rmHowHtml(box) {
   const grade = rmGrade(box), [label] = RM_GRADES[grade], what = rmGradeWhat(box, grade);
   const [lk, lt] = rmEdgeText(box, 'left'), [rk, rt] = rmEdgeText(box, 'right'), i = box.refineInfo;

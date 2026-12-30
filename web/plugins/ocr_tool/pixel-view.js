@@ -27,7 +27,8 @@
 // `masked`, not a mismatch). Then it runs the reader's residual the other
 // way round: page ink inside the line's band that no drawn glyph explains
 // (a quote mark the reader never transcribed) is reported as `unexplained`.
-// So "exact" here means what "byte-clean" means in the reader — and an
+// So "exact" here means what "byte-clean" means in the reader: tolerance 0.
+// A line read at ±n is held to ±n and counted apart, as "within ±n". An
 // orange line the reader was unsure about shows exactly which ink it missed.
 //
 // Attaches to text_tool through ONE guarded seam: svg-renderer.js calls
@@ -395,16 +396,21 @@ const pvLawLabel = law => !law ? '' :
 // The terms a box's pixels are judged by in the Diff: a read line's own — the
 // y-phase records the reader pinned it to, the per-pixel tolerance of the
 // rung it was read on, its palette map — and for text typed over a page (a
-// typed box, a story's piece: no reading of its own) the page's, the pass
-// every line of the page was read with: a colour page read through its
+// typed box, a story's piece: no reading of its own) those of the read line
+// on its row, else the strictest among the page's lines (one page may have
+// lines read at different tolerances, and a loose one must not lend its
+// allowance to text elsewhere). A colour page read through its
 // palette compares typed text through that palette too (measured 2026-10-18:
 // Artistic text typed over the FBI summary's page-2 Calibri lines drew the
 // reader's pens exactly and still differed in 532 and 555 px on two lines at
 // tolerance 0 without the palette; at the page's terms, in none).
 function pvTerms(box) {
   if (box.ocr) return { phy: box.ocr.phy || 0, tol: box.ocr.tol || 0, quant: !!box.ocr.quant };
-  const read = utbState.boxes.find(b => b.page === box.page && b.type === 'ocr' && b.ocr && !b.ocr.unread);
-  return { phy: 0, tol: read?.ocr.tol || 0, quant: !!read?.ocr.quant };
+  const read = utbState.boxes.filter(b => b.page === box.page && b.type === 'ocr' && b.ocr && !b.ocr.unread);
+  const onRow = read.filter(b => Math.min(b.y + b.h, box.y + box.h) - Math.max(b.y, box.y) >= 0.5 * Math.min(b.h, box.h));
+  const from = onRow.length ? onRow : read;
+  const tol = from.length ? Math.min(...from.map(b => b.ocr.tol || 0)) : 0;
+  return { phy: 0, tol, quant: from.some(b => (b.ocr.tol || 0) === tol && b.ocr.quant) };
 }
 
 function pvTint(box) {
@@ -431,22 +437,25 @@ function pvLayerHidden(box) {
 // the reader's object mask (with box halos for the glyph diff, without them
 // for the residual — the reader counts residue inside a halo too).
 const PV_PAGES_KEPT = 6;
-// Pixels the producer's palette step moved: the reader certified their line by
-// redrawing it through that step, and names each with the black-ink bytes it may
-// stand for ([x, y, lo, hi], raster px; ocr-result.js). The Diff holds them to
-// the same: they join the page's acceptance band, like coloured ink. Told by
-// ocrAddBoxes for every page read or replayed.
-const pvMoved = new Map();                                 // `${docHash}|${page}` -> [[x, y, lo, hi]…]
+// Pixels whose byte is not the one black ink gives: the producer's palette step
+// moved them, or their letter is in another pen (gray, blue). The reader
+// certified their line through that step or pen, and names each with the
+// black-ink bytes it may stand for (x, y, lo, hi, raster px; ocr-result.js).
+// The Diff holds them to the same: they join the page's acceptance band, like
+// coloured ink. So a gray line is drawn as black coverage, held to these bands,
+// and tinted with its box's colour. Told by ocrAddBoxes for every page read or
+// replayed: one flat list, x, y, lo, hi after each other (a list of fours is taken too).
+const pvMoved = new Map();                                 // `${docHash}|${page}` -> Uint16Array
 window.ocrMovedPixels = function (pageNum, moved) {
   const key = `${state.docHash}|${pageNum}`;
   if (!moved.length && !pvMoved.has(key)) return;
-  if (moved.length) pvMoved.set(key, moved); else pvMoved.delete(key);
+  if (moved.length) pvMoved.set(key, Uint16Array.from(moved.flat())); else pvMoved.delete(key);
   if (pixelView.pages.delete(key)) pixelView.cache.clear();   // worked out without them
 };
 function pvWithMoved(page, moved) {
   const n = page.w * page.h, own = a => (a ? a.slice() : new Uint8Array(n));
   const converted = own(page.converted), bandLo = own(page.bandLo), bandHi = own(page.bandHi);
-  for (const [x, y, lo, hi] of moved) { const i = y * page.w + x; converted[i] = 1; bandLo[i] = lo; bandHi[i] = hi; }
+  for (let k = 0; k < moved.length; k += 4) { const i = moved[k + 1] * page.w + moved[k]; converted[i] = 1; bandLo[i] = moved[k + 2]; bandHi[i] = moved[k + 3]; }
   return { ...page, converted, bandLo, bandHi };
 }
 function pvPageInfo(pageNum) {
@@ -821,27 +830,35 @@ function pvSetDiff(diff) {
 
 // verdicts for the current page, split the way they should be read: lines
 // the reader certified byte-clean must reproduce the page exactly AND leave
-// no page ink unexplained; anything else (embedded text, hand-added boxes,
-// tolerant reads, the reader's own unclean lines) is drawn where its box
-// says and compared, but a difference there is information, not a fault
-const pvExact = r => r.count === 0 && r.ink > 0 && !r.unexplained;
+// no page ink unexplained (cert, certExact); a line certified at ±n must
+// stand within ±n, and is never counted as exact (tolerant, tolerantFit);
+// anything else (embedded text, hand-added boxes, the reader's own unclean
+// lines) is drawn where its box says and compared, but a difference there is
+// information, not a fault
+const pvFits = r => r.count === 0 && r.ink > 0 && !r.unexplained;    // within the tolerance it was judged at
+const pvExact = r => pvFits(r) && !r.tol;
 function pvPageVerdict(pageNum) {
   if (pixelView.dirty.size) pvSettle();
   const rows = [...pixelView.results.entries()]
     .map(([id, r]) => ({ box: utbState.getBox(id), r }))
     .filter(x => x.box && x.box.page === pageNum);
-  const cert = rows.filter(x => x.box.ocr?.clean), other = rows.filter(x => !x.box.ocr?.clean);
-  const exact = xs => xs.filter(x => pvExact(x.r)).length;
+  const clean = rows.filter(x => x.box.ocr?.clean), other = rows.filter(x => !x.box.ocr?.clean);
+  // (by what the READER said of the line, not by what an edited box is judged at)
+  const cert = clean.filter(x => !x.box.ocr.tol), tolerant = clean.filter(x => x.box.ocr.tol);
+  const exact = xs => xs.filter(x => pvExact(x.r)).length, fit = xs => xs.filter(x => x.r.tol && pvFits(x.r)).length;
+  const loosest = xs => Math.max(0, ...xs.map(x => x.r.tol || 0));
   const fallbacks = [...pixelView.notes.keys()].filter(id => utbState.getBox(id)?.page === pageNum).length;
   return { drawn: rows.length, cert: cert.length, certExact: exact(cert),
-    other: other.length, otherExact: exact(other), fallbacks };
+    tolerant: tolerant.length, tolerantFit: fit(tolerant), tol: loosest(tolerant),
+    other: other.length, otherExact: exact(other), otherFit: fit(other), otherTol: loosest(other), fallbacks };
 }
 
 function pvReportPage() {
   const v = pvPageVerdict(state.currentPage);
   setOcrStatus(`MuPDF pixels: ${v.drawn} boxes as pixels` +
     (v.cert ? ` · OCR lines ${v.certExact}/${v.cert} exact` : '') +
-    (v.other ? ` · other boxes ${v.otherExact}/${v.other} exact` : '') +
+    (v.tolerant ? ` · ${v.tolerantFit}/${v.tolerant} within ±${v.tol}` : '') +
+    (v.other ? ` · other boxes ${v.otherExact}/${v.other} exact` + (v.otherFit ? `, ${v.otherFit} within ±${v.otherTol}` : '') : '') +
     (v.fallbacks ? ` · ${v.fallbacks} as SVG (no set)` : '') +
     (pixelView.diff ? ' · diff on' : ''));
 }
@@ -859,8 +876,11 @@ function pvReportSelection() {
     (r.count === null ? 'page raster not loaded'
       : r.count === 0 ? (r.tol ? `drawn glyphs match the page within ±${r.tol}` : 'drawn glyphs match the page exactly')
       : `${r.count} drawn px differ${r.tol ? ` beyond ±${r.tol}` : ''}`) +
+    // (the page's ink, as the read has it — not a colour someone chose since)
+    (box.color && box.ocr?.entries?.some(e => e.ink === box.color) ? ` · in its ink ${box.color}` : '') +
     (r.residual ? ` · the reader left ${r.residual} px of page ink unexplained — it missed something here` +
       (r.unexplained ? ` (${r.unexplained} px located, orange in Diff)` : '') : '') +
+    (box.ocr?.frags ? ` · ink beside a bar or rule on this line is not read (x ${box.ocr.frags.map(x => Math.round(x)).join(', ')})` : '') +
     (r.within ? ` · ${r.within} within tolerance` : '') +
     (r.masked ? ` · ${r.masked} under a box/rule` : '') +
     (r.phy ? ` · y-phase ${r.phy}` : '') +

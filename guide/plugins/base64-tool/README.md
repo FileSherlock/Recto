@@ -56,6 +56,7 @@ into 84 blocks. A document with no OCR read lists nothing and says why.
 
 A box carries what the reader knows about its characters, and a line takes it along: `fails`
 (ink clusters no glyph explained, each a `□` in the text), `tol` (the rung it was read on),
+`extraInk` (the line is not certified though it has no `□`: ink is left on it that no letter explains),
 `unread` (a band no set read), `entries` (its glyphs' pens). A box whose text no longer spells
 its entries was edited by hand, and is treated as not read.
 
@@ -138,7 +139,7 @@ listed at the end of the cards, and neither counts on the badge nor shows the pa
 | **Exact** | every character certified, and the file known to be whole: a check of its format passed, or both ends of the body are proven |
 | **Incomplete** | every character certified, and the body itself is cut short: a check refused it, it holds less than its declared size, it is a fragment (JPEG scan data with no header), its last base64 group is not whole, or it is padded and yet does not come out in whole groups of four (characters were lost or added inside it) |
 | **Unproven** | every character certified, and nothing says whether that is all of the file |
-| **Damaged** | some characters are not certified: a cluster, a band (in a body with no width, a band of a guessed length), a line read above tolerance 0, an edit, a glyph wider than read |
+| **Damaged** | some characters are not certified: a cluster, a band (in a body with no width, a band of a guessed length), a line read above tolerance 0, a line with ink that no letter explains, an edit, a glyph wider than read |
 
 A wrong **Exact** is the worst outcome, so a start or an end counts only where something shows
 it, and nothing shows it across what could hold the body's characters.

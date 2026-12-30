@@ -157,6 +157,55 @@ test('a bar beside a list bullet is measured in the page\'s letters, not the bul
   assert.equal(await ctx.hvFamilyKerned(1, undefined), undefined);
 });
 
+test('no pixel verdict beside a line in another ink; the widths are measured as ever', { skip }, async () => {
+  // `memo [bar] memo`; the page's colour step knows one pen, a blue
+  const run = async (left, right = left) => {
+    const spans = [line('memo', { start: 100 }), line('memo', { start: 200 })];
+    spans.forEach((s, k) => { s.id = `s${k}`; Object.assign(s.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }, [left, right][k] && { inks: [left, right][k] }); });
+    const ctx = page({ laws: { reg16: law(false) }, boxes: spans });
+    let asked = 0;
+    Object.assign(ctx, { ocrToolState: { sets: [] }, pvEnsureSets: async () => {}, pvSetsForBox: () => ({ primary: SETS.reg16, byName: new Map(Object.entries(SETS)) }), pvFaceOfSet: () => ({}), pvSpaceAdv: () => 4,
+      pvPageInfo: () => ({ page: { w: 816, h: 1056, pens: [[5, 99, 193, 40]] }, det: { objects: [{ type: 'box', x0: 136, y0: 36, x1: 196, y1: 54 }] } }),
+      OCRHypothesis: { testHypothesis: () => { asked++; return { verdict: 'contradicted' }; } },
+      OCRRender: { ...R, renderLine: () => ({ glyphs: 0 }), pageMetrics: () => ({}), layoutLine: (set, text) => ({ missing: [], advanceW: text.length * 8 }) } });
+    const word = (span, x0) => ({ text: 'memo', x0, x1: x0 + 32, span });
+    ctx.RedactionRefiner = { ...ctx.RedactionRefiner, neighboursFor: () => ({ source: 'ocr', left: word(spans[0], 100), right: word(spans[1], 200), spans }) };
+    const box = { id: 'r', type: 'redaction', page: 1, x: 136, y: 36, w: 60, h: 18, bold: false, italic: false };
+    const v = await ctx.ocrTestHypothesis(box, 'Ann'), widths = await ctx.ocrMeasureWidths(box, ['Ann']);
+    return { verdict: v?.verdict ?? null, asked, why: ctx.OCRHypothesisView.reasons.get('r') ?? null, width: widths?.widths[0] };
+  };
+  const black = await run();
+  assert.deepEqual([black.verdict, black.asked, black.why], ['contradicted', 1, null]);
+  assert.ok(black.width > 0);
+  const none = { verdict: null, asked: 0, why: 'the line is in another ink', width: black.width };
+  assert.deepEqual(await run(['135,135,135']), none);
+  assert.deepEqual(await run(null, ['135,135,135']), none, 'on either side of the bar');
+  assert.deepEqual(await run(['5,99,193', '135,135,135']), none, 'one pen of two is enough');
+  assert.deepEqual(await run(['5,99,193']), black, 'a pen of the page\'s own is judged');
+  assert.deepEqual(await run(['5,99,192']), black, 'the reader names the same pen a level off');
+  assert.deepEqual(await run(['5,99,188']), none, 'a pen near it is another one');
+});
+
+test('words in two faces beside the bar: each text is measured in both, the nearer counts, and no pixel verdict is given', { skip }, async () => {
+  const spans = [line('memo', { start: 100, font: 'bold16' }), line('memo', { start: 200 })];
+  spans.forEach((s, k) => { s.id = `s${k}`; Object.assign(s.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); });
+  const ctx = page({ laws: { reg16: law(false), bold16: law(false) }, boxes: spans });
+  Object.assign(ctx, { ocrToolState: { sets: [] }, pvEnsureSets: async () => {}, pvSetsForBox: b => ({ primary: SETS[b.ocr?.font || 'reg16'], byName: new Map(Object.entries(SETS)) }), pvFaceOfSet: () => ({}), pvSpaceAdv: () => 4,
+    pvPageInfo: () => ({ page: { w: 816, h: 1056 }, det: { objects: [{ type: 'box', x0: 136, y0: 36, x1: 196, y1: 54 }] } }),
+    OCRHypothesis: { testHypothesis: () => assert.fail('judged') },
+    OCRRender: { ...R, renderLine: () => ({ glyphs: 0 }), pageMetrics: () => ({}), layoutLine: (set, text) => ({ missing: [], advanceW: text.length * (set.name === 'bold16' ? 10 : 8) }) } });
+  const word = (span, x0) => ({ text: 'memo', x0, x1: x0 + 32, span });
+  ctx.RedactionRefiner = { ...ctx.RedactionRefiner, neighboursFor: () => ({ source: 'ocr', left: word(spans[0], 100), right: word(spans[1], 200), spans }) };
+  const run = async (w, twoFaces, bold = false) => {
+    const box = { id: 'r', type: 'redaction', page: 1, x: 136, y: 36, w, h: 18, bold, italic: false }; box.refineInfo = { x: 136, w, source: 'ocr', ...(twoFaces ? { twoFaces } : {}) };
+    const m = await ctx.ocrMeasureWidths(box, ['Anna']); return [m.widths[0], m.face, twoFaces ? await ctx.ocrTestHypothesis(box, 'Anna') : null];
+  };
+  assert.deepEqual(await run(40, true), [40, 'reg16 or bold16', null]);
+  assert.deepEqual(await run(32, true), [32, 'reg16 or bold16', null]);
+  assert.equal(ctx.OCRHypothesisView.reasons.get('r'), 'the words beside the bar are in two faces');
+  assert.deepEqual(await run(40, false), [32, 'reg16', null], 'one face: the bar\'s own');
+});
+
 test('kerning at the spaces: inside the name and to its neighbours, not across a change of face', { skip }, async () => {
   const kerned = line('28 Aug P x to be or not', { kern: SPACE_KERN });
   const ctx = page({ laws: { reg16: law(true) }, boxes: [kerned] });

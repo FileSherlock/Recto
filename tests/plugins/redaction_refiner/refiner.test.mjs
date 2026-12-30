@@ -1196,6 +1196,67 @@ test('a bar that opens its line starts where the page\'s lines start, when a rea
   } finally { delete globalThis.ocrStartColumn; delete globalThis.ocrWordPens; }
 });
 
+test('a letter that shows past the black and was not told: the bar reaches out to it, or has no edge there', async () => {
+  // EFTA00892666: `only O███ again`, an arc of the O left of the black. The reader names no letter from it (`tips`)
+  const mk = (text, x, tips) => span({ type: 'ocr', ocr: { clean: true, trusted: true, ...(tips ? { tips } : {}) }, text, x, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId: 'L' });
+  const run = async (tips, x0 = 135, x1 = 200) => {
+    reset();
+    const box = { ...redaction(x0, x1), ink: { x0, x1 }, lineId: 'L' };
+    utbState.boxes.push(mk('only', 100, tips), mk('again', 203, tips), box);
+    await R.refineRedaction(box);
+    return { i: box.refineInfo, x: box.x, x1: box.x + box.w };
+  };
+  const end = 100 + widthPx('only', 12), bare = await run(null);
+  assert.deepEqual([bare.i.left.reason, bare.i.exact], ['one-more-space', false], 'nothing says that ink shows there');
+  // the ink stands where the text begins a space after the word: the space is that one, and the edge a pen
+  const told = await run([[end + SPACE + 0.4, 135]]);
+  assert.deepEqual([told.i.left.kind, told.i.left.spaces ?? 1, told.i.exact], ['word', 1, true]);
+  near(told.x, end + SPACE, 0.01, 'one space after the word');
+  // ink further out than that: whose it is and where it ends is not known
+  const far = await run([[199, 205]], 131);
+  assert.deepEqual([far.i.right.kind, far.i.right.reason, far.i.exact], ['ink', 'tip', false]);
+  near(far.x1, 205, 0.01, 'the edge is where that ink ends');
+  // ink elsewhere on the line is another bar's
+  assert.deepEqual((await run([[300, 302]])).i.left.reason, 'one-more-space');
+});
+
+test('words in two faces beside the bar: the width is never exact; after a label it is', async () => {
+  const mk = (text, x, more = {}, tol = 0) => span({ type: 'ocr', ocr: { clean: true, trusted: true, tol }, text, x, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId: 'L', ...more });
+  const run = async (left, more, tol) => {
+    reset();
+    const x0 = 100 + widthPx(left, 12) + SPACE, box = { ...redaction(x0, 200), ink: { x0, x1: 200 }, lineId: 'L' };
+    utbState.boxes.push(mk(left, 100, more, tol), mk('to', 204), box);
+    await R.refineRedaction(box);
+    return box.refineInfo;
+  };
+  assert.deepEqual([(await run('from')).exact, (await run('from')).twoFaces], [true, undefined]);
+  for (const more of [{ bold: true }, { italic: true }, { fontFamily: 'Calibri' }, { sizePt: 11 }]) {
+    const i = await run('from', more);
+    assert.deepEqual([i.exact, i.twoFaces], [false, true], JSON.stringify(more));
+  }
+  const label = await run('From:', { bold: true });
+  assert.deepEqual([label.exact, label.twoFaces], [true, undefined]);
+  // and the tolerance its letters were read at is handed on
+  assert.deepEqual([(await run('from', {}, 2)).readTol, (await run('from')).readTol], [2, undefined]);
+});
+
+test('an exact line beside tolerant ones: the bar is measured from its letters, as on a page of exact lines', async () => {
+  const mk = (text, x, y, lineId, tol) => span({ type: 'ocr', ocr: { clean: true, trusted: true, font: 'times16', tol }, text, x, y, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId });
+  const run = async (own, other) => {
+    reset();
+    const box = redaction(133, 214); box.lineId = 'L';
+    utbState.boxes.push(mk('with', 100, 0, 'L', own), mk('today', 220, 0, 'L', own), box, mk('elsewhere', 100, 400, 'M', other));
+    await R.refineRedaction(box);
+    const { source, exact, x, w } = box.refineInfo;
+    return { source, exact, x, w };
+  };
+  const plain = await run(0, 0);
+  assert.equal(plain.source, 'ocr');
+  assert.deepEqual(await run(0, 2), plain);
+  // a certified line at ±2 gives its pens as it did when the whole page was read so: they are on the lattice, whatever the bytes are
+  assert.deepEqual(await run(2, 0), plain);
+});
+
 test('a line read in part: a bar goes by the stretches that touch it, and behind a bullet by the lines\' start', async () => {
   // `▪  [bar] today [bar] g□i`: the reader could not name the bullet, nor a letter behind the second bar
   const seg = (text, x, ocr) => span({ type: 'ocr', ocr: { clean: false, font: 'times16', ...ocr }, text, x, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId: 'L' });

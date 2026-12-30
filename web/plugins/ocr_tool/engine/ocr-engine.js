@@ -1880,6 +1880,7 @@
   function scanLine(page, mask, set, phy, baseline, xFrom, xTo, maxGlyphs = Infinity,
     maxFails = Infinity, TOL = 0, QUANT = null, halos = null, bandTop = null,
     explained = null, bandBot = null, opts = null) {
+    if (opts?.halt) opts.halt();                       // a caller with a clock ends the read by throwing: one band can take minutes
     // opts.shadow: read glyphs from their SHADOW alone (no ink on the open
     // page) and treat DARK edge lines (< 160) as edges. Off by default —
     // measured on the gate's real boxes it read 'm' right and '0', '.', '|'
@@ -2749,7 +2750,7 @@
       const black = step => { let n = 1; for (const s of [step, -step]) for (let k = 1; k < 5 && page.gray[i + k * s] <= 24; k++) n++; return n >= 5; };
       return page.gray[i] <= 24 && black(1) && black(W);
     };
-    const restOfHidden = dead => {
+    const restOfHidden = (dead, low) => {
       const own = new Set();
       for (const k of dead) { const i = (k & 0xffff) * W + (k >> 16); if (!mask[i]) own.add(i); }
       if (!own.size) return true;
@@ -2773,7 +2774,7 @@
           fits = okAt(i, g.inkB[k], TOL);
         }
         if (!fits || n < own.size) continue;
-        if (hidden < g.inkC.length * 0.5 && (!few || plain + n >= 8)) return false;
+        if (hidden < g.inkC.length * 0.5 && (!few || plain + n >= 8 || (low && plain + n >= 2))) return false;
         hiddenOne = true;
       }
       return hiddenOne || few;
@@ -2824,7 +2825,8 @@
       // a hidden letter, however long
       if (!through) of = of.filter(h => maxY > h[2] && minY < h[3] - 1 && minY >= h[2] &&
         (maxY < h[3] || (minY > baseline && h[2] + 3 <= baseline - 4 && h[3] - 3 > baseline - 4)));
-      if (maxX - minX < 13 && of.length && (through || restOfHidden(dead))) {
+      if (!through && minY < baseline) of = of.filter(h => h[2] + 3 < baseline - 2 || dead.filter(k => !mask[(k & 0xffff) * W + (k >> 16)]).length < 2);
+      if (maxX - minX < 13 && of.length && (through || restOfHidden(dead, of.every(h => h[2] + 3 >= baseline - 2)))) {
         lastFragRight = Math.max(lastFragRight, maxX); lastHalos = of;
         if (!frags.length || r.col > frags[frags.length - 1] + 4) frags.push(r.col);
       } else if (runFail !== null) {
@@ -3364,7 +3366,7 @@
     // (a slice touches its box; a link's underline with paper between it and the
     // next line's bar does not, and its pieces between two descenders are its own)
     const touchesBox = o => objects.some(b => b.type === 'box' && o.y1 >= b.y0 && o.y0 <= b.y1 && Math.min(o.x1, b.x1) > Math.max(o.x0, b.x0));
-    const scanOpts = { rules: objects.filter(o => o.type === 'rule' && o.name !== 'underlined blank' && !touchesBox(o)), shadow: !!opts?.shadow };
+    const scanOpts = { rules: objects.filter(o => o.type === 'rule' && o.name !== 'underlined blank' && !touchesBox(o)), shadow: !!opts?.shadow, halt: opts?.halt };
     const bands = det.bands;
     const lines = [];
     // ink already explained by an earlier line's scan window: a line without
@@ -4345,6 +4347,7 @@
       const away = L => Math.max(0, L.glyphs[0].pen - q.x1, q.x0 - L.glyphs[L.glyphs.length - 1].pen - L.glyphs[L.glyphs.length - 1].adv);
       const near = lines.filter(L => L.set && L.glyphs.length && tall < 2 * L.set.sizePx && over(L) > 0).sort((a, b) => over(b) - over(a) || away(a) - away(b)), on = near.find(beside);
       if (on && (under(on) || on.frags?.some(f => f >= q.x0 - (q.at ? 8 : 4) && f <= q.x1 + 4))) continue;
+      if (q.tip && on && on.clean && q.y0 < on.baseline && q.y1 >= on.baseline - 3 && inside(on, q.x0, q.x1)) { open(on, q.x0, q.ink); continue; }
       if (q.tip) { if (near[0]) near[0].frags = [...near[0].frags ?? [], q.x0].sort((a, b) => a - b); continue; }
       // (between two cells it may be either's, `$      300` stands nearer to the cell before it: both are open then, unless it is close by one)
       // (and on the rows of two lines, one under the other, it is both's: the blank after `Name:`, over the letters of the next row)

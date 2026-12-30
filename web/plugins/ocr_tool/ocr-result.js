@@ -3,7 +3,7 @@
 // The engine's live result references whole glyph sets (L.set) and the scan
 // canvases; ocrAddBoxes reads only a few fields. This file holds the one
 // slimming function both consumers share: the precomputed cache
-// (ocr_tool/cache/<sha256>.json, payload version 2) stores exactly this, and
+// (ocr_tool/cache/<sha256>.json, payload version 6) stores exactly this, and
 // the OCR worker (ocr-worker.js) posts exactly this back to the main thread —
 // so a live read, a worker read and a cache replay all go through the same
 // ocrAddBoxes path with the same data. Slimming is idempotent: a slim result
@@ -18,23 +18,50 @@ function srcAt(L) {
   return m;
 }
 
+// A pool of the font lookup may hold sets of several sizes: { set name: px }.
+// Without them every letter of the line would take the first set's size.
+function setSizes(set) {
+  if (set.sizes) return { sizes: set.sizes };
+  const parts = set.parts || [];
+  return new Set(parts.map(p => p.sizePx)).size > 1 ? { sizes: Object.fromEntries(parts.map(p => [p.name, p.sizePx])) } : {};
+}
+
+// a line's pens besides black, 'r,g,b' each
+const otherInks = L => (L.inks || []).filter(c => c !== '0,0,0');
+
 // eslint-disable-next-line no-unused-vars
 function ocrSlimResult(res) {
   return {
     lines: (res.lines || []).map(L => { const src = srcAt(L); return {
       text: L.text, font: L.font, baseline: L.baseline, top: L.top, bot: L.bot,
       phy: L.phy ?? 0, clean: !!L.clean, residual: L.residual ?? 0,
-      // the pixels the producer's palette step moved, proven by redrawing the
-      // line through it: [x, y, lo, hi], the black-ink bytes each may stand for.
-      // The pixel view compares by them, or a certified line would differ
-      ...(L.moved?.length ? { moved: L.moved.map(m => Array.from(m)) } : {}),
+      // how THIS line was read: its tolerance, through the page's palette map or
+      // not, by a pool of sets or not. The lines of one page differ; a read that
+      // says it only for the page (the full ladder) has none of the three
+      ...(L.tol != null ? { tol: L.tol } : {}), ...(L.quant != null ? { quant: !!L.quant } : {}), ...(L.union != null ? { union: !!L.union } : {}),
+      // read through other pens than black (gray, blue, …): which ones
+      ...(otherInks(L).length ? { inks: otherInks(L) } : {}),
+      // what a bar left of its row, and no text. box-rules.js may need its rows
+      ...(L.fragOnly ? { fragOnly: true } : {}),
+      // the pixels whose byte is not the one black ink gives — moved by the
+      // producer's palette step, or drawn in another pen — as [x, y, lo, hi],
+      // the black-ink bytes each may stand for. The pixel view compares by them,
+      // or a certified line would differ. One flat array: a gray page has
+      // thousands of them
+      ...(L.moved?.length ? { moved: L.moved.flatMap(m => (typeof m === 'number' ? m : Array.from(m))) } : {}),
       // the space this line was shaped with — its set's calibration on the
       // page (blindocr readPage), since a Times header and a Courier body
       // on one page have different spaces; absent in older caches
       ...(L.spaceAdv != null ? { spaceAdv: L.spaceAdv } : {}),
       fails: Array.from(L.fails || []),
+      // ink at a bar (or a rule) that is no letter of the text: the columns where it
+      // starts. A certified line can have it, and then says so (line-boxes.js)
+      ...(L.set && L.frags?.length ? { frags: Array.from(L.frags) } : {}),
+      // … and of it the letters of which too little shows to say which they are,
+      // [from, to) each: the hidden text reaches out to there (the refiner)
+      ...(L.tips?.length ? { tips: L.tips.map(t => Array.from(t)) } : {}),
       boxes: (L.boxes || []).map(b => Array.from(b)),
-      set: L.set ? { maxAsc: L.set.maxAsc, maxDesc: L.set.maxDesc, sizePx: L.set.sizePx } : null,
+      set: L.set ? { maxAsc: L.set.maxAsc, maxDesc: L.set.maxDesc, sizePx: L.set.sizePx, ...setSizes(L.set) } : null,
       // src: which set of a union pool drew the glyph. The engine records it on
       // L.glyphs[].src (entries are the glyphs in pen order, keyed by pen);
       // a slim result carries it on the entry already. Resolved HERE so the
@@ -42,8 +69,9 @@ function ocrSlimResult(res) {
       // ocrAddBoxes ever sees the line, and a union line whose entries lost
       // their src draws every glyph from the pool's first set (measured:
       // 303 of 1253 px wrong on an email header).
-      // ink: the glyph's colour, stamped on the main thread after a read
-      // (line-boxes.js inkColours) — black glyphs carry none
+      // ink: the glyph's colour, '#rrggbb' — from the reader for a letter in
+      // another pen, else stamped on the main thread after a read
+      // (line-boxes.js inkColours); black glyphs carry none
       // unproven: a letter at a bar of which fewer than three pixels lie on the
       // open page. It is read — nothing else in the pool fits — but it is no
       // evidence, and nothing is measured from it
@@ -63,7 +91,8 @@ function ocrSlimResult(res) {
 
 // eslint-disable-next-line no-unused-vars
 function ocrSlimPass(pass) {
-  return { tol: pass?.tol || 0, quant: !!pass?.quant, union: !!pass?.union };
+  // the page's weakest rung: for a line that does not say its own (above)
+  return { tol: pass?.tol || 0, quant: !!pass?.quant, union: !!pass?.union, ...(pass?.lookup ? { lookup: true } : {}) };
 }
 
 // What a stored read was read with: the build's content hashes (RECTO_ASSETS)

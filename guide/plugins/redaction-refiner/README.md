@@ -151,6 +151,20 @@ Until 2026-12-28 a doubtful letter was a pen like any other. On EFTA00985840 one
 pixels of the hidden address's `j` stood beside the black. It was taken for a word, a
 space was added, and the bar came out 148.5 px wide and "exact" where the black is 156.7.
 
+### A letter that shows and was not told
+
+The font lookup asks of each letter a bar covers by more than half whether another letter fits what shows. If
+one does, the letter is left out of the text, and the line names the columns in which it shows (`box.ocr.tips`). It is part
+of the hidden text, so the black does not end the text on that side (`reach`). If the neighbour's edge, one space
+on, meets that ink, it is a pen like any other (`only O███`, EFTA00892666: 27.40 px). If the ink lies further out than 0.6 of a space beyond
+the edge, nothing says where the text ends: `kind: 'ink'` with `reason: 'tip'`, never `exact`.
+
+### Two faces beside the bar
+
+With the words on the two sides in different faces, weights, slants or sizes, the hidden text may be in either
+(`refineInfo.twoFaces`). Such a bar is not `exact`: the matcher says "Likely", measures each name in both faces and takes the
+width nearer to the bar's, and no name is tested by its pixels. A label is no such case: after a bold `From:` the text is in the value's face.
+
 ### Which text layer
 
 When OCR has read the row, its words are used **in preference to** the embedded
@@ -332,13 +346,13 @@ may register abbreviations or words via `RedactionRefiner.addAbbreviations` and
   `partial` when the bar covers part of the neighbour), which sides a sibling
   bar bounded (`blocked`), which sides the ink held against a distant
   neighbour (`kind: 'ink'`, `reason: 'gap'`) or beside a letter that is not proven
-  (`reason: 'unproven'`) or run to the margin (`margin`), a left side that is
+  (`reason: 'unproven'`) or one that shows and was not told (`reason: 'tip'`) or run to the margin (`margin`), a left side that is
   the start the page's lines share (`kind: 'column'`), the `x`/`w` it
   produced, `slack` where both anchors were solved, and `exact` — true when both edges came from the reader's OCR
-  pens read whole (never an ink edge, a fragment's guessed letters or a guessed second space), so the width is exact
+  pens read whole (never an ink edge, a fragment's guessed letters, a guessed second space or a text in one of two faces), so the width is exact
   to mupdf's ¼-px lattice. A matcher reads `exact` to match names to a quarter
   pixel instead of a pixel tolerance, a missing side to allow for the
-  redactor's padding, and `blocked` to pair bars (`redaction_matching` does).
+  redactor's padding, `readTol` to say that the letters beside the bar were read at a tolerance, and `blocked` to pair bars (`redaction_matching` does).
 
 ## Tests
 

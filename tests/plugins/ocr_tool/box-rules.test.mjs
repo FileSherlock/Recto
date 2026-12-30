@@ -59,6 +59,13 @@ test('anchoring: overlap with a line band, distance to the nearest one', { skip 
   assert.deepEqual(R.anchoring([], box(100, 64, 300, 66)), { onLine: 0, gap: Infinity });
 });
 
+test('a bar whose only row is what it left of its line is kept: such a row counts like any other', { skip }, () => {
+  const lines = rows(10), under = { ...lines[4], baseline: null, text: '', entries: [], fails: [], set: null, fragOnly: true };      // nothing but the bar's edge
+  const bar = { x0: 100, y0: under.top - 1, x1: 300, y1: under.bot + 1 }, p = page(600, 300, [bar]);
+  const kept = shown => R.filter(p, shown, [box(bar.x0, bar.y0, bar.x1, bar.y1)]).kept.length;
+  assert.equal(kept(lines.map((L, i) => (i === 4 ? under : L))), 1);
+});
+
 test('verdicts on a text page', { skip }, () => {
   const lines = rows(12);                                                     // pitch 18: rows at 60 … 258
   const rects = [

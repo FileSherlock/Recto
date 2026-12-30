@@ -860,7 +860,7 @@ The *Name matching* panel, top to bottom:
   stays as it is left) — a grade and the reasons, so nobody takes an
   estimate for a measurement:
   - the **grade** (`rmGrade`): *Exact* — both edges worked out from letters;
-    *Likely* — both from letters, one resting on a guess (a second space, the
+    *Likely* — both from letters, something resting on a guess (the face, where the words beside the bar are in two; a second space, the
     rest of a word, a word the bar partly covers), so the Tolerance field
     applies; *Width unknown* — only one edge comes from letters, the other is the
     bar's own black (`side`), or no letters beside the bar place it at all

@@ -78,6 +78,10 @@ test('read lines become rows: cut pieces joined, bars beside them', { skip }, ()
   box.ocr.entries[4].src = 'bullet16';
   const styled = WP.rowsOf(boxes, { faces: { bold16: { family: 'Nimbus Roman', bold: true }, set16: { family: box.fontFamily, bold: box.bold, italic: box.italic } } }).rows[n].glyphs.map(g => g.run);
   assert.deepEqual([styled[2].family, styled[2].bold, styled[4].family, styled[0] === styled[1], styled[1].bold], ['Times New Roman', true, 'Symbol', true, box.bold]);
+  // a gray run keeps its colour, one that is not certified has none to keep
+  const gray = b => (b === box ? { ...b, color: '#878787' } : b), runs = list => WP.rowsOf(list).rows[n].glyphs.map(g => g.run.color);
+  assert.ok(runs(boxes.map(gray)).includes('#878787'));
+  assert.ok(!runs(boxes.map(gray).map(b => (b.ocr ? { ...b, ocr: { ...b.ocr, clean: false } } : b))).includes('#878787'));
   // a page read at twice the size it is shown in has the wrong pixels for this
   assert.deepEqual(WP.rowsOf(boxes.map(b => (b.ocr ? { ...b, ocr: { ...b.ocr, entries: b.ocr.entries.map(e => ({ ...e, pen: e.pen * 2 })) } } : b))).w, 1632);
 });

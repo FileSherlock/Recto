@@ -108,6 +108,10 @@
   // the black's edge a pixel and a half inside the box's: only past that.
   const UNCOVERED_PX = 1.51;
 
+  // Ink the reader could not name is the hidden text's when it touches the black
+  // or stands this near it: the width of a letter's inner room.
+  const TIP_NEAR_PX = 8;
+
   // A bar that opens its line: how far inside its black the hidden text may
   // start — the redactor's padding — when a reader is asked for the start the
   // page's lines share (its ocrStartColumn). What the document's bars between
@@ -577,6 +581,29 @@
     return gap <= tol && gap >= -((word.x1 - word.x0) + tol);
   }
 
+  // Where a letter of the hidden text shows past the black and the reader could
+  // not tell which one (span.ocr.tips, [x0, x1] each): how far out it reaches on
+  // each side, null where none does. It is in no word, so without this the word
+  // before it was measured to the bar as if nothing stood between ("only O[ne]
+  // again" lost its O, and the bar was 3.7 px too narrow, exact).
+  function tipsAt(box, spans) {
+    const out = { left: null, right: null }, ink = box.ink;
+    if (ink) for (const [a, b] of spans.flatMap((s) => s.ocr?.tips || [])) {
+      if (a < ink.x0 && b > ink.x0 - TIP_NEAR_PX) out.left = Math.min(out.left ?? Infinity, a);
+      if (b > ink.x1 && a < ink.x1 + TIP_NEAR_PX) out.right = Math.max(out.right ?? -Infinity, b);
+    }
+    return out;
+  }
+
+  // Are the words on the two sides set in two faces, or two sizes? Then which one
+  // the hidden text is in is not known. A label ("From:" in bold) is no such case:
+  // what follows it is the value, in the value's face.
+  function twoFaces({ left, right, source }) {
+    if (source !== 'ocr' || !left || !right || /:$/.test(left.text)) return false;
+    const a = left.span, b = right.span;
+    return a.fontFamily !== b.fontFamily || !!a.bold !== !!b.bold || !!a.italic !== !!b.italic || Math.abs((a.sizePt || 0) - (b.sizePt || 0)) > 0.1;
+  }
+
   // Nearest word on each side of the box, split at the box's horizontal centre.
   // A word lying mostly under the bar is the redacted text itself (a text layer
   // can still carry it) and is never a neighbour; nor is a remnant sliver.
@@ -634,11 +661,14 @@
         right = w;
       }
     }
+    const tips = tipsAt(box, spans);
+    if (tips.left != null) reach.left = Math.min(reach.left ?? Infinity, tips.left);
+    if (tips.right != null) reach.right = Math.max(reach.right ?? -Infinity, tips.right);
     // where a reader knows the two words' true ends (its ocrWordPens: solved
     // from all their glyphs), they are the anchors, not the snapped pens
     if (source === 'ocr' && typeof window.ocrWordPens === 'function')
       for (const [w, side] of [[left, 'left'], [right, 'right']]) if (w && !unprovenFacing(w, side)) w.pens = window.ocrWordPens(w.span, w.x0, w.x1);
-    return { left, right, remnants, reach, blocked, source, spans };
+    return { left, right, remnants, reach, tips, blocked, source, spans };
   }
 
   function median(nums) {
@@ -821,7 +851,14 @@
   // One side of the bar, from its neighbour.
   const sideEdge = async (box, word, side, nb) => (!word ? null
     : unprovenFacing(word, side) ? blackEdge(box, word, side, nb)
-      : spacesByInk(box, await resolveEdge(box, word, side, nb.spans), side, nb.reach));
+      : heldByTip(box, word, side, nb, spacesByInk(box, await resolveEdge(box, word, side, nb.spans), side, nb.reach)));
+  // Letters of the hidden text that show further out than this edge: it is not
+  // the edge, and where the text starts or ends nobody can say.
+  const heldByTip = (box, word, side, nb, e) => {
+    const tip = nb.tips?.[side];
+    if (tip == null || !((side === 'left' ? e.edge - tip : tip - e.edge) > 0.6 * (e.space || e.rowSpace || TOUCH_TOL_MIN_PX))) return e;
+    return blackEdge(box, word, side, nb).then((b) => ({ ...b, reason: 'tip' }));
+  };
 
   function signatureOf(nb) {
     const w = (x, side) => { const at = x && (x.pens || x); return x ? `${x.text}@${at.x0.toFixed(3)}-${at.x1.toFixed(3)}${unprovenFacing(x, side) ? '?' : ''}` : '-'; };
@@ -995,7 +1032,7 @@
     // lines knows that place far better than it knows any pen: the hidden
     // text starts there (kind 'column'). The black says where to look.
     // (Behind a letter that is not proven it does not: the bar does not open the line.)
-    if ((!left || (left.kind === 'ink' && left.reason !== 'unproven')) && right && !nb.blocked.left && nb.source === 'ocr' && box.ink && typeof window.ocrStartColumn === 'function') {
+    if ((!left || (left.kind === 'ink' && left.reason !== 'unproven' && left.reason !== 'tip')) && right && !nb.blocked.left && nb.source === 'ocr' && box.ink && typeof window.ocrStartColumn === 'function') {
       const col = window.ocrStartColumn(box, startReach());
       if (col) {
         left = { kind: 'column', reason: 'aligned', edge: col.x, wordEdge: col.x, inkEdge: col.x, space: 0, slack: col.slack, lines: col.lines, partial: false };
@@ -1025,15 +1062,21 @@
     // either fits to a quarter pixel or it does not — see
     // guide/plugins/redaction-refiner/pixel-evidence-plan.md §0). `x`/`w` are
     // the geometry this verdict produced; a bar moved since is no longer exact.
+    const mixed = twoFaces(nb), tol = Math.max(nb.left?.span.ocr?.tol || 0, nb.right?.span.ocr?.tol || 0);
     box.refineInfo = {
       source: nb.source, left, right, remnants: nb.remnants, blocked: nb.blocked, margin: bounds.margin,
       x: box.x, w: box.w,
+      // the tolerance the letters beside the bar were read at, where it is not 0
+      ...(nb.source === 'ocr' && tol ? { readTol: tol } : {}),
+      // the hidden text may be in either word's face: each name is measured in both (ocrMeasureWidths)
+      ...(mixed ? { twoFaces: true } : {}),
       // An edge bounded by a sibling bar is the detector's, not a reader pen,
       // so a pair-adjacent bar is never lattice-exact; nor is an edge read
       // from a neighbour the bar partly covers, nor one that is the ink's, nor
       // one set by a fragment — its hidden letters are the most frequent
-      // completion, a guess ("…nd time" is "and" though the page said "second").
-      exact: nb.source === 'ocr' && !!left && !!right && !left.partial && !right.partial && !left.unsure && !right.unsure &&
+      // completion, a guess ("…nd time" is "and" though the page said "second"),
+      // nor is a width whose text may be in one of two faces.
+      exact: !mixed && nb.source === 'ocr' && !!left && !!right && !left.partial && !right.partial && !left.unsure && !right.unsure &&
         left.kind !== 'ink' && right.kind !== 'ink' && left.kind !== 'fragment' && right.kind !== 'fragment',
       // what the two anchors leave open together, px; absent where one is a
       // pen as read, off by up to an eighth of a pixel

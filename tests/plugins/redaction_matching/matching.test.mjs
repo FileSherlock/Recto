@@ -1992,6 +1992,16 @@ test('a width needs two fixed points: with one, or none, it is said to be unknow
   assert.doesNotMatch(rmEdgeText(doubt, 'left')[1] + rmTolChip(doubt), /further off|undefined|NaN/);
   assert.match(rmTolChip(doubt), /covers nearly all of the letter there/);
   assert.match(rmTolChip(mk({ left: ink, right: word })), /further off than a space/);
+  // … and one that shows and was not told
+  const tip = mk({ left: { kind: 'ink', reason: 'tip', token: 'only', space: 4 }, right: word });
+  assert.match(rmEdgeText(tip, 'left')[1], /hidden letter shows past the black/);
+  assert.match(rmTolChip(tip), /hidden letter shows past the black/); assert.doesNotMatch(rmTolChip(tip), /further off|covers nearly all/);
+  // letters read at a tolerance are said to be, whatever the grade
+  const loose = mk({ ...two['two words'][0], readTol: 2 });
+  assert.equal(rmGrade(loose), 'exact');
+  assert.match(rmHowHtml(loose), /read within ±2 gray levels, not byte for byte/);
+  assert.match(rmTolChip(loose), /read within ±2 gray levels/);
+  assert.doesNotMatch(rmHowHtml(mk(two['two words'][0])) + rmTolChip(mk(two['two words'][0])), /gray levels/);
   // two more reasons the page's writer may give
   assert.match(rmEdgeText(mk(one['the margin'], { widthOpen: 'short' }), 'right')[1], /black ends before the line's edge/);
   assert.match(rmEdgeText(mk(one['nothing before it'], { widthOpen: 'tab' }), 'left')[1], /stands at a tab stop/);

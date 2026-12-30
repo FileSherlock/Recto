@@ -120,7 +120,10 @@
   // urls (mapped to names), or a glyphs.bin url. A bare .bin entry loads
   // EVERY set in the bundle (Recto's index.json lists exactly that — Recto
   // ships them all); no list = DEFAULT_SETS from BUNDLE_URL.
-  async function loadSets(list) {
+  // { bundle }: a bundle somebody has open already (parseBundleDir) instead of
+  // a fetch: no list = every set in it. It is not kept: the caller has it.
+  async function loadSets(list, { bundle: opened = null } = {}) {
+    if (opened) return (list?.length ? list.map(setName) : [...opened.dir.keys()]).map(n => materializeSet(opened, n)).filter(Boolean);
     if (_sets) return _sets;
     let url = BUNDLE_URL, names = DEFAULT_SETS, all = false;
     if (list && list.length) {
@@ -217,7 +220,8 @@
     // Keep the evidence on the entry itself. Sorting in □ and expanding
     // ligatures means text offsets need not equal glyph indices.
     const entries = L.glyphs.map(g => ({ ch: g.ch, pen: g.pen, adv: g.adv, score: 1,
-      ...(g.clip != null ? { clip: g.clip, visible: g.visible, unproven: g.unproven } : {}) }));
+      ...(g.clip != null ? { clip: g.clip, visible: g.visible, unproven: g.unproven } : g.unproven ? { unproven: true } : {}),
+      ...(g.ink ? { ink: g.ink } : {}) }));
     for (const col of L.fails) entries.push({ ch: '□', pen: col, adv: 8, score: 0 });
     entries.sort((a, b) => a.pen - b.pen);
     const boxes = L.boxes ?? [];
@@ -247,8 +251,9 @@
   // ---- per-page driver ----
   // page: {w, h, gray} (the engine's own buffer — Float32 with integral values
   // on native gray pages; run color pages through whitenColored first).
-  // opts: {tol, quant, union, progress}. progress(done, total) is called
+  // opts: {tol, quant, union, progress, halt}. progress(done, total) is called
   // between bands; the read yields to the event loop so the UI stays alive.
+  // halt() is called at every line tried; what it throws ends the read.
   async function readPage(page, sets, opts) {
     // opts.carry = cross-page layout hints for sequential whole-document
     // reads (see ocr-engine.js): certified picks keyed by BASELINE y, plus
@@ -274,17 +279,25 @@
     }
     const { lines: kept, objects } = await Engine.readPage(page, sets,
       { tol: opts?.tol, quant: opts?.quant, shadow: opts?.shadow, formFields: opts?.formFields,
-        carry, progress: opts?.progress });
-    // one space calibration per SET on the page (a Times header and a Courier
-    // body differ), the page's over every line as the fallback for a set with
-    // too few gaps to cluster; each line carries the one it was shaped with
+        halt: opts?.halt, carry, progress: opts?.progress });
+    return shape(kept, objects, L => L.set?.name);
+  }
+
+  // The lines as the UI wants them: text, entries and spaces.
+  // One space calibration per SET on the page (a Times header and a Courier
+  // body differ), the page's over every line as the fallback for a set with
+  // too few gaps to cluster; each line carries the one it was shaped with.
+  // `of(line)` names its set. A reader that reads one font with several pools
+  // names the font most of a line's letters are of, or each pool would have a
+  // space of its own.
+  function shape(kept, objects, of) {
     const spaceAdv = Engine.spaceCalib(kept);
     const bySet = new Map();
-    for (const L of kept) { const n = L.set?.name; if (!n) continue; if (!bySet.has(n)) bySet.set(n, []); bySet.get(n).push(L); }
+    for (const L of kept) { const n = of(L); if (!n) continue; if (!bySet.has(n)) bySet.set(n, []); bySet.get(n).push(L); }
     const spaceAdvBySet = {};
     for (const [n, ls] of bySet) spaceAdvBySet[n] = Engine.spaceCalib(ls) ?? spaceAdv;
     for (const L of kept) {
-      L.spaceAdv = (L.set?.name && spaceAdvBySet[L.set.name]) || spaceAdv;
+      L.spaceAdv = (of(L) && spaceAdvBySet[of(L)]) || spaceAdv;
       const { entries, text } = lineEntries(L, L.spaceAdv);
       L.entries = entries; L.text = text;
     }
@@ -512,7 +525,7 @@
     return { res: best.res, pass: best.pass };
   }
 
-  const api = { loadSets, readPage, readPageAuto, unreadIn, blindPasses, passLabel, boxBetween: Engine.boxBetween,
+  const api = { loadSets, readPage, readPageAuto, shape, unreadIn, blindPasses, passLabel, boxBetween: Engine.boxBetween,
     detectObjects: Engine.detectObjects, findBands: Engine.findBands,
     scanLine: Engine.scanLine, whitenColored, quantMap: Engine.quantMap, snapConverted: Engine.snapConverted,
     unionSets: Engine.unionSets, parseBundleDir, materializeSet };

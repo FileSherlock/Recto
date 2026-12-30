@@ -39,6 +39,9 @@ async function storedReadStamp(page, note) {
 // The pixel view, on and off; its verdict for page 1 goes into the report.
 export async function exercise(page, doc, note) {
   if (!await page.$('#ocr-pixel-view')) return;
+  // the full ladder reads only where glyphs/library.glz failed: the document looks the same and took ten times as long
+  const by = await page.evaluate(() => OCRTool.state.readBy);
+  if (by.ladder) throw new Error(`${by.ladder} page(s) read by the full ladder, not by the font lookup`);
   if (doc.num_pages <= 7) await storedReadStamp(page, note);
   await page.evaluate(() => document.getElementById('ocr-pixel-view').click());
   await page.waitForFunction(() => PixelView.state.on && !PixelView.state.loading);

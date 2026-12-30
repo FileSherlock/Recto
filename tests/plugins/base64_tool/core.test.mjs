@@ -307,6 +307,10 @@ test('what the read did not certify keeps its place and is damage: a cluster, a 
   // the same characters, read at a tolerance or edited: nothing to certify them
   assert.match(run(whole.map((l, i) => (i === at ? { ...l, tol: 6 } : l)))[0].why, /read at tolerance 6/);
   assert.match(run(whole.map((l, i) => (i === at ? { ...l, edited: true } : l)))[0].why, /edited by hand/);
+  // … or with ink on the line that none of them explains
+  const [x] = run(whole.map((l, i) => (i === at ? { ...l, extraInk: true } : l)));
+  assert.equal(x.status, 'damaged');
+  assert.match(x.why, /ink on the line that no letter explains/);
 
   // an 'I' inside an 'L': the pen steps wider than an I's advance, by an L's
   const ADV = c => (c === 'I' ? 5 : c === 'L' ? 8.25 : 7 + ALPHA.indexOf(c) % 3);
@@ -451,6 +455,12 @@ test('linesFromBoxes: the OCR layer only, a line\'s segments joined, its certifi
   assert.equal(lines[0].text, 'first part second part');
   assert.deepEqual([lines[0].fails, lines[0].tol, lines[0].edited, lines[0].pens.length, lines[0].pens[0]], [0, 0, undefined, 19, ['f', 10]]);
   assert.equal(lines[1].tol, 4);
+  // the lines of a page have a tolerance each, and a line its boxes' loosest: an exact line below a tolerant one is exact
+  const mixed = C.linesFromBoxes([ocr('ab'), ocr('cd', { tol: 2 }, { x: 200 }), ocr('ef', {}, { lineId: 'ocr_p1_l2', y: 30 })]);
+  assert.deepEqual(mixed.map(l => l.tol), [2, 0]);
+  // open without a □: ink is left on the line. A line with a □ has said it already
+  const open = C.linesFromBoxes([ocr('ab', { clean: false, residual: 9 }), ocr('c□', { clean: false, fails: 1 }, { lineId: 'ocr_p1_l2', y: 30 }), ocr('ef', {}, { lineId: 'ocr_p1_l3', y: 50 })]);
+  assert.deepEqual(open.map(l => [l.fails, !!l.extraInk]), [[0, true], [1, false], [0, false]]);
   assert.deepEqual([lines[2].text, lines[2].fails, lines[2].pens.some(p => p[0] === '□')], ['with□a hole', 1, false]);
   assert.deepEqual([lines[3].unread, lines[3].page], [true, 1]);
   assert.equal(lines[4].edited, true);

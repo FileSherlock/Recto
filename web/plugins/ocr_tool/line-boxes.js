@@ -84,6 +84,8 @@
   // pen's ramp from white are one run, and the run takes its darkest colour.
   // Stamped on the entry as e.ink ('#rrggbb') — black text gets none, nor
   // does a glyph whose cell only catches a coloured neighbour's overhang.
+  // A letter the reader read through another pen brings its ink with it, and
+  // on such a line the letters without one are black: both are left alone.
   // Run on the main thread after a read, where the raster is (ocr-tool.js
   // ocrReadOnePage); the slim read keeps e.ink. page: the whitened page
   // (w, h, converted), rgba: its RGBA bytes. Returns the glyphs inked.
@@ -108,10 +110,10 @@
     const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
     let n = 0;
     for (const L of res.lines || []) {
-      if (!L.entries?.length || L.top == null || L.bot == null) continue;
+      if (!L.entries?.length || L.top == null || L.bot == null || L.inks?.length) continue;
       // each glyph's most covered converted pixel, when its dark pixels are mostly converted
       const own = L.entries.map(e => {
-        if (e.ch === '□') return null;
+        if (e.ch === '□' || e.ink) return null;
         const x0 = Math.max(0, Math.floor(e.pen)), x1 = Math.min(w, Math.ceil(e.pen + e.adv));
         let dark = 0, colour = 0, best = -1, bestSum = 766;
         for (let y = Math.max(0, L.top); y <= Math.min(h - 1, L.bot); y++)
@@ -183,7 +185,11 @@
     return chars;
   }
 
-  // One page's read result -> box specs and the page's tallies.
+  // The size of one set of a line's pool: the lookup's pools mix sizes.
+  const sizeOf = (L, name) => L.set?.sizes?.[name] ?? L.set?.parts?.find(p => p.name === name)?.sizePx ?? L.set?.sizePx;
+
+  // One page's read result -> box specs and the page's tallies (cleanAt: the
+  // certified lines by the tolerance they were read at; `summary` says them).
   // opts: { sx, sy } raster px -> viewBox px (1 for the 96-dpi family),
   // setFonts (engine/set-fonts.js' table; the global by default), boxBetween
   // (the engine's; BlindOCR's by default).
@@ -191,7 +197,7 @@
     const sx = opts.sx ?? 1, sy = opts.sy ?? 1;
     const setFonts = opts.setFonts ?? root.OCR_SET_FONTS;
     const boxBetween = opts.boxBetween ?? root.BlindOCR?.boxBetween;
-    const tally = { lines: 0, clean: 0, unread: 0, boxes: 0 };
+    const tally = { lines: 0, clean: 0, cleanAt: {}, unread: 0, boxes: 0 };
     const boxes = [];
 
     let n = 0;
@@ -200,9 +206,18 @@
     // (a letter with fewer than three open pixels proves no face: `unproven`)
     const LETTER = /[\p{L}\p{N}]/gu;
     const lettersOf = L => ((L.text || '').match(LETTER) || []).length - (L.entries || []).reduce((n, e) => n + (e.unproven && e.ch.match(LETTER) ? txLen(e.ch) : 0), 0);
-    const proven = new Set(res.lines.filter(L => L.clean && L.set && lettersOf(L) >= ((pass.tol || 0) <= 2 ? 1 : 3)).map(L => L.font));
+    // A line says its own tolerance; the page's pass speaks for a line that
+    // does not. A font is proven at a tolerance and at every looser one: what
+    // was matched at ±2 backs no byte-exact line.
+    const tolOf = L => L.tol ?? pass.tol ?? 0;
+    const provenAt = new Map();
+    for (const L of res.lines) if (L.clean && L.set && lettersOf(L) >= (tolOf(L) <= 2 ? 1 : 3)) provenAt.set(L.font, Math.min(tolOf(L), provenAt.get(L.font) ?? Infinity));
+    const proven = (font, tol) => (provenAt.get(font) ?? Infinity) <= tol;
     for (const L of res.lines) {
       n++;
+      // what a bar left of its row: no text, and no □ for it (it stood at x = 0)
+      if (!L.set && L.fragOnly) continue;
+      const tol = tolOf(L), quant = L.quant ?? !!pass.quant, inks = L.inks?.length ? L.inks : null;
       if (!L.set || !L.entries?.length) {
         // unreadable band — an honest red □ marker at the band's ink start
         const x = (L.fails?.[0] ?? 0) * sx;
@@ -229,12 +244,13 @@
       // A figure is a letterform as much as a letter is. And a line of marks
       // alone — the `>` or the `:` a redaction bar leaves of its line — is
       // evidence where the page's own lines back it: certified at ±2 or
-      // better in a set that a line with letters proved on this page. (Of
+      // better in a set that a line with letters proved on this page, at the
+      // same tolerance or a stricter one. (Of
       // 5,993 bars painted over known text, 158 stood on such a row and were
       // not measured: recto-eval bars.mjs, 2026-12-20.)
       const letters = lettersOf(L);
-      const trusted = !!L.clean && (letters >= ((pass.tol || 0) <= 2 ? 1 : 3) ||
-        ((pass.tol || 0) <= 2 && /[^\s.,'`"‘’“”·•_-]/u.test(L.text) && proven.has(L.font)));
+      const trusted = !!L.clean && (letters >= (tol <= 2 ? 1 : 3) ||
+        (tol <= 2 && /[^\s.,'`"‘’“”·•_-]/u.test(L.text) && proven(L.font, tol)));
 
       // Which set drew each glyph: a union pool ('a+b') accepts glyphs from
       // several sets, and the engine records that on L.glyphs[].src. Carry it
@@ -267,7 +283,8 @@
       // pixel each), and a change there is far likelier a detection's noise.
       // So is the face: a box has one, and a union line's bold label and
       // regular value ("Subject:" | "Vacation 4.18.11 …") are two boxes — one
-      // box took the label's face for the whole line.
+      // box took the label's face for the whole line. The size is part of the
+      // face, where a pool mixes sizes.
       const rects = L.boxes ?? [];
       const ruleOf = underlinedEntries(L, res.objects || []);
       const under = new Map(), inkOf = [], faceOf = [], wordFace = [];
@@ -285,7 +302,7 @@
         // name falls back to Times, which split the memo's "•" off a Calibri
         // line and gave the line's bars Times — takes its neighbour's face
         const known = !!setFonts?.[String(set || '').split('+')[0]];
-        wordFace.push({ n: word.length, face: known ? `${f.family}|${f.bold}|${f.italic}` : null });
+        wordFace.push({ n: word.length, face: known ? `${f.family}|${f.bold}|${f.italic}|${sizeOf(L, set)}` : null });
         for (const e of word) { if (rule) under.set(e, rule); inkOf.push(ink); }
         i = j;
       }
@@ -307,7 +324,10 @@
       // mark counts for nothing: the first of its line with two spaces' room
       // after it, a list's bullet. (EFTA00173953: the bars behind an unread `▪`,
       // and those with a fault two bars further on, were not measured.)
-      const near = (pass.tol || 0) <= 2 && !L.clean && !(L.residual > 0) && proven.has(L.font);
+      // Not on a line read through another pen: there a letter is matched to a
+      // pen that only certified letters prove, and an open line's need not be
+      // (EFTA01187993: `IL’.  . l`, 25 pixels off, in a red no letter had).
+      const near = tol <= 2 && !L.clean && !inks && !(L.residual > 0) && proven(L.font, tol);
       const head = L.entries[0], after = head.ch === '□' ? Math.min(...L.entries.slice(1, 2).map(e => e.pen), ...rects.map(r => r[0]).filter(x => x > head.pen)) : null;
       const bullet = near && spaceAdv > 0 && Number.isFinite(after) && after - (head.pen + head.adv) >= 2 * spaceAdv ? head : null;
       for (const seg of segs) {
@@ -317,7 +337,8 @@
         const segLine = { text: L.text.slice(startOff, endOff),
           entries: seg.map(e => ({ ...e, i: e.i - startOff })) };
         const x0 = first.pen;
-        const { family, bold, italic } = fontFromSetName(majoritySet(seg, L.font), setFonts);
+        const drawn = majoritySet(seg, L.font);
+        const { family, bold, italic } = fontFromSetName(drawn, setFonts);
         // keep every field charPositions marks (lig/ligTail, src) — the pixel
         // view needs them; only the geometry is scaled into viewBox space
         const chars = charPositions(segLine, x0).map(cp => ({ ...cp, x: cp.x * sx, w: cp.w * sx }));
@@ -327,7 +348,7 @@
           lineId: `ocr_p${pageNum}_l${n}`,      // segments share the line — redactions connect to it
           x: x0 * sx, y, w: (last.pen + last.adv - x0) * sx, h,
           fontFamily: family, bold, italic,
-          sizePt: set.sizePx * 0.75 * sx,
+          sizePt: sizeOf(L, drawn) * 0.75 * sx,
           baseCharPositions: chars,
           // the page's ink (black: none) — an uncertified line keeps the
           // reader's orange instead: its letters are not proven
@@ -336,7 +357,9 @@
         }, ocr: {
           // the page's own underline under the segment: its rule (x viewBox px,
           // rows raster px), where the pixel view draws a read line's underline
-          ...(under.has(first) ? { underline: (r => ({ x0: r.x0 * sx, x1: (r.x1 + 1) * sx, y0: r.y0, y1: r.y1 }))(under.get(first)) } : {}), clean: !!L.clean, trusted: stands, ...(first === bullet && seg.length === 1 ? { bullet: true } : {}), tol: pass.tol || 0, quant: !!pass.quant,
+          ...(under.has(first) ? { underline: (r => ({ x0: r.x0 * sx, x1: (r.x1 + 1) * sx, y0: r.y0, y1: r.y1 }))(under.get(first)) } : {}), clean: !!L.clean, trusted: stands, ...(first === bullet && seg.length === 1 ? { bullet: true } : {}), tol, quant,
+          // the pens besides black the line was read through ('r,g,b' each)
+          ...(inks ? { inks } : {}),
           // the reader's entries for this segment (offset, glyph, pen, advance,
           // drawing set) — what the pixel view re-lays an EDITED line from: the
           // unchanged part keeps its pens, the rest follows the producer's law
@@ -345,7 +368,7 @@
           // the page (a bar) stands before it: the line is put together again
           // from its segments to see how it was laid (hypothesis-view.js hvLine)
           at: startOff, ...(afterBar.has(first) ? { afterBar: true } : {}),
-          union: !!pass.union, font: L.font, baseline: L.baseline, fails: L.fails.length,
+          union: L.union ?? !!pass.union, font: L.font, baseline: L.baseline, fails: L.fails.length,
           // the y-phase records the reader pinned the line to (0, or 0.5 on a
           // legacy set) — the pixel view re-draws with the same records
           phy: L.phy ?? 0,
@@ -355,6 +378,10 @@
           // the reader's own residual: ink pixels in the band it could not explain
           // (clean ⇔ no fails and residual 0)
           residual: L.residual ?? 0,
+          // ink at a bar that is no letter of the text (ocr-result.js): where it starts, and
+          // the letters among it that show too little to be told, [x0, x1] each — viewBox px
+          ...(L.frags?.length ? { frags: L.frags.map(x => x * sx) } : {}),
+          ...(L.tips?.length ? { tips: L.tips.map(([a, b]) => [a * sx, b * sx]) } : {}),
           // the space this line was shaped with — its set's calibration on the
           // page (a Times header and a Courier body differ), the page's when a
           // cached read predates per-set calibration — what a re-layout of
@@ -362,7 +389,7 @@
           spaceAdv } });
       }
       tally.lines++;
-      if (L.clean) tally.clean++;
+      if (L.clean) { tally.clean++; tally.cleanAt[tol] = (tally.cleanAt[tol] || 0) + 1; if (L.frags?.length) tally.frags = (tally.frags || 0) + 1; }
     }
 
     // detected redaction rectangles -> redaction boxes (the same kind the Add
@@ -383,25 +410,49 @@
     return { boxes, tally };
   }
 
+  // The lines of a read for the status line, from its pages' tallies:
+  // '54 lines, 50 byte-clean, 3 within ±2, 1 unread (□)'. Byte-clean are the
+  // lines read at tolerance 0 and no others, whatever the page's pass was. A
+  // certified line beside ink that is no letter of it is counted once more: at a
+  // bar that ink is mostly the hidden text's, but it can be a comma's.
+  function summary(tallies) {
+    let lines = 0, unread = 0, frags = 0;
+    const at = new Map([[0, 0]]);
+    for (const t of tallies) {
+      lines += t.lines; unread += t.unread; frags += t.frags || 0;
+      for (const [tol, n] of Object.entries(t.cleanAt)) at.set(+tol, (at.get(+tol) || 0) + n);
+    }
+    const loose = [...at].filter(([tol]) => tol > 0).sort((a, b) => a[0] - b[0]);
+    return `${lines} lines, ${at.get(0)} byte-clean` + loose.map(([tol, n]) => `, ${n} within ±${tol}`).join('') +
+      (unread ? `, ${unread} unread (□)` : '') + (frags ? `, ${frags} with unread ink at a bar` : '');
+  }
+
   // The certified glyphs of a page read, per set — what each set's producer
   // law is learned from (render.js producerMetrics). A union line reports one
   // font label; each glyph carries the set that drew it. Map set name ->
   // { sizePx, lines: [{ entries }] }, in the order the sets first appear.
+  // Of each set only the lines of its lowest tolerance: a glyph matched at ±2
+  // can be another's, or stand a lattice step off, and must not bend a law
+  // that byte-exact lines give.
   function lawInputs(res) {
     const bySet = new Map();
     for (const L of res.lines || []) {
       if (!L.clean || !L.font || !L.entries?.length) continue;
-      const sizePx = L.set?.sizePx;
-      if (!sizePx) continue;
+      if (!L.set?.sizePx) continue;
+      const tol = L.tol ?? 0;                      // (none said: the page's lines were all read alike)
       const names = new Set([L.font.split('+')[0]]);
       for (const e of L.entries) if (e.src) names.add(e.src);
       for (const name of names) {
         const own = L.entries.filter(e => e.ch !== '□' && !e.unproven && (e.src || L.font.split('+')[0]) === name);
         if (own.length < 2) continue;
-        if (!bySet.has(name)) bySet.set(name, { sizePx, lines: [] });
+        const had = bySet.get(name);
+        if (had && had.tol < tol) continue;
+        if (!had) bySet.set(name, { sizePx: sizeOf(L, name), tol, lines: [] });
+        else if (had.tol > tol) { had.tol = tol; had.lines = []; }
         bySet.get(name).lines.push({ entries: own });
       }
     }
+    for (const v of bySet.values()) delete v.tol;
     return bySet;
   }
 
@@ -652,6 +703,6 @@
     return out;
   }
 
-  root.OCRLineBoxes = { fontFromSetName, majoritySet, underlinedEntries, inkColours, charPositions, pageBoxes, lawInputs, readIsWeak, dominantTypography,
+  root.OCRLineBoxes = { fontFromSetName, majoritySet, underlinedEntries, inkColours, charPositions, pageBoxes, summary, lawInputs, readIsWeak, dominantTypography,
     paragraphs, UNCLEAN_COLOR, UNREAD_COLOR };
 })(globalThis);

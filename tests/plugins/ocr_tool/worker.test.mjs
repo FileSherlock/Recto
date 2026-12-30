@@ -23,7 +23,7 @@ test('the worker hands the engine every product of whitenColored', { skip }, asy
   const seen = [], posted = [];
   const self = { postMessage: m => posted.push(m) };
   const ctx = vm.createContext({
-    self, importScripts() {},
+    self, importScripts() {}, console: { warn() {} },   // no library: the full ladder reads (reading.test.mjs has both ways)
     BlindOCR: {
       loadSets: async () => [{}],
       readPageAuto: async page => { seen.push(page); return { res: { lines: [], objects: [] }, pass: {} }; },
@@ -65,8 +65,42 @@ test('a stored read keeps what a later look needs: moved pixels, and letters tha
   const line = { text: 'ab', font: 'times16', baseline: 20, top: 8, bot: 24, clean: true, set: { maxAsc: 13, maxDesc: 4, sizePx: 16 }, glyphs: [], fails: [], boxes: [],
     moved: [[99, 17, 254, 255]], entries: [{ i: 0, ch: 'a', pen: 10, adv: 7, unproven: false }, { i: 1, ch: 'b', pen: 17, adv: 8, clip: 40, visible: 2, unproven: true }] };
   const slim = r => JSON.parse(JSON.stringify(ctx.ocrSlimResult(r))), once = slim({ lines: [line], objects: [] });
-  assert.deepEqual(once.lines[0].moved, [[99, 17, 254, 255]]);
+  assert.deepEqual(once.lines[0].moved, [99, 17, 254, 255], 'one flat list');
   assert.deepEqual(once.lines[0].entries.map(e => e.unproven), [undefined, true]);
   assert.deepEqual(slim(once), once, 'a slim result slims to itself');
   assert.equal('moved' in slim({ lines: [{ ...line, moved: undefined }], objects: [] }).lines[0], false);
+});
+
+test('a stored read keeps the ink at a bar that no letter of the line is', { skip }, () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(DIR, 'ocr-result.js'), 'utf8'), ctx);
+  const slim = r => JSON.parse(JSON.stringify(ctx.ocrSlimResult(r))), line = { text: 'a', font: 'times16', baseline: 20, clean: true, set: { sizePx: 16 }, entries: [], frags: [318], tips: [[319, 322]] };
+  const once = slim({ lines: [line, { ...line, frags: [], tips: undefined }], objects: [] });
+  assert.deepEqual([once.lines[0].frags, once.lines[0].tips], [[318], [[319, 322]]]);
+  assert.ok(!('frags' in once.lines[1]) && !('tips' in once.lines[1]));
+  assert.deepEqual(slim(once), once, 'a slim result slims to itself');
+});
+
+test('a stored read keeps how each line was read, and a read that does not say it gains nothing', { skip }, () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(DIR, 'ocr-result.js'), 'utf8'), ctx);
+  const slim = r => JSON.parse(JSON.stringify(ctx.ocrSlimResult(r)));
+  const pool = { name: 'a+b', maxAsc: 13, maxDesc: 4, sizePx: 16, parts: [{ name: 'a', sizePx: 16 }, { name: 'b', sizePx: 14.66 }] };
+  const plain = { text: 'ab', font: 'a+b', baseline: 20, top: 8, bot: 24, clean: true, set: { maxAsc: 13, maxDesc: 4, sizePx: 16 }, glyphs: [], fails: [], boxes: [], entries: [{ i: 0, ch: 'a', pen: 10, adv: 7 }, { i: 1, ch: 'b', pen: 17, adv: 8 }] };
+  const line = { ...plain, set: pool, tol: 0, quant: true, union: true, inks: ['0,0,0', '135,135,135'], moved: [[9, 17, 1, 2], new Uint16Array([10, 17, 3, 4])],
+    entries: [{ ...plain.entries[0], ink: '#878787' }, plain.entries[1]] };
+  const bar = { text: '', font: null, baseline: null, top: 40, bot: 44, clean: false, set: null, fails: [], boxes: [], entries: [], fragOnly: true, tol: 0, quant: true, union: false };
+  const once = slim({ lines: [line, bar], objects: [] }), [L, F] = once.lines;
+  assert.deepEqual([L.tol, L.quant, L.union, L.inks, L.moved], [0, true, true, ['135,135,135'], [9, 17, 1, 2, 10, 17, 3, 4]]);
+  assert.deepEqual(L.set, { maxAsc: 13, maxDesc: 4, sizePx: 16, sizes: { a: 16, b: 14.66 } });
+  assert.deepEqual(L.entries.map(e => e.ink), ['#878787', undefined]);
+  assert.deepEqual([F.fragOnly, F.top, F.bot], [true, 40, 44], 'a bar\'s leftover keeps its rows');
+  assert.deepEqual(slim(once), once, 'a slim result slims to itself');
+  // none of it where the read does not say it, and no pen where the only one is black
+  const old = slim({ lines: [plain, { ...plain, inks: ['0,0,0'], fragOnly: false, set: { ...pool, parts: pool.parts.map(p => ({ ...p, sizePx: 16 })) } }], objects: [] }).lines;
+  for (const l of old) {
+    for (const k of ['tol', 'quant', 'union', 'inks', 'fragOnly', 'moved']) assert.equal(k in l, false, k);
+    assert.equal('sizes' in l.set, false);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify([ctx.ocrSlimPass({ tol: 1, lookup: true }), ctx.ocrSlimPass(null)])), [{ tol: 1, quant: false, union: false, lookup: true }, { tol: 0, quant: false, union: false }]);
 });

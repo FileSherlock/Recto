@@ -65,6 +65,7 @@ repository (tools, tests, guide) is not part of the site.
 |-----------|----------------|-----|
 | `.wasm` | `application/wasm` | Browsers compile WebAssembly while it downloads only under this type. Under any other, the loaders fall back to download-then-compile (slower start, a console warning). |
 | `.js`, `.mjs` | `text/javascript` | The MuPDF worker and HarfBuzz are ES modules, and browsers refuse a module served under a non-JavaScript type. Hosts that know `.js` do not always know `.mjs` (`web/vendor/harfbuzz/index.mjs`). |
+| `.glz` | `application/octet-stream`, without `Content-Encoding` | The OCR's glyph library, a gzip file the page unpacks itself. A host that labels it `Content-Encoding: gzip` has the browser unpack it; the reader takes that too. |
 | `.json`, `.css`, `.html`, `.ttf`, `.otf`, `.pdf`, `.png`, `.ico` | the usual types | |
 
 ### 2. Caching
