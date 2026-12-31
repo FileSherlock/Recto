@@ -56,8 +56,8 @@ function ocrSlimResult(res) {
       // [from, to) each: the hidden text reaches out to there (the refiner)
       ...(L.tips?.length ? { tips: L.tips.map(t => Array.from(t)) } : {}),
       // letters of the hidden text itself, named at a bar by what shows of them
-      // (ocr-worker.js atBars). They stand beside the line, not in its text, and
-      // nothing is measured from them
+      // (ocr-worker.js atBars). They stand beside the line, not in its text. Where one
+      // shows past the bar is in `tips`, and nothing else is measured by them
       ...(L.cut?.length ? { cut: L.cut.map(g => ({ ch: g.ch, pen: g.pen, adv: g.adv, ...ocrDoubtOf(g) })) } : {}),
       boxes: (L.boxes || []).map(b => Array.from(b)),
       set: L.set ? { maxAsc: L.set.maxAsc, maxDesc: L.set.maxDesc, sizePx: L.set.sizePx, ...setSizes(L.set) } : null,
@@ -95,11 +95,14 @@ function ocrSlimPass(pass) {
 }
 
 // Reject stale reads when the hash of any file changes that a read is made with:
-// the engine, the glyphs, the worker, this file, the rules that say which bars get
-// a second look and the ones that say which pages are not read at all. Not
-// ocr-tool.js: what it does with a read it does anew each time.
+// what makes the page's picture (core/pdf-document.js and MuPDF), the engine, the
+// glyphs, the worker, this file, the rules that say which bars get a second look
+// and the ones that say which pages are not read at all, and line-boxes.js, which
+// writes each letter's ink into the read (inkColours). Not ocr-tool.js: it calls
+// them, and what it does with a finished read it does anew each time. Change
+// OCR_CACHE_VERSION if its ocrReadOnePage does more to a read than that.
 // The adapter can process a replay with ocrAddBoxes. Use OCR_CACHE_VERSION
 // separately to check the payload format.
-const OCR_READ_FILES = /^plugins\/ocr_tool\/((engine|glyphs)\/|(ocr-worker|ocr-result|box-rules|page-kind)\.js$)/;
+const OCR_READ_FILES = /^(plugins\/ocr_tool\/((engine|glyphs)\/|(ocr-worker|ocr-result|box-rules|line-boxes|page-kind)\.js$)|core\/pdf-document\.js$|vendor\/mupdf\/.*\.(js|wasm)$)/;
 globalThis.ocrReadStamp = assets => Object.keys(assets || {}).filter(f => OCR_READ_FILES.test(f)).sort()
-  .map(f => `${f.slice('plugins/ocr_tool/'.length)}:${assets[f]}`).join(' ');
+  .map(f => `${f.replace('plugins/ocr_tool/', '')}:${assets[f]}`).join(' ');

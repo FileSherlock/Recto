@@ -553,9 +553,13 @@
   // each side, null where none does. It is in no word, so without this the word
   // before it was measured to the bar as if nothing stood between ("only O[ne]
   // again" lost its O, and the bar was 3.7 px too narrow, exact).
+  // It is the text of the bar whose black it stands nearest to: between two bars
+  // ("[A], [B]") the start of B was taken for the end of A, 10 px too wide.
   function tipsAt(box, spans) {
     const out = { left: null, right: null }, ink = box.ink;
+    const away = (a, b, i) => Math.max(0, a - i.x1, i.x0 - b), others = siblingBars(box).map((s) => s.ink).filter(Boolean);
     if (ink) for (const [a, b] of spans.flatMap((s) => s.ocr?.tips || [])) {
+      if (others.some((i) => away(a, b, i) < away(a, b, ink))) continue;
       if (a < ink.x0 && b > ink.x0 - TIP_NEAR_PX) out.left = Math.min(out.left ?? Infinity, a);
       if (b > ink.x1 && a < ink.x1 + TIP_NEAR_PX) out.right = Math.max(out.right ?? -Infinity, b);
     }

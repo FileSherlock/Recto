@@ -69,9 +69,9 @@ indicates palette use and `union` indicates combined sets.
 | Within ±n | A complete line using tolerance. Keep it separate even if the rendered pixels happen to match. |
 | Incomplete | Orange indicates uncertain text. `□` marks unread clusters. Check `residual` even without squares. An unread band can appear as a red marker without a baseline. |
 | `frags` | Ink beside a bar with no identified letter. The line may pass. Select the box to locate it. A `fragOnly` row creates no text box. |
-| `tips` | Exposed columns fit several letters. The refiner needs their positions even though no letter was transcribed. |
+| `tips` | Columns where a letter of the hidden text shows past the bar: one that several letters fit, or one named in `cut`. The refiner needs their positions even though the text does not have the letter. A named one counts only within its own width. The overhang of a `j` is not where the text starts. |
 | `unproven` | Too little of a letter at a bar shows to say that it is this one. The entry and `baseCharPositions` retain the warning. On an entry `accent` says that only a hidden accent is in doubt and `also` lists letters that fit there too. |
-| `cut` | Letters of the hidden text, named by what a bar leaves of them. They are in no text box and nothing is measured from them. `OCRTool.cutLetters(page)` lists them with the same marks. |
+| `cut` | Letters of the hidden text, named by what a bar leaves of them. They are in no text box. A width learns of one only what `tips` says: that something shows past the bar, and how far out. `OCRTool.cutLetters(page)` lists them with the same marks. |
 
 Exclude unproven letters from kerning, layout learning, face selection
 and width anchors. `hvLine` ends a stretch there. `widthUnproven`
@@ -134,8 +134,11 @@ Save only completed whole reads. Skip cancellations and failed-library
 fallbacks. `ocr-result.js` defines `{version,readWith,pages}`.
 Require a pages array, `OCR_CACHE_VERSION` (7) and
 `ocrReadStamp(window.RECTO_ASSETS)` matching `engine/*`, `glyphs/*`,
-`ocr-worker.js`, `ocr-result.js`, `box-rules.js` and `page-kind.js`.
-Change the version for format changes. Omit empty
+`ocr-worker.js`, `ocr-result.js`, `box-rules.js`, `line-boxes.js`,
+`page-kind.js`, and what makes the page's picture: `core/pdf-document.js`
+and `vendor/mupdf/*`. `ocr-tool.js` is not among them. Change the
+version for format changes and if `ocrReadOnePage` does more to a read
+before it is stored. Omit empty
 optional fields. Keep per-line settings, `set.sizes`, ink, fragments,
 `tips` and `moved`. The latter stores repeating groups of `x, y, low, high`.
 
@@ -311,6 +314,16 @@ keep. The rules therefore also run in the worker.
   letter as explained ink, so that ink would no longer speak against a
   wrong name. In a trial on 407 painted bars the wrong names left
   after both tests went from 1.9 to 3.6% with these letters in the text.
+- A letter is hidden if no more than half of its ink shows, or if a bar
+  covers half of its body (from the baseline to the height of an `x`).
+  The rest can be read and is text. A stricter rule tore words apart
+  under bars drawn too high, and 8 of 63 right texts no longer fitted.
+- Let the first read stand where nothing better is known. A letter it
+  doubts stays in doubt. As a proven one it would pass for the word
+  beside the bar. A letter it read out of the bar's black comes back in
+  doubt if nothing else was found there. A letter of which only the
+  accent could be hidden keeps its word, as an accent changes neither
+  place nor width. So no line loses its certificate or gains a `□`.
 
 Pages without a bar are not touched, and a line this step does not
 change is handed on as it was. Its word space stays too, unless the

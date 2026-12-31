@@ -24,7 +24,12 @@
 // Letters of the hidden text go beside the line (`cut`) with their marks, never
 // into its text. There they would pass for visible letters next to the bar, and
 // the matcher's pixel test would take their ink for explained: twice as many
-// wrong names were left (recto-eval, 2026-12-31).
+// wrong names were left (recto-eval, 2026-12-31). The line learns of them only
+// how far out the hidden text shows past the black (`tips`). Most bars that leave
+// letters partly open can be measured by that alone. Where nothing better is
+// known the first read stands: its doubts stay doubts, no unread place is added
+// and no certificate lost. Each of these once cost right widths (recto-eval,
+// tools/label-bars.mjs).
 //
 // Why a Worker: the engine is synchronous JavaScript that yields to the event
 // loop only now and then, and a page in a face the sets do not carry takes

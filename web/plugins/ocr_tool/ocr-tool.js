@@ -32,7 +32,7 @@ const OCR_CACHE_DIR = 'plugins/ocr_tool/cache/';       // shipped caches: <docum
 const OCR_CACHE_DB = 'recto-ocr-cache';                // IndexedDB: this browser's own reads
 const OCR_CACHE_KEEP = 8;                              // documents kept there, most recent first
 const OCR_CACHE_VERSION = 7;   // bump when the slim payload shape changes (2: spaceAdv + entry src; 3: only black boxes are kept; 4: rules kept, entry ink; 5: a line's moved pixels, unproven entries; 6: each line's own tolerance, palette, inks and set sizes, moved as one flat list; 7: letters named at a bar beside their line, and why a letter is in doubt)
-const OCR_READ_STAMP = ocrReadStamp(window.RECTO_ASSETS);  // the engine, bundle and worker a read made now is read with (ocr-result.js)
+const OCR_READ_STAMP = ocrReadStamp(window.RECTO_ASSETS);  // the files a read made now is made with (ocr-result.js)
 
 function setOcrStatus(msg) {
   const el = document.getElementById('ocr-status');
@@ -496,7 +496,8 @@ function ocrReadSummary(tallies, { fonts, palette, dropped = 0 }) {
 const ocrDropped = new Map();
 // Letters of the hidden text named at the bars (ocr-worker.js atBars), per page:
 // OCRTool.cutLetters(page) → [{ y, ch, pen, adv, unproven?, accent?, also? }], raster
-// px, y the baseline. To look at only: no box has them and nothing is measured from them.
+// px, y the baseline. To look at only: no box has them. All a width learns of one is in the line's
+// `tips`: that something of the hidden text shows past the black, and how far out.
 const ocrCutLetters = new Map();
 function ocrKeepRedactionBoxes(page, pageNum, res) {
   if (!res?.objects?.length || typeof OCRBoxRules === 'undefined') return 0;

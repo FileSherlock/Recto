@@ -1237,6 +1237,22 @@ test('a letter that shows past the black and was not told: the bar reaches out t
   assert.deepEqual((await run([[300, 302]])).i.left.reason, 'one-more-space');
 });
 
+test('between two bars, `[A], [B]`, what shows of B is not the end of A', async () => {
+  // half a comma is in doubt, so the bar ends where its black does, or where its own text shows past it
+  const run = async (tips) => {
+    reset();
+    const box = { ...redaction(130, 180), ink: { x0: 130, x1: 180 }, lineId: 'L' }, next = { ...redaction(189, 240), ink: { x0: 189, x1: 240 }, lineId: 'L' }, at = 178.5;
+    const comma = span({ type: 'ocr', ocr: { clean: true, trusted: true, ...(tips ? { tips } : {}) }, text: ',', x: at, w: widthPx(',', 12), baseCharPositions: charsFor(',').map((c) => ({ ...c, unproven: true })), lineId: 'L' });
+    utbState.boxes.push(span({ type: 'ocr', ocr: { clean: true, trusted: true }, text: 'with', x: 130 - SPACE - widthPx('with', 12), w: widthPx('with', 12), baseCharPositions: charsFor('with'), lineId: 'L' }), comma, next, box);
+    await R.refineRedaction(box);
+    return box.x + box.w;
+  };
+  const alone = await run(null);
+  near(alone, 180, 0.01, 'the end of the black');
+  near(await run([[186, 189]]), alone, 0.01, 'the first letter of B shows left of its black');
+  near(await run([[180, 183]]), 183, 0.01, 'the last letter of A shows right of its own');
+});
+
 test('words in two faces beside the bar: the width is never exact; after a label it is', async () => {
   const mk = (text, x, more = {}, tol = 0) => span({ type: 'ocr', ocr: { clean: true, trusted: true, tol }, text, x, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId: 'L', ...more });
   const run = async (left, more, tol) => {

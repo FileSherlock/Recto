@@ -106,7 +106,9 @@ and the median alone retained rounding error.
 - Keep a facing `unproven` letter as a neighbour but use only the
   ink edge. One or two pixels cannot anchor a width, column or
   match filter. Skip an isolated mostly covered letter as hidden.
-- `box.ocr.tips` records rejected fragments. Consider ink within
+- `box.ocr.tips` records where hidden text shows past a bar without
+  being in the text. It belongs to the bar whose black is nearest: in
+  `[A], [B]` the start of B is not the end of A. Consider ink within
   8 px of the bar. If the projected edge meets it, keep the pen.
   Beyond 0.6 space use ink (`reason: 'tip'`) because the end is unknown.
 - `ocrWordPens` refines positions from other letters. At an unblocked
