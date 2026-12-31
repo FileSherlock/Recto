@@ -604,10 +604,11 @@
       const wCentre = (w.x0 + w.x1) / 2;
       const side = wCentre <= centre ? 'left' : 'right';
       // Behind a sibling bar — that text belongs to the sibling, not to us.
-      // Judged by the word's centre: a comma the sibling's painted edge runs
-      // a pixel into ("[A], [B]") still stands between the bars, and is B's
-      // neighbour as much as A's.
-      if (side === 'left' ? wCentre <= leftLimit : wCentre >= rightLimit) continue;
+      // Judged by the word's centre, a mark by its far end: a comma the
+      // sibling's bar runs into ("[A], [B]") still stands between the bars, and
+      // is B's neighbour as much as A's, also where more than half is covered.
+      const at = !PUNCT_ONLY_RE.test(w.text) ? wCentre : side === 'left' ? w.x1 - 0.5 : w.x0 + 0.5;
+      if (side === 'left' ? at <= leftLimit : at >= rightLimit) continue;
       if (isRemnant(w, box, side)) {
         if (side === 'left') reach.left = Math.min(reach.left ?? Infinity, w.x0);
         else reach.right = Math.max(reach.right ?? -Infinity, w.x1);

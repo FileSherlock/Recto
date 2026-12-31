@@ -1253,6 +1253,20 @@ test('between two bars, `[A], [B]`, what shows of B is not the end of A', async 
   near(await run([[180, 183]]), 183, 0.01, 'the last letter of A shows right of its own');
 });
 
+test('between two bars, `[A], [B]`, a comma that A covers by more than half is still what stands before B', async () => {
+  const run = async (unproven, end = 181) => {
+    reset();
+    const one = { ...redaction(130, end), ink: { x0: 130, x1: end }, lineId: 'L' }, box = { ...redaction(187, 240), ink: { x0: 187, x1: 240 }, lineId: 'L' }, at = 178.5;
+    const comma = span({ type: 'ocr', ocr: { clean: true, trusted: true }, text: ',', x: at, w: widthPx(',', 12), baseCharPositions: charsFor(',').map((c) => ({ ...c, ...(unproven ? { unproven } : {}) })), lineId: 'L' });
+    utbState.boxes.push(comma, one, box);
+    await R.refineRedaction(box);
+    return box.refineInfo.left && `${box.refineInfo.left.kind}/${box.refineInfo.left.reason}`;
+  };
+  assert.equal(await run(false), 'punct/spaced');
+  assert.equal(await run(true), 'ink/unproven', 'in doubt it gives no edge, but it is there');
+  assert.equal(await run(false, 185), null, 'covered whole it is A\'s');
+});
+
 test('words in two faces beside the bar: the width is never exact; after a label it is', async () => {
   const mk = (text, x, more = {}, tol = 0) => span({ type: 'ocr', ocr: { clean: true, trusted: true, tol }, text, x, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId: 'L', ...more });
   const run = async (left, more, tol) => {
