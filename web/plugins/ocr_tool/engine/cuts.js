@@ -479,7 +479,8 @@
         if (next !== L) { added += next.glyphs.filter(g => g.under).length - L.glyphs.filter(g => g.under).length; out[n] = next; }
       }
     }
-    return { lines: opts.apart ? out.map((L, i) => apart(L, given[i], [...bars, ...others], seen)) : out, added, bars: asked };
+    const ACC = Engine.acceptor(page, quant);
+    return { lines: opts.apart ? out.map((L, i) => apart(L, given[i], [...bars, ...others], seen, ACC)) : out, added, bars: asked };
   }
 
   /** White on white: the reader saw no bar. What it reads of a letter there stands only if the solver names it too. */
@@ -916,7 +917,7 @@
    * unless a letter was found in its place. So a line never has more unread places than the reader
    * left, and keeps its certificate.
    */
-  function apart(L, was, bars, page) {
+  function apart(L, was, bars, page, ACC) {
     if (L === was) return L;
     const rows = Math.round(0.45 * L.set.sizePx), body = g => {
       const r = recordOf(L, g), X = Math.floor(g.pen) + r.dx, Y = L.baseline + r.dy; let over = 0, bare = 0, dark = 0;
@@ -927,16 +928,20 @@
       return 2 * over >= rows || (bare > 0 && 2 * dark >= bare);
     };
     const open = g => 2 * g.visible > recordOf(L, g).inkC.length && g.visible > g.clip && !(g.clip && body(g));
-    // A sign that shows beside the bar is the open text's, as it is where the reader names it: in a column no bar covers
+    // A sign that shows beside the bar of its line is the open text's, as it is where the reader names it:
+    // in a column where no bar covers the line's body. The bar of the next line can still hide its foot.
+    // In the corner between two bars their shapes claim more than they cover (shapeOf). There a cell that
+    // shows the sign's own byte, or white paper, is open.
     const beside = g => {
-      if (!g.shows || /[\p{L}\p{N}]/u.test(g.ch)) return false; const r = recordOf(L, g), y0 = L.baseline + r.dy;
-      for (let x = g.shows[0], y; x < g.shows[1]; x++) { for (y = y0; y < y0 + r.h && !barred(bars, x, y); y++); if (y === y0 + r.h) return true; }
+      if (!g.shows || /[\p{L}\p{N}]/u.test(g.ch)) return false; const r = recordOf(L, g), X = Math.floor(g.pen) + r.dx, Y = L.baseline + r.dy;
+      const byte = (x, y) => (x >= X && y >= Y && x < X + r.w && y < Y + r.h ? r.bytes[(y - Y) * r.w + x - X] : 255), covered = (x, y) => bars.some(b => b.shape.state[cellOf(b, x, y)] && (b.blank || !ACC.ok(y * page.w + x, byte(x, y), L.tol || 0)));
+      for (let x = g.shows[0], y; x < g.shows[1]; x++) { for (y = L.baseline - rows; y < L.baseline && !covered(x, y); y++); if (y === L.baseline) return true; }
       return false;
     };
     const had = g => was.glyphs.find(q => q.ch === g.ch && Math.abs(q.pen - g.pen) <= 0.5), stay = [], cut = [];
     for (const g of L.glyphs) {
       const q = had(g), hidden = g.under && !open(g);
-      if (hidden && !q && !beside(g)) cut.push(g); else stay.push(q && (q.unproven || (g.unproven && g.accent)) ? q : hidden && !q ? { ...g, unproven: true } : g);
+      if (hidden && !q && !beside(g)) cut.push(g); else stay.push(q && (q.unproven || (g.unproven && g.accent)) ? q : g);
     }
     const back = was.glyphs.filter(q => ![...stay, ...cut].some(g => clash(g, q))).map(q => (q.unproven ? q : { ...q, unproven: true })), glyphs = [...stay, ...back].sort((a, b) => a.pen - b.pen);
     const fails = L.fails.filter(c => was.fails.includes(c) || !back.some(q => c === Math.floor(q.pen + q.adv / 2)));
