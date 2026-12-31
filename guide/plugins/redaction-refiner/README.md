@@ -24,9 +24,10 @@ and has no controls.
    because embedded text may keep hidden characters or drop visible
    ones. Check `ocr.trusted`, falling back to `ocr.clean` only if the
    flag is absent. An untrusted stretch next to the bar can disqualify
-   that row (`doubtBeside`), also one under the bar: with its exact edges
-   the row would get a pixel verdict, and where letters show under a bar
-   that rejects right texts. Ignore unread bands and unidentified bullets.
+   that row (`doubtBeside`), also one that lies mostly under the bar.
+   Passed over, it was no neighbour either, so a `>` right behind the bar
+   was nobody's ink and spoke against the text (at 1,135 bars no right
+   text won, 4 lost). Ignore unread bands and unidentified bullets.
    Fall back to embedded spans on the linked line, then on the row,
    then to `ocr-tolerant`. These fallbacks use HarfBuzz widths and
    cannot supply exact edges or pixel verdicts.

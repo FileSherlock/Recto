@@ -75,7 +75,7 @@
     return (gb, ev) => known[ev << 8 | gb] ??= edgeRange(gb, ev, lin, quant);
   }
   const FEW = 16;                                            // pixels: a wrong text is off by more, mostly
-  const TURN = 0.1875;                                       // px: how far round its best start a text or a word is laid again
+  const TURN = 0.25;                                         // px: how far round its best start a text or a word is laid again. The best on the quarters can be the neighbour of the right one
   const greys = new WeakMap();
   function greysOf(page) {
     let has = greys.get(page.gray);
