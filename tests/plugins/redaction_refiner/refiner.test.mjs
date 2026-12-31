@@ -920,6 +920,11 @@ test('row space width: natural unless the row is clearly justified', () => {
   assert.equal(R.rowSpaceWidth(row([3.9, 4.1, 2.7]), 4), 4);      // 2.7 = space under the bar, ignored
   near(R.rowSpaceWidth(row([6, 6.2, 5.9]), 4), 6.0333, 0.001, 'justified → the mean of the measured');
   assert.equal(R.rowSpaceWidth([{ baseCharPositions: [] }], 4), 4);
+  // one gap alone: twice or three times the natural space is that many spaces (`Name:  R…`), anything else a stretch
+  assert.equal(R.rowSpaceWidth(row([8.1]), 4), 4);
+  assert.equal(R.rowSpaceWidth(row([12]), 4), 4);
+  near(R.rowSpaceWidth(row([6]), 4), 6, 0.001);
+  near(R.rowSpaceWidth(row([8, 8.1]), 4), 8.05, 0.001, 'two such gaps are a line stretched that far');
 });
 
 test('row space width: gaps measured start to start, so the pens\' ¼-px snaps cancel', () => {

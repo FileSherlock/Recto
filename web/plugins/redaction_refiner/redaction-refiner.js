@@ -727,6 +727,9 @@
   // threshold (12 %, at least 0.5 px) called such a line natural and put a
   // three-word name 1.4 px off its bar. A gap counts once, whatever its
   // number of spaces, so a tab read as nine spaces cannot outvote the row.
+  // One gap alone that is twice the natural space, or three times, is that
+  // many spaces, as after a label: `Name:  [Richard Wolf]` at the end of its
+  // line was measured with a space of 6 px. No line is stretched just so far.
   function rowSpaceWidth(spans, natural) {
     const { gaps, chains } = rowGaps(spans);
     if (!gaps.length) return natural;
@@ -736,7 +739,8 @@
     const typical = median(real);
     const near = real.filter((w) => Math.abs(w - typical) <= SNAP_SPREAD_PX);
     const mean = near.reduce((t, w) => t + w, 0) / near.length;
-    const slack = Math.max(STRETCH_MIN_PX, SNAP_PX * Math.max(1, chains) / near.length);
+    const slack = Math.max(STRETCH_MIN_PX, SNAP_PX * Math.max(1, chains) / near.length), times = Math.round(mean / natural);
+    if (near.length === 1 && times >= 2 && Math.abs(mean - times * natural) <= slack) return natural;
     return mean > natural + slack ? mean : natural;
   }
 
