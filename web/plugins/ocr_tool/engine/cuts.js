@@ -298,6 +298,8 @@
    * The bar's cells in a window. On a page that shows no edges, and in linear sets, a soft cell
    * tells nothing. `blind`: another bar covers the cell. Its gray is that bar's, so any ink can be
    * below it: a bar a little lighter than black ruled out the `Ñ` of which only the `N` showed.
+   * Nor does this bar's own edge tell anything there: no ink shines through where the other bar
+   * lies between, and a `!` was a certain `:`.
    */
   function cellsOf(bar, others, X0, X1, Y0, Y1, softSeen) {
     const w = X1 - X0, state = new Uint8Array(w * (Y1 - Y0)), own = new Uint8Array(state.length), blind = new Uint8Array(state.length);
@@ -305,7 +307,7 @@
       const m = b.shape;
       for (let y = Math.max(Y0, m.Y); y < Math.min(Y1, m.Y + m.h); y++) for (let x = Math.max(X0, m.X); x < Math.min(X1, m.X + m.w); x++) {
         const i = (y - Y0) * w + x - X0, j = (y - m.Y) * m.w + x - m.X, s = m.state[j]; if (!s) continue;
-        if (b !== bar) { state[i] = FOREIGN; blind[i] = 1; } else { state[i] = s === SOFT && !softSeen ? HIDDEN : s; own[i] = m.own[j]; }
+        if (b !== bar) { state[i] = FOREIGN; blind[i] = 1; } else { state[i] = s === SOFT && (!softSeen || blind[i]) ? HIDDEN : s; own[i] = m.own[j]; }
       }
     }
     return { state, own, w, blind };
