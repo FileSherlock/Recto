@@ -461,10 +461,13 @@
   // `trusted`, given between bars). The row counts as read for a bar when the
   // stretches that touch it are: is the nearest one, on either side and before
   // another bar, a stretch of the same line the reader is in doubt about? A
-  // list's bullet it could not name is no stretch (`bullet`).
+  // list's bullet it could not name is no stretch (`bullet`), and what lies
+  // mostly under the bar is the hidden text, not beside it: two letters that
+  // showed of it cost the bar its edges.
   function doubtBeside(box, certified) {
     const lines = new Set(certified.map((b) => b.lineId).filter((id) => id != null));
-    const parts = utbState.boxes.filter((b) => b.type === 'ocr' && b.page === box.page && lines.has(b.lineId) && b.ocr && !b.ocr.bullet);
+    const under = (b) => Math.min(b.x + b.w, box.x + box.w) - Math.max(b.x, box.x) > 0.5 * b.w;
+    const parts = utbState.boxes.filter((b) => b.type === 'ocr' && b.page === box.page && lines.has(b.lineId) && b.ocr && !b.ocr.bullet && !under(b));
     if (parts.every((b) => b.ocr.trusted ?? b.ocr.clean)) return false;
     const centre = box.x + box.w / 2, mid = (b) => b.x + b.w / 2, bars = siblingBars(box);
     return ['left', 'right'].some((side) => {

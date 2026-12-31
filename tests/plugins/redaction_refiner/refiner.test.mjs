@@ -1329,6 +1329,28 @@ test('a line read in part: a bar goes by the stretches that touch it, and behind
   } finally { delete globalThis.ocrStartColumn; delete globalThis.ocrWordPens; }
 });
 
+test('what shows of the hidden text itself does not decide whether the row is read', async () => {
+  // `He met [F..d ..l..], …`: of the text under the bar the reader has two sure letters, too few to certify that stretch.
+  // It is the nearest one to the bar's middle, but it does not stand beside it.
+  const seg = (text, x, ocr) => span({ type: 'ocr', ocr: { clean: false, ...ocr }, text, x, w: widthPx(text, 12), baseCharPositions: charsFor(text), lineId: 'L' });
+  const run = async (under) => {
+    reset();
+    const box = { ...redaction(156, 240), ink: { x0: 156, x1: 240 }, lineId: 'L' };
+    utbState.boxes.push(seg('He met', 100, { trusted: true }), ...(under ? [seg(under, 170, { trusted: false })] : []), seg('today', 244, { trusted: true }), box);
+    await R.refineRedaction(box);
+    return [box.refineInfo.source, box.refineInfo.exact, box.x, box.x + box.w];
+  };
+  const bare = await run(null);
+  assert.equal(bare[0], 'ocr');
+  assert.deepEqual(await run('Fd'), bare);
+  // a stretch in doubt that sticks out of the bar by more than half stands beside it
+  reset();
+  const box = { ...redaction(156, 240), ink: { x0: 156, x1: 240 }, lineId: 'L' };
+  utbState.boxes.push(seg('He met', 100, { trusted: false }), seg('today', 244, { trusted: true }), box);
+  await R.refineRedaction(box);
+  assert.notEqual(box.refineInfo.source, 'ocr');
+});
+
 test('a bar alone on its line that opens the page\'s column: its left edge is the lines\' start, the right one stays the black\'s', async () => {
   reset();
   const mk = () => { const b = redaction(131, 218); b.ink = { x0: 131, x1: 218 }; b.sizePt = 12; return b; };
