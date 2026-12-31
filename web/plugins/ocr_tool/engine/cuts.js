@@ -462,7 +462,7 @@
         if (next !== L) { added += next.glyphs.filter(g => g.under).length - L.glyphs.filter(g => g.under).length; out[n] = next; }
       }
     }
-    return { lines: opts.apart ? out.map((L, i) => apart(L, given[i])) : out, added, bars: asked };
+    return { lines: opts.apart ? out.map((L, i) => apart(L, given[i], [...bars, ...others])) : out, added, bars: asked };
   }
 
   /** White on white: the reader saw no bar. What it reads of a letter there stands only if the solver names it too. */
@@ -808,6 +808,8 @@
     const enough = nd => shown(nd) && bare(nd) && !torn(nd);
     // the columns in which a letter shows outside the bar and its soft edge, [from, to), as the reader's `tips`
     const columns = ({ r, gx, gy }) => { let a = W, b = 0; for (let k = 0; k < r.inkC.length; k++) { const x = gx + r.inkC[k]; if (!state[at(x, gy + r.inkR[k])] && r.inkB[k] <= 244) { a = Math.min(a, x); b = Math.max(b, x + 1); } } return b ? [a, b] : null; };
+    // how many of its pixels a bar hides, this one or one on the next line whose edge lies close
+    const hides = ({ r, gx, gy }) => { let n = 0; for (let k = 0; k < r.inkC.length; k++) { const x = gx + r.inkC[k], y = gy + r.inkR[k]; if (state[at(x, y)] === HIDDEN || o.bars.some(b => b.shape.state[cellOf(b, x, y)] === HIDDEN)) n++; } return n; };
     const weak = weakOf();
     // A letter the reader is sure of can have a rival whose other part lies under the bar: `.` and `:`
     const contested = between.filter(g => !weak.some(q => q.of === g) && !proven.some(q => q.r.ch === g.ch && Math.abs(q.pen - g.pen) < 0.5)).map(g => {
@@ -816,10 +818,10 @@
       if (!at.some(q => q.r.ch === g.ch)) return rough || proven.some(q => Math.abs(q.pen - g.pen) < 0.6 * Math.min(q.r.adv, g.adv)) ? null : { of: g, unproven: true, also: [...new Set(at.map(q => q.r.ch))].slice(0, 8).join('') };
       if (!also.length) { const marks = at.filter(q => (q.hid || g.clip) && q.r.ch !== g.ch && plain(q.r.ch) === plain(g.ch)); return marks.length ? { of: g, unproven: true, accent: true, also: [...new Set(marks.map(q => q.r.ch))].slice(0, 8).join('') } : null; }
       const chs = [...new Set(also.map(q => q.r.ch))], q = !typedChar(g.ch) && chs.length === 1 ? also[0] : null;      // of `î` and `i` the one a keyboard has
-      return { of: g, unproven: true, also: q ? g.ch : chs.slice(0, 8).join(''), ...(q ? { ch: q.r.ch, pen: q.pen, adv: q.r.adv, clip: q.hid, visible: q.open, under: true } : {}) };
+      return { of: g, unproven: true, also: q ? g.ch : chs.slice(0, 8).join(''), ...(q ? { ch: q.r.ch, pen: q.pen, adv: q.r.adv, clip: hides(q), visible: q.open, under: true } : {}) };
     }).filter(Boolean);
     for (const q of res) if (q.sure && enough(q.nd)) q.near = nearly(q.nd);
-    const news = [...weak, ...contested].concat(res.map(({ nd, sure, near }) => ({ ch: nd.r.ch, pen: nd.pen, adv: nd.r.adv, exact: nd.open, pending: nd.wait, ...(nd.r.src ? { src: nd.r.src } : {}), clip: nd.hid, visible: nd.open, under: true, shows: columns(nd), rough,
+    const news = [...weak, ...contested].concat(res.map(({ nd, sure, near }) => ({ ch: nd.r.ch, pen: nd.pen, adv: nd.r.adv, exact: nd.open, pending: nd.wait, ...(nd.r.src ? { src: nd.r.src } : {}), clip: hides(nd), visible: nd.open, under: true, shows: columns(nd), rough,
       ...(near ? { also: near } : sure ? {} : { also: [...new Set(all.filter(q => Math.abs(q.pen - nd.pen) <= 0.5 && q.r.ch !== nd.r.ch).map(q => q.r.ch))].slice(0, 8).join('') }), unproven: !sure || !enough(nd) || !!near || mayHide(nd) || twin(nd), ...((!sure || mayHide(nd)) && !near && !twin(nd) && enough(nd) ? { accent: true } : {}), x0: nd.x0, x1: nd.x1 })));
     return Object.assign(news, { rough });
   }
@@ -859,12 +861,15 @@
    * two such letters is not known, it passes for a visible letter beside the bar, and its ink no
    * longer speaks against a wrong name. Like a letter the reader refuses at a bar, it leaves its
    * place in `frags` and the columns it shows in in `tips`.
-   * Not so a letter of which more shows than the bar hides, as a comma that touches it: that is
-   * open text, and a bar measured past it would be too wide by its width. Nor one in a place
-   * where the reader's own line `was` has a letter.
+   * Not so a letter that stands beside the bars and shows more than they hide, as a comma that
+   * touches one: that is open text, and a bar measured past it would be too wide by its width.
+   * Where a bar covers the body of a letter, it is hidden text however much of its foot shows.
+   * Nor one in a place where the reader's own line `was` has a letter.
    */
-  function apart(L, was) {
-    const cut = L === was ? [] : L.glyphs.filter(g => g.under && g.clip >= g.visible && !was.glyphs.some(q => clash(q, g))); if (!cut.length) return L;
+  function apart(L, was, bars) {
+    if (L === was) return L;
+    const rows = Math.round(0.45 * L.set.sizePx), body = g => { let n = 0; for (let y = L.baseline - rows; y < L.baseline; y++) if (barred(bars, Math.floor(g.pen + g.adv / 2), y)) n++; return 2 * n >= rows; };
+    const cut = L.glyphs.filter(g => g.under && (g.clip >= g.visible || body(g)) && !was.glyphs.some(q => clash(q, g))); if (!cut.length) return L;
     const tips = [...L.tips ?? [], ...cut.map(g => g.shows).filter(Boolean)], frags = new Set([...L.frags ?? [], ...cut.map(g => Math.floor(g.pen))]);
     return { ...L, glyphs: L.glyphs.filter(g => !cut.includes(g)), cut, frags: [...frags].sort((a, b) => a - b), ...(tips.length ? { tips } : {}) };
   }
