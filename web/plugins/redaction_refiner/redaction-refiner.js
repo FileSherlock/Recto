@@ -512,7 +512,7 @@
           if (!c.trim()) { if (cur) { words.push(cur); cur = null; } continue; }
           const x0 = s.x + (cp.x || 0);
           const x1 = x0 + (cp.w || 0);
-          if (!cur) cur = { text: c, x0, x1, span: s, doubt: { first: !!cp.unproven, last: !!cp.unproven } };
+          if (!cur) cur = { text: c, x0, x1, span: s, doubt: { first: !!cp.unproven && !cp.stands, last: !!cp.unproven } };
           else { cur.text += c; cur.x1 = Math.max(cur.x1, x1); cur.doubt.last = !!cp.unproven; }
         }
         if (cur) words.push(cur);
@@ -532,6 +532,8 @@
   // out the gap would be another — but gives no pen. A letter by itself, mostly
   // under the bar, is the hidden text's whichever letter it is, and the word
   // before it is the neighbour as ever.
+  // Of the word on the right only the start counts, and that can be known where
+  // the letter is not: nothing the bar leaves open there begins elsewhere (`stands`).
   const unprovenFacing = (word, side) => !!(side === 'left' ? word.doubt?.last : word.doubt?.first);
 
   // A sliver of the hidden name the bar failed to cover: a lone capital letter
@@ -691,26 +693,27 @@
     });
   }
   function rowGaps(spans) {
-    const gaps = [];
+    const gaps = [], marks = [];      // marks: what stands before each gap
     let chains = 0;
     for (const s of spans) {
       const cps = s.baseCharPositions;
       if (!Array.isArray(cps)) continue;
-      let start = null, adv = 0, n = 0, gave = false, doubt = false;   // doubt: a letter of the word is not proven
+      let start = null, adv = 0, n = 0, gave = false, doubt = false, last = '';   // doubt: a letter of the word is not proven
       for (const cp of cps) {
         if ((cp.c || '') === ' ') { if (start != null) n++; continue; }
         if (start != null && n > 0) {                 // the first glyph after a gap
           const w = (cp.x - (start + adv)) / n;
-          if (w > 0 && !doubt && !cp.unproven && !barOver(s, start + adv, cp.x)) { gaps.push(w); gave = true; }
+          if (w > 0 && !doubt && (!cp.unproven || cp.stands) && !barOver(s, start + adv, cp.x)) { gaps.push(w); marks.push(last); gave = true; }
           start = null;
         }
         if (start == null) { start = cp.x; adv = 0; n = 0; doubt = false; }
         adv += cp.w || 0;
         doubt ||= !!cp.unproven;
+        last = cp.c;
       }
       if (gave) chains++;
     }
-    return { gaps, chains };
+    return { gaps, chains, marks };
   }
 
   // The inter-word space actually used on this row. Justification only ever
@@ -724,22 +727,27 @@
   // threshold (12 %, at least 0.5 px) called such a line natural and put a
   // three-word name 1.4 px off its bar. A gap counts once, whatever its
   // number of spaces, so a tab read as nine spaces cannot outvote the row.
-  // One gap alone that is twice the natural space, or three times, is that
-  // many spaces, as after a label: `Name:  [Richard Wolf]` at the end of its
-  // line was measured with a space of 6 px. No line is stretched just so far.
-  function rowSpaceWidth(spans, natural) {
-    const { gaps, chains } = rowGaps(spans);
-    if (!gaps.length) return natural;
+  // One gap alone after a mark that is twice the natural space, or three times,
+  // is that many spaces, as after a label: `Name:  [Richard Wolf]` at the end of
+  // its line was measured with a space of 6 px. After a word it is a stretched
+  // space: a line of a narrow column can be stretched to twice its spaces.
+  function rowSpace(spans, natural) {
+    const own = { width: natural, err: 0 }, { gaps, chains, marks } = rowGaps(spans);
+    if (!gaps.length) return own;
     const tol = Math.max(JUSTIFY_TOL_MIN_PX, natural * JUSTIFY_TOL_FRAC);
     const real = gaps.filter((w) => w >= natural - tol);
-    if (!real.length) return natural;
+    if (!real.length) return own;
     const typical = median(real);
     const near = real.filter((w) => Math.abs(w - typical) <= SNAP_SPREAD_PX);
+    if (!near.length) return { width: natural, err: SNAP_PX };      // 4 and 8 px: neither is the typical one
     const mean = near.reduce((t, w) => t + w, 0) / near.length;
     const slack = Math.max(STRETCH_MIN_PX, SNAP_PX * Math.max(1, chains) / near.length), times = Math.round(mean / natural);
-    if (near.length === 1 && times >= 2 && Math.abs(mean - times * natural) <= slack) return natural;
-    return mean > natural + slack ? mean : natural;
+    if (near.length === 1 && times >= 2 && /[:.?!;,]/.test(marks[gaps.indexOf(near[0])]) && Math.abs(mean - times * natural) <= slack) return own;
+    // err: how far off it can be. The snaps of the first and the last word of a chain are what its gaps can be off
+    // by together. And where the gaps do not say clearly that the row is stretched, it can be by what they say.
+    return mean > natural + slack ? { width: mean, err: SNAP_PX * Math.max(1, chains) / near.length } : { width: natural, err: Math.abs(mean - natural) };
   }
+  const rowSpaceWidth = (spans, natural) => rowSpace(spans, natural).width;
 
   // Width (image px) of `text` set in the span's font + size, via HarfBuzz
   // (text_tool's Shaping.widths). null when it cannot be measured.
@@ -775,6 +783,10 @@
   // where `wordEdge` is the plain whole-word reading, kept as the fallback when
   // a fragment reading would collapse the bar.
   async function resolveEdge(box, word, side, spans) {
+    const got = await edgeBeside(box, word, side, spans), { err } = rowSpace(spans, await naturalSpaceWidth(word.span));
+    return { ...got, spaceErr: err, ...(word.pens ? { penSlack: word.pens.slack } : {}) };      // how well it is known: the pixel test asks
+  }
+  async function edgeBeside(box, word, side, spans) {
     const text = word.text;
     const run = facingRun(text, side);
     const facing = side === 'left' ? run[run.length - 1] : run[0];
@@ -1181,7 +1193,7 @@
   window.refineAllRedactions = refineAllRedactions;
   window.RedactionRefiner = {
     setDictionary, addWords, addAbbreviations, loadDictionary, isWord, completions, hiddenPart, facingToken,
-    caseOf, classifyToken, rowWords, neighboursFor, isRemnant, rowSpaceWidth, resolveEdge, spacesByInk, inkBounds, columnEdges,
+    caseOf, classifyToken, rowWords, neighboursFor, isRemnant, rowSpace, rowSpaceWidth, resolveEdge, spacesByInk, inkBounds, columnEdges,
     siblingBars, isSentenceEnd, sentenceSpaces,
     facingRun, punctBindsToward,
     refineRedaction, refineAllRedactions,

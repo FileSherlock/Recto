@@ -18,8 +18,9 @@ function setSizes(set) {
 }
 
 // Why a letter at a bar is no evidence: too little of it shows (unproven), only an
-// accent on it may be hidden (accent), these letters fit there as well (also)
-const ocrDoubtOf = g => (g.unproven ? { unproven: true, ...(g.accent ? { accent: true } : {}), ...(g.also ? { also: g.also } : {}) } : {});
+// accent on it may be hidden (accent), these letters fit there as well (also).
+// Which letter it is may be open and where it starts not (stands)
+const ocrDoubtOf = g => (g.unproven ? { unproven: true, ...(g.accent ? { accent: true } : {}), ...(g.also ? { also: g.also } : {}), ...(g.stands ? { stands: true } : {}) } : {});
 
 // a line's pens besides black, 'r,g,b' each
 const otherInks = L => (L.inks || []).filter(c => c !== '0,0,0');

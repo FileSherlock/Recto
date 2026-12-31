@@ -330,6 +330,17 @@ test('a coloured run is its own box, in its colour; an uncertified line keeps th
   assert.ok(unclean.every(b => b.data.color === X.UNCLEAN_COLOR));
 });
 
+test('on an image the size of a line is in the core\'s points, so that it comes back to the px it was read at', { skip }, () => {
+  // A PDF page has 96/72 px per point, an image its width over 612, whatever it shows. With a fixed 0.75 the text of an
+  // image 1000 px wide was drawn 23 % too large, and its spaces measured so
+  const p1 = cached().pages[0], size = () => X.pageBoxes(1, structuredClone(p1.res), p1.pass, opts()).boxes[0].data.sizePt, had = globalThis.GEO;
+  try {
+    delete globalThis.GEO; const pdf = size();
+    globalThis.GEO = { docPxPerPt: () => 96 / 72 }; assert.equal(size(), pdf);
+    for (const w of [600, 1000, 1632]) { globalThis.GEO = { docPxPerPt: () => w / 612 }; assert.ok(Math.abs(size() * w / 612 - pdf / 0.75) < 1e-9, `${w} px`); }
+  } finally { if (had === undefined) delete globalThis.GEO; else globalThis.GEO = had; }
+});
+
 // a page of OCR boxes for the paragraph detector: [text, x0, x1, baseline, sizePt?, more?] — a 7 px glyph a character
 const page = rows => rows.map(([text, x0, x1, bl, sizePt = 12, more = {}], k) => {
   const h = 17, cps = [...text].map((c, i) => ({ c, x: i * 7, w: c === ' ' ? 4 : 7 }));

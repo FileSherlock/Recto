@@ -920,11 +920,31 @@ test('row space width: natural unless the row is clearly justified', () => {
   assert.equal(R.rowSpaceWidth(row([3.9, 4.1, 2.7]), 4), 4);      // 2.7 = space under the bar, ignored
   near(R.rowSpaceWidth(row([6, 6.2, 5.9]), 4), 6.0333, 0.001, 'justified → the mean of the measured');
   assert.equal(R.rowSpaceWidth([{ baseCharPositions: [] }], 4), 4);
-  // one gap alone: twice or three times the natural space is that many spaces (`Name:  R…`), anything else a stretch
-  assert.equal(R.rowSpaceWidth(row([8.1]), 4), 4);
-  assert.equal(R.rowSpaceWidth(row([12]), 4), 4);
-  near(R.rowSpaceWidth(row([6]), 4), 6, 0.001);
+  // one gap alone after a mark: twice or three times the natural space is that many spaces (`Name:  R…`), anything else a stretch
+  const after = (mark, w) => { const [s] = row([w]), k = s.baseCharPositions.findIndex((cp) => cp.c === ' '); s.baseCharPositions[k - 1].c = mark; return [s]; };
+  assert.equal(R.rowSpaceWidth(after(':', 8.1), 4), 4);
+  assert.equal(R.rowSpaceWidth(after('.', 12), 4), 4);
+  near(R.rowSpaceWidth(after(':', 6), 4), 6, 0.001);
   near(R.rowSpaceWidth(row([8, 8.1]), 4), 8.05, 0.001, 'two such gaps are a line stretched that far');
+  // after a word it is a stretch too: a line of a narrow column, `with [Karen Vance] and` (found by Carbon)
+  near(R.rowSpaceWidth(row([8.1]), 4), 8.1, 0.001);
+});
+
+test('row space: how far off it can be', () => {
+  // nothing measured, or gaps that say the font's own space: known. A stretched row: the snaps over its gaps. Between the two: what the gaps say
+  assert.deepEqual({ ...R.rowSpace([{ baseCharPositions: [] }], 4) }, { width: 4, err: 0 });
+  near(R.rowSpace(row([4, 4, 4, 4]), 4).err, 0, 0.001);
+  near(R.rowSpace(row([6, 6.2, 5.9]), 4).err, 0.25 / 3, 0.001);
+  const between = R.rowSpace(row([4.05, 4.1]), 4); assert.equal(between.width, 4); near(between.err, 0.075, 0.001, 'a stretch too small to be sure of');
+  assert.deepEqual({ ...R.rowSpace(row([4, 8]), 4) }, { width: 4, err: 0.25 }, 'two gaps far apart say nothing');
+});
+
+test('row space width: a letter in doubt whose place is known still opens a gap that counts', () => {
+  // `From: J` with three pixels of the J open: it may be another letter, but nothing else begins there
+  const doubt = (more) => { const [s] = row([4.8, 5.2, 5]), cps = s.baseCharPositions, k = cps.findIndex((cp) => cp.c === ' ') + 1; cps[k] = { ...cps[k], unproven: true, ...more }; return [s]; };
+  near(R.rowSpaceWidth(row([4.8, 5.2, 5]), 4), 5, 0.001);
+  near(R.rowSpaceWidth(doubt({}), 4), 5, 0.001, 'only the last gap: those round the letter do not count');
+  const place = R.rowSpace(doubt({ stands: true }), 4), none = R.rowSpace(doubt({}), 4); near(place.width, 4.9, 0.001, 'the gap before it and the last'); assert.ok(place.err < none.err, 'and so the space is better known');
 });
 
 test('row space width: gaps measured start to start, so the pens\' ¼-px snaps cancel', () => {

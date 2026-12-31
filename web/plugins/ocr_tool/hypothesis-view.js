@@ -228,7 +228,7 @@ function hvKernsSpaces(pageNum, set, law, pairs) {
   return says;
 }
 // Everything kerning adds to a text between its neighbours, px on the page:
-//   inside(t)  the pairs with the spaces between its own words
+//   inside(t)  the pairs with the spaces between its own words, spaces(t) for each of them
 //   before(t)  between the left neighbour and the text: "28 " and " A" over a
 //              space, "(T" where they touch
 //   after(t)   the same on its right
@@ -236,7 +236,7 @@ function hvKernsSpaces(pageNum, set, law, pairs) {
 // is kerned in those gaps is the text's to carry. Zero without a law, and on
 // a side whose edge is the bar's ink or a guess (a fragment's letters).
 async function hvKerning(box, span, set, law, left, right) {
-  const none = { inside: () => 0, before: () => 0, after: () => 0 };
+  const none = { inside: () => 0, spaces: () => null, before: () => 0, after: () => 0 };
   if (!law) return none;
   const kerned = law.kern?.size ? law.kern : null;
   const plain = kerned || law.kerned ? await hvSpacePairs(set) : new Map();
@@ -250,8 +250,10 @@ async function hvKerning(box, span, set, law, left, right) {
   const sameRun = c => !c?.cp.src || c.cp.src === set.name;
   const spaced = s => s && (s.kind === 'word' || s.kind === 'punct') && s.space > 0;
   const touching = s => s && s.kind === 'punct' && s.space === 0;
+  const spacesOf = t => { const out = []; for (let i = 0; i < t.length; i++) if (t[i] === ' ') out.push((i ? sp(`${t[i - 1]} `) : 0) + (i + 1 < t.length ? sp(` ${t[i + 1]}`) : 0)); return out; };
   return {
-    inside: t => { let k = 0; for (let i = 0; i < t.length; i++) if (t[i] === ' ') k += (i ? sp(`${t[i - 1]} `) : 0) + (i + 1 < t.length ? sp(` ${t[i + 1]}`) : 0); return k; },
+    inside: t => spacesOf(t).reduce((a, k) => a + k, 0),
+    spaces: spacesOf,
     before: t => !sameRun(left) ? 0 : spaced(ri?.left) ? sp(`${leftCh} `) + sp(` ${t[0]}`) : touching(ri?.left) ? touch(leftCh + t[0]) : 0,
     after: t => !sameRun(right) ? 0 : spaced(ri?.right) ? sp(`${t[t.length - 1]} `) + sp(` ${rightCh}`) : touching(ri?.right) ? touch(t[t.length - 1] + rightCh) : 0,
   };
@@ -321,7 +323,7 @@ async function ocrTestHypothesis(box, name) {
   // (nor from a letter of which fewer than three pixels are open, `unproven`:
   // which letter it is, and so where it ends, is not known. The other side still
   // places the pixels, and says nothing about a width.)
-  const doubt = { left: !!leftChars[leftChars.length - 1]?.cp.unproven, right: !!rightChars[0]?.cp.unproven };
+  const doubt = { left: !!leftChars[leftChars.length - 1]?.cp.unproven, right: !!rightChars[0]?.cp.unproven && !rightChars[0].cp.stands };      // (where the right one starts can be known)
   const pen = side => !doubt[side] && ri?.[side]?.kind !== 'ink' && detached !== side && detached !== 'both';
   const penLeft = leftChars.length && pen('left') ? (ri?.left?.inkEdge ?? leftChars[leftChars.length - 1].x1) / sx : null;
   const penRight = rightChars.length && pen('right') ? (ri?.right?.inkEdge ?? rightChars[0].x0) / sx : null;
@@ -369,7 +371,17 @@ async function ocrTestHypothesis(box, name) {
   const law = await hvLaw(box, span, set);
   if (law) line.metrics = law;
   const kerning = await hvKerning(box, span, set, law, leftChars[leftChars.length - 1], rightChars[0]);
-  if (text) { line.gapLeft += kerning.before(text); line.gapRight += kerning.after(text); }
+  if (text) { line.gapLeft += kerning.before(text); line.gapRight += kerning.after(text); line.spaces = kerning.spaces(text); }
+  // How well the start is known: what the neighbour's letters leave open (an edge from one letter is good to an
+  // eighth of a pixel), and the error of the row's space where it was measured from its gaps. Two hundredths more
+  // for the font's own rounding. On a page Word printed every letter is moved to the printer's grid besides, and no
+  // even layout lays them all (hvLoosePens): there the text and each of its words may stand GRID further off.
+  const page = hvPageRule(box.page), ruled = !!page.rule(hvMono(hvLine(span).glyphs)), grid = !ruled && page.loosePens().loose ? HV_GRID : 0;
+  const known = side => { const s = ri?.[side]; return (s?.penSlack ?? s?.slack ?? 0.125) / sx + (s?.spaceErr ?? 0) / sx * Math.max(1, s?.spaces ?? 1) + 0.02 + grid; };
+  const spaceErr = Math.max(ri?.left?.spaceErr ?? 0, ri?.right?.spaceErr ?? 0) / sx, inner = (text.match(/ /g) || []).length;
+  line.tolLeft = known('left'); line.tolRight = known('right') + inner * spaceErr; line.spaceTol = spaceErr + 0.02 + grid;
+  // At an exact width on a page laid by a rule, the text stands where its neighbours put it and nowhere else.
+  line.placed = ruled && !!ri?.exact && ri.x === box.x && ri.w === box.w && penLeft != null && penRight != null;
   const v = OCRHypothesis.testHypothesis(info.page, info.det, set, line, boxObj, text,
     { quant: span.ocr.quant ? pvQuant(info) : null, explained });
   hypothesisView.reasons.delete(box.id);
@@ -561,7 +573,7 @@ async function hvHole(box, nb, set, law, sx) {
   if (b.lineId == null || b.ocr.at == null || (a && (a.lineId !== b.lineId || a.ocr.at == null))) return null;
   const line = hvLine(b), unit = w => { const e0 = w.span.ocr.entries[0]; return e0.pen ? (w.span.x + w.span.baseCharPositions[0].x) / e0.pen : 1; };
   const wl = a ? hvWordGlyphs(line, a, nb.left.x0, nb.left.x1, unit(nb.left)) : null, wr = hvWordGlyphs(line, b, nb.right.x0, nb.right.x1, unit(nb.right));
-  if ((a && !wl) || !wr) return null;
+  if ((a && !wl?.[2]) || !wr) return null;
   const sl = wl ? line.stretch(wl[0]) : null, sr = line.stretch(wr[0]);
   if (sl && sl[0] === sr[0]) return null;
   const left = sl ? line.glyphs.slice(sl[0], wl[1] + 1) : [], right = line.glyphs.slice(wr[0], sr[1]);
@@ -812,6 +824,7 @@ function hvPageRule(pageNum) {
 // many come back within ⅛ px and within ¼ px under the way of advancing that
 // brings most of them back to the lattice (a word alone: rounded or not,
 // kerned or not — a kerned page is not "loose" for being kerned); the verdict.
+const HV_GRID = 0.15;      // px: how far a printer's grid moves a letter: all stand within a quarter of their layout (wide), and an eighth of that is the pen's own rounding
 const HV_LOOSE = { letters: 6, words: 20, tight: 0.95, wide: 0.95, rules: ['words', 'plain', 'kerned', 'exact'] };
 function hvLoosePens(read, faceOf) {
   const PR = OCRProducerRule, seen = new Set(), tally = Object.fromEntries(HV_LOOSE.rules.map(r => [r, { tight: 0, wide: 0 }]));
@@ -924,13 +937,15 @@ function hvNearLine(box) {
 }
 
 // the glyphs of the word a refiner found at x0…x1 of a span (viewBox px):
-// [from, to] in its line's glyphs, or null
+// [from, to, whole] in its line's glyphs, or null. Not whole: the word goes on
+// with a letter in doubt, which is not among them (hvLine)
 function hvWordGlyphs(line, span, x0, x1, sx) {
   const g = line.glyphs, from = g.findIndex(e => e.span === span && Math.abs(e.pen * sx - x0) < 0.01);
   if (from < 0) return null;
   let to = from;
   while (g[to + 1] && g[to + 1].span === span && g[to + 1].i === g[to].i + OCRProducerRule.txLen(g[to].ch) && g[to + 1].pen * sx < x1) to++;
-  return [from, to];
+  const next = g[to].i + OCRProducerRule.txLen(g[to].ch) - (span.lineId != null && span.ocr.at != null ? span.ocr.at : 0);
+  return [from, to, !span.ocr.entries.some(e => e.i === next && e.pen * sx < x1)];
 }
 
 // ── The anchor seam: window.ocrWordPens(span, x0, x1) ──────────────────
@@ -982,6 +997,7 @@ function ocrWordPens(span, x0, x1, { alone = false } = {}) {
       break search;
     }
   }
+  if (!at[2]) { end = x1 / sx; slack = Math.max(slack, 0.125); }      // its end is its last letter's, as read
   return { x0: start * sx, x1: end * sx, slack: slack * sx, set: word[0].run };
 }
 window.ocrWordPens = ocrWordPens;

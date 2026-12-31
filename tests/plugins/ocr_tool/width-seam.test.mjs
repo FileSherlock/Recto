@@ -184,6 +184,27 @@ test('no pixel verdict beside a line in another ink; the widths are measured as 
   assert.deepEqual(await run(['5,99,188']), none, 'a pen near it is another one');
 });
 
+test('the pixel test is told how well the start of a text is known: closely, and less so on a page a printer\'s grid moved', { skip }, async () => {
+  const texts = ['another statement reached', 'several persons wanted answers', 'neither letter arrived monday', 'certain numbers changed places', 'mothers fathers sisters brothers', 'hundred thousand million dollars', 'printed written spoken signed', 'western eastern northern southern'];
+  const told = async (grid, info, text = 'Ann Lee') => {
+    const rows = texts.map((t, i) => { const l = laid(t, 100.2); if (grid) l.ocr.entries.forEach((e, k) => { if (k % 2) e.pen = R.snapX(e.pen + 0.17); }); return Object.assign(l, { id: `t${i}` }); });
+    const spans = [line('memo', { start: 100 }), line('memo', { start: 200 })]; spans.forEach((s, k) => { s.id = `s${k}`; Object.assign(s.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); });
+    const ctx = page({ laws: { reg16: law(false) }, boxes: [...rows, ...spans] }); let asked = null;
+    Object.assign(ctx, { ocrToolState: { sets: [] }, pvEnsureSets: async () => {}, pvSetsForBox: () => ({ primary: SETS.reg16, byName: new Map(Object.entries(SETS)) }), pvFaceOfSet: () => ({}), pvSpaceAdv: () => 4,
+      pvPageInfo: () => ({ page: { w: 816, h: 1056 }, det: { objects: [{ type: 'box', x0: 136, y0: 36, x1: 196, y1: 54 }] } }), OCRHypothesis: { testHypothesis: (...a) => { asked = a[3]; return { verdict: 'consistent' }; } },
+      OCRRender: { ...R, advanceOf: (set, ch) => (ch === 'i' ? 4 : 12), renderLine: () => ({ glyphs: 0 }), pageMetrics: () => ({}), layoutLine: (set, t) => ({ missing: [], advanceW: t.length * 8 }) } });
+    const word = (span, x0) => ({ text: 'memo', x0, x1: x0 + 32, span }); ctx.RedactionRefiner = { ...ctx.RedactionRefiner, neighboursFor: () => ({ source: 'ocr', left: word(spans[0], 100), right: word(spans[1], 200), spans }) };
+    await ctx.ocrTestHypothesis({ id: 'r', type: 'redaction', page: 1, x: 136, y: 36, w: 60, h: 18, bold: false, italic: false, refineInfo: info }, text); return asked;
+  };
+  const side = (penSlack, spaceErr, spaces = 1) => ({ kind: 'word', edge: 136, inkEdge: 132, space: 4, spaces, penSlack, spaceErr }), info = (l, r) => ({ source: 'ocr', x: 136, w: 60, exact: true, left: l, right: { ...r, edge: 196, inkEdge: 200 } });
+  const known = await told(false, info(side(0.03, 0), side(0.02, 0))); near(known.tolLeft, 0.05); near(known.tolRight, 0.04); near(known.spaceTol, 0.02); assert.equal(known.spaces.length, 1);
+  assert.equal(known.placed, true, 'the page has a rule and the width is exact: nowhere else'); assert.equal((await told(false, { ...info(side(0.03, 0), side(0.02, 0)), exact: false })).placed, false);
+  // a neighbour read from one letter, a space measured from its row: two of them on the left, and one more inside the text on the way from the right
+  const less = await told(false, info(side(undefined, 0.06, 2), side(0.02, 0.06))); near(less.tolLeft, 0.125 + 0.12 + 0.02); near(less.tolRight, 0.02 + 0.06 + 0.02 + 0.06); near(less.spaceTol, 0.08);
+  const printed = await told(true, info(side(0.03, 0), side(0.02, 0))); near(printed.tolLeft, 0.2); near(printed.tolRight, 0.19); near(printed.spaceTol, 0.17); assert.equal(printed.placed, false, 'no rule lays it');
+  near((await told(false, null)).tolLeft, 0.145, 1e-9);
+});
+
 test('words in two faces beside the bar: each text is measured in both, the nearer counts, and no pixel verdict is given', { skip }, async () => {
   const spans = [line('memo', { start: 100, font: 'bold16' }), line('memo', { start: 200 })];
   spans.forEach((s, k) => { s.id = `s${k}`; Object.assign(s.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); });
@@ -327,6 +348,17 @@ test('a letter that is not proven ends a stretch and lends no pen, no pair and n
   // its first letter in doubt, the word's start is not known at all
   box.ocr.entries.at(-1).unproven = false; box.ocr.entries[0].unproven = true;
   assert.equal(ctx.ocrWordPens(box, 100, 132), null);
+});
+
+test('a doubtful letter in the middle of a word does not end it', { skip }, () => {
+  // The letters before it place the word's start. Its end is where its last letter was read, good to an eighth
+  const box = line('paper', { start: 100 }), ctx = page({ laws: { reg16: law(false) }, boxes: [box] }), end = box.ocr.entries.at(-1).pen + box.ocr.entries.at(-1).adv, whole = ctx.ocrWordPens(box, 100, end);
+  near(whole.x1, end, 0.13);
+  const doubt = line('paper', { start: 100 }); doubt.ocr.entries[2].unproven = true; const got = page({ laws: { reg16: law(false) }, boxes: [doubt] }).ocrWordPens(doubt, 100, end);
+  near(got.x0, whole.x0, 0.13); near(got.x1, end, 0.13); near(got.slack, 0.125, 1e-6);
+  // so left of a bar it is no part of a line that is laid again up to the bar (hvHole)
+  const whole3 = (b) => { const c = page({ laws: { reg16: law(false) }, boxes: [b] }); return [...c.hvWordGlyphs(c.hvLine(b), b, 100, end, 1)]; };
+  assert.deepEqual(whole3(box), [0, 4, true]); assert.deepEqual(whole3(doubt), [0, 1, false]);
 });
 
 test('the page says its rule, and the "<" before a bar is placed by label and value together', { skip }, () => {

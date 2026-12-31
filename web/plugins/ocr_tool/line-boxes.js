@@ -11,6 +11,12 @@
   const UNCLEAN_COLOR = 'rgba(230, 124, 0, 0.85)';   // non-byte-clean lines
   const UNREAD_COLOR = 'rgba(217, 48, 37, 0.85)';    // □ marker boxes
   const txLen = ch => (ch === 'ﬁ' || ch === 'ﬂ') ? 2 : 1;   // ligatures transcribe as 2 chars
+  // Points per page px, by the core's measure (geometry.js): 0.75 on every page of
+  // a PDF. An image counts as 8.5 inches wide however many px it has, and whoever
+  // draws or measures a box takes its sizePt back to px by that same number. With
+  // 0.75 there the text was drawn too large or too small, and so was every space:
+  // of 85 bars on an image 1000 px wide the right name fitted 17, on a PDF page 58.
+  const ptPerPx = () => (typeof root.GEO?.docPxPerPt === 'function' ? 1 / root.GEO.docPxPerPt() : 0.75);
 
   // Set name ('timesbdlin16', 'nimbus791', union 'a+b') -> the face it was
   // rendered from, from the generated engine/set-fonts.js (glyph-registry
@@ -157,7 +163,7 @@
         for (let s = 0; s < n; s++) chars.push({ c: ' ', x: gapStart + s * w - x0, w });
         spaceStart = null;
       }
-      const doubt = e.unproven ? { unproven: true } : null;   // read, but no evidence (ocr-result.js)
+      const doubt = e.unproven ? { unproven: true, ...(e.stands ? { stands: true } : {}) } : null;   // read, but no evidence (ocr-result.js)
       const two = L.text.slice(ti, ti + 2);
       const isLig = (e.ch === 'ﬁ' && two === 'fi') || (e.ch === 'ﬂ' && two === 'fl');
       if (isLig) {
@@ -338,7 +344,7 @@
           lineId: `ocr_p${pageNum}_l${n}`,      // segments share the line — redactions connect to it
           x: x0 * sx, y, w: (last.pen + last.adv - x0) * sx, h,
           fontFamily: family, bold, italic,
-          sizePt: sizeOf(L, drawn) * 0.75 * sx,
+          sizePt: sizeOf(L, drawn) * ptPerPx() * sx,
           baseCharPositions: chars,
           // the page's ink (black: none) — an uncertified line keeps the
           // reader's orange instead: its letters are not proven
@@ -485,8 +491,7 @@
   // boxes (OCR lines; a redaction box on a line counts toward its extent —
   // a bar opening a line is not an indent). opts: { page, w } (w: the page
   // width in px, for a centred line on a page with no full line). Geometry in
-  // viewBox px (96 dpi: × 0.75 is points), baselines where the renderer puts
-  // them.
+  // viewBox px (ptPerPx to points), baselines where the renderer puts them.
   //
   // A line joins the paragraph above when it is set in the same size, at the
   // paragraph's leading (the first gap: under three ems), and the line above
@@ -502,10 +507,10 @@
   // paragraphs of one size (baselines sit on whole pixels: one gap of 13.8 pt
   // reads 13.5 or 14.25); a one-line paragraph takes its size's, else Word's
   // single spacing for these faces (1.15 × size).
-  const PX_PT = 0.75;
   const BULLET = /^[•◦▪‣·*–-]$/u;
   const NUMBER = /^\(?(\d{1,3}|[a-z]|[ivxlc]{1,5})[.)]$/i;
   function paragraphs(boxes, opts = {}) {
+    const PX_PT = ptPerPx();
     const mid = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
     const byId = new Map();
     for (const b of boxes || []) {
