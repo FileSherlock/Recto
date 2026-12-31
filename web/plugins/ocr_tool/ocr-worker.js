@@ -15,6 +15,17 @@
 // the lookup — many times slower, but it reads. It says so in the console:
 // otherwise a broken library would show as slowness only.
 //
+// THE SECOND LOOK AT THE BARS (atBars). The reader takes one letter at a time.
+// A letter a bar cuts stays open, or is read from very little, and a bar over
+// the first letters of a line can hide the whole line from it. engine/cuts.js
+// asks again at the bars the app keeps (box-rules.js). Into the lines go open
+// signs the bar had kept from being read (a comma that touches it), lines the
+// reader had missed, and a mark on letters whose open pixels do not settle them.
+// Letters of the hidden text go beside the line (`cut`) with their marks, never
+// into its text. There they would pass for visible letters next to the bar, and
+// the matcher's pixel test would take their ink for explained: twice as many
+// wrong names were left (recto-eval, 2026-12-31).
+//
 // Why a Worker: the engine is synchronous JavaScript that yields to the event
 // loop only now and then, and a page in a face the sets do not carry takes
 // tens of seconds in the ladder, during which zooming and page changes froze.
@@ -78,6 +89,20 @@ globalThis.OCRReading = (() => {
     return sets;
   }
 
+  // Not after the ladder: its lines do not say how each of them was read. If anything
+  // goes wrong here, the first read stands.
+  function atBars(page, res) {
+    try {
+      const only = OCRBoxRules.filter(page, res.lines, res.objects).kept.filter(o => o.type === 'box');
+      const lines = only.length ? OCRCuts.readCuts(page, res.lines, res.objects, { only, apart: true }).lines : res.lines;
+      if (lines.every((L, i) => L === res.lines[i])) return res;
+      return BlindOCR.shape(lines.map(L => ({ ...L })), res.objects, L => L.font);        // text, entries and spaces anew
+    } catch (e) {
+      console.warn('OCR: no second look at the bars of this page —', e);
+      return res;
+    }
+  }
+
   /**
    * readPage(page, from, opts) → { res (slim), pass, reader: 'lookup' | 'ladder', noLibrary: true where that is why }
    * page: what BlindOCR.whitenColored made. from: { libraryUrl, setUrls }.
@@ -93,7 +118,8 @@ globalThis.OCRReading = (() => {
 
     const lib = await openLibrary(from.libraryUrl);
     if (lib) try {
-      return done(await OCRReadLookup.readPageAuto(page, lib, { progress: say, carry: own('lookup') }), 'lookup');
+      const { res, pass } = await OCRReadLookup.readPageAuto(page, lib, { progress: say, carry: own('lookup') });
+      return done({ res: atBars(page, res), pass }, 'lookup');
     } catch (e) {
       if (stop) throw stop;
       // one page the lookup trips over must not end the read of a document

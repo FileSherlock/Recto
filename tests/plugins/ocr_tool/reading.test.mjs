@@ -30,6 +30,7 @@ function reader({ worker = true, file = GZ, over = {} } = {}) {
     console: { warn: (...a) => seen.warned.push(a.join(' ')) }, DecompressionStream, Response, setTimeout,
     fetch: async (url, o) => { seen.fetched.push([url, o.cache]); return new Response(file); },
     OCRLibrary: { open: async bytes => { seen.opened.push(Buffer.from(bytes).toString()); return library; } },
+    OCRBoxRules: { filter: (page, lines, objects) => ({ kept: objects, dropped: [] }) }, OCRCuts: { readCuts: (page, lines) => ({ lines }) },
     OCRReadLookup: { readPageAuto: async (page, lib, opts) => { seen.lookup.push({ page, lib, opts }); return { res: READ, pass: { tol: 0, quant: true, union: true, lookup: true }, report: {} }; } },
     BlindOCR: {
       loadSets: async urls => { seen.loadSets.push(urls); return ['every set of glyphs.bin']; },
@@ -211,7 +212,7 @@ test('one page, both ways: the lookup and, with a broken library, the ladder rea
       for (let i = 0; i < g.inkB.length; i++) gray[(y + g.dy + g.inkR[i]) * w + x + g.dx + g.inkC[i]] = g.inkB[i];
       x += Math.ceil(g.adv) + 1;
     } });
-  const real = { OCRLibrary: engine('library.js'), OCRReadLookup: engine('readlookup.js') };
+  const real = { OCRLibrary: engine('library.js'), OCRReadLookup: engine('readlookup.js'), OCRCuts: engine('cuts.js') };
   const files = { [LIBRARY]: fs.readFileSync(FILE), [SETS[0]]: fs.readFileSync(BIN) }, broken = files[LIBRARY].subarray(0, 1e6);
   for (const [by, serve] of [['lookup', files], ['ladder', { ...files, [LIBRARY]: broken }]]) {
     // (blindocr.js fetches for itself, from this realm)
@@ -228,6 +229,73 @@ test('one page, both ways: the lookup and, with a broken library, the ladder rea
       if (by === 'lookup') assert.ok(lines.every(L => L.tol === 0 && L.quant === false), 'every line says how it was read');
     } finally { globalThis.fetch = was; }
   }
+});
+
+// ── the second look at the bars ───────────────────────────────
+test('the bars the app keeps get a second look, and what it names goes beside the line', { skip }, async () => {
+  const bar = { type: 'box', x0: 10, x1: 60, y0: 8, y1: 24 }, plate = { type: 'box', x0: 0, x1: 90, y0: 200, y1: 260 }, rule = { type: 'rule', x0: 0, x1: 90, y0: 30, y1: 32 }, asked = [];
+  const first = { lines: [line, { ...line, text: 'cd' }], objects: [bar, plate, rule] }, over = {
+    OCRReadLookup: { readPageAuto: async () => ({ res: first, pass: { tol: 0 } }) },
+    OCRBoxRules: { filter: (page, lines, objects) => ({ kept: objects.filter(o => o !== plate), dropped: [plate] }) },
+    OCRCuts: { readCuts: (page, lines, objects, opts) => { asked.push(opts); return { lines: [{ ...lines[0], cut: [{ ch: 'g', pen: 30, adv: 8, unproven: true, also: 'q', visible: 9 }] }, lines[1]] }; } },
+  };
+  const { ctx, read } = reader({ over });
+  ctx.BlindOCR.shape = (lines, objects) => ({ lines: lines.map(L => { L.text = `${L.text} anew`; return L; }), objects });
+  const [m] = await read();
+  assert.deepEqual([...asked[0].only], [bar], 'no rule, and no dark region that is no redaction');
+  assert.equal(asked[0].apart, true);
+  assert.deepEqual([...m.res.lines].map(L => L.text), ['ab anew', 'cd anew'], 'text and spaces are made from the lines as they are now');
+  assert.deepEqual(JSON.parse(JSON.stringify(m.res.lines[0].cut)), [{ ch: 'g', pen: 30, adv: 8, unproven: true, also: 'q' }]);
+  assert.equal('cut' in m.res.lines[1], false);
+  assert.equal(first.lines[1].text, 'cd', 'the first read is left as it was');
+});
+
+test('a second look that changes nothing, fails or has no bar to look at leaves the first read; the ladder gets none', { skip }, async () => {
+  const boxed = { lines: [line], objects: [{ type: 'box', x0: 0, x1: 9, y0: 0, y1: 9 }] }, by = res => ({ readPageAuto: async () => ({ res, pass: { tol: 0 } }) });
+  for (const [what, res, readCuts, warned] of [
+    ['nothing new', boxed, (page, lines) => ({ lines }), 0],
+    ['it fails', boxed, () => { throw new Error('a bar of no shape'); }, 1],
+    ['no bar', READ, () => assert.fail('asked without a bar'), 0],
+  ]) {
+    const { ctx, seen, read } = reader({ over: { OCRReadLookup: by(res), OCRCuts: { readCuts } } });
+    ctx.BlindOCR.shape = () => assert.fail(what);
+    const [m] = await read();
+    assert.deepEqual([m.type, m.reader, m.res.lines[0].text], ['result', 'lookup', 'ab'], what);
+    assert.equal(seen.warned.length, warned, what);
+  }
+  const { ctx, seen, read } = reader({ file: GZ.subarray(0, 15), over: { OCRCuts: { readCuts: () => assert.fail('after the ladder') } } });
+  ctx.BlindOCR.readPageAuto = async () => ({ res: boxed, pass: { tol: 2 } });
+  assert.equal((await read()).at(-1).reader, 'ladder');
+  assert.equal(seen.warned.length, 1, 'about the library alone');
+});
+
+// with the site's own glyphs, a page drawn here and a bar over the lower half of three words
+test('letters a bar cuts are named beside the line; the line says no more than what stands open', { skip: noFile }, async () => {
+  const Blind = engine('blindocr.js'), Engine = engine('ocr-engine.js'), w = 420, rows = ['The quick brown fox', 'jumps over a very lazy dog', 'and the five boxing wizards'], h = 40 + 30 * rows.length;
+  const glyphs = Blind.materializeSet(Blind.parseBundleDir(fs.readFileSync(BIN)), 'times16').byPhy.get(0), gray = new Float32Array(w * h).fill(255), truth = [];
+  rows.forEach((text, r) => { let x = 12; const y = 30 + 30 * r;
+    for (const ch of text) {
+      if (ch === ' ') { x += 4; continue; }
+      const g = glyphs.find(q => q.ch === ch && q.phx === 0);
+      for (let i = 0; i < g.inkB.length; i++) gray[(y + g.dy + g.inkR[i]) * w + x + g.dx + g.inkC[i]] = g.inkB[i];
+      truth.push({ ch, pen: x, y });
+      x += Math.ceil(g.adv) + 1;
+    } });
+  const own = truth.filter(t => t.y === 60), from = own[9].pen - 1, to = own[17].pen - 2, under = own.filter(t => t.pen >= from && t.pen < to);
+  for (let y = 53; y < 65; y++) gray.fill(0, y * w + from, y * w + to);
+  const rules = vm.createContext({ OCREngine: Engine });
+  vm.runInContext(source('box-rules.js'), rules);
+  const files = { [LIBRARY]: fs.readFileSync(FILE), [SETS[0]]: fs.readFileSync(BIN) };
+  const { read, seen } = reader({ over: { OCRLibrary: engine('library.js'), OCRReadLookup: engine('readlookup.js'), OCRCuts: engine('cuts.js'), OCRBoxRules: rules.OCRBoxRules, BlindOCR: Blind, fetch: async url => new Response(files[url]) } });
+  const m = (await read({ w, h, gray })).at(-1);
+  assert.deepEqual([m.type, m.reader, seen.warned.length], ['result', 'lookup', 0], m.message);
+  const L = [...m.res.lines].find(l => l.baseline === 60), cut = [...L.cut], entries = [...L.entries].filter(e => e.ch !== '□');
+  assert.ok(cut.length >= 4, `${cut.length} letters named`);
+  for (const g of cut) assert.ok(under.some(t => t.ch === g.ch && Math.abs(t.pen - g.pen) <= 1), `${g.ch} at ${g.pen} was not there`);
+  const outside = entries.filter(e => !under.some(t => Math.abs(t.pen - e.pen) <= 1));
+  assert.equal(outside.map(e => e.ch).join(''), own.filter(t => !under.includes(t)).map(t => t.ch).join(''), 'the open letters, all of them');
+  assert.ok(entries.every(e => !cut.some(g => Math.abs(g.pen - e.pen) < 1)), 'no letter is in both');
+  assert.deepEqual([...m.res.lines].filter(l => l.baseline !== 60).map(l => l.clean), [true, true]);
 });
 
 // ── the adapter ───────────────────────────────────────────────
@@ -258,7 +326,7 @@ test('a tolerant page before an exact one is not called byte-clean: a replayed a
   ctx.ocrStoreCache = (hash, payload) => { ctx.stored = payload; };
   await run('ocrRun(true)');
   assert.equal(status.textContent, '2 lines, 1 byte-clean, 1 within ±2 · times16 · palette producer');
-  assert.equal(ctx.stored.version, 6);
+  assert.equal(ctx.stored.version, 7);
   assert.deepEqual([...ctx.stored.pages].map(p => p.res.lines[0].tol), [2, 0]);
 });
 
@@ -271,6 +339,15 @@ test('a read made without the library is shown and not stored: the lookup may re
   assert.equal(await stores(false), 1, 'a page the lookup only tripped over');
   ctx.DecompressionStream = undefined;
   assert.equal(await stores(true), 1, 'a browser that cannot unpack it would read the same again');
+});
+
+test('letters named at a bar are in no box; the page keeps them to look at', { skip }, () => {
+  const { ctx } = adapter(), p = page(1, 0).res;
+  p.lines[0] = { ...p.lines[0], cut: [{ ch: 'g', pen: 40, adv: 8, unproven: true }] };
+  ctx.ocrAddBoxes(1, { naturalWidth: 816, naturalHeight: 1056 }, p, { tol: 0 });
+  assert.deepEqual(ctx.utbState.boxes.map(b => b.text), ['ab']);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.OCRTool.cutLetters(1))), [{ y: 20, ch: 'g', pen: 40, adv: 8, unproven: true }]);
+  assert.equal(ctx.OCRTool.cutLetters(2).length, 0);
 });
 
 test('the reader\'s own file did not load: the status says so', { skip }, async () => {
@@ -316,7 +393,7 @@ test('the worker gets its scripts from the page, in the page\'s order', { skip }
   const { ctx, run } = adapter();
   ctx.document.querySelectorAll = () => tags;
   const got = [...ctx.ocrWorkerScripts()];
-  assert.equal(got.length, 7);
+  assert.equal(got.length, 10);
   assert.deepEqual(got.map(u => u?.match(/ocr_tool\/([^?]+)/)[1]), [...run('OCR_WORKER_FILES')]);
   assert.deepEqual(got, tags.map(t => t.src).filter(src => got.includes(src)), 'the order they are loaded in on the page');
 });

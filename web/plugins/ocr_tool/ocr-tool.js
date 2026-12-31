@@ -31,7 +31,7 @@ const OCR_WORKER_URL = assetURL('plugins/ocr_tool/ocr-worker.js');
 const OCR_CACHE_DIR = 'plugins/ocr_tool/cache/';       // shipped caches: <document sha256>.json
 const OCR_CACHE_DB = 'recto-ocr-cache';                // IndexedDB: this browser's own reads
 const OCR_CACHE_KEEP = 8;                              // documents kept there, most recent first
-const OCR_CACHE_VERSION = 6;   // bump when the slim payload shape changes (2: spaceAdv + entry src; 3: only black boxes are kept; 4: rules kept, entry ink; 5: a line's moved pixels, unproven entries; 6: each line's own tolerance, palette, inks and set sizes, moved as one flat list)
+const OCR_CACHE_VERSION = 7;   // bump when the slim payload shape changes (2: spaceAdv + entry src; 3: only black boxes are kept; 4: rules kept, entry ink; 5: a line's moved pixels, unproven entries; 6: each line's own tolerance, palette, inks and set sizes, moved as one flat list; 7: letters named at a bar beside their line, and why a letter is in doubt)
 const OCR_READ_STAMP = ocrReadStamp(window.RECTO_ASSETS);  // the engine, bundle and worker a read made now is read with (ocr-result.js)
 
 function setOcrStatus(msg) {
@@ -77,7 +77,7 @@ async function ocrLoadSets() {
 
 // the engine scripts exactly as this page loaded them (the build's content-hashed
 // urls), so the worker runs the synced bytes and never a stale copy
-const OCR_WORKER_FILES = ['engine/core.js', 'engine/ocr-engine.js', 'engine/blindocr.js', 'engine/lookup.js', 'engine/library.js', 'engine/readlookup.js', 'ocr-result.js'];
+const OCR_WORKER_FILES = ['engine/core.js', 'engine/ocr-engine.js', 'engine/blindocr.js', 'engine/lookup.js', 'engine/library.js', 'engine/readlookup.js', 'engine/cut-proof.js', 'engine/cuts.js', 'ocr-result.js', 'box-rules.js'];
 function ocrWorkerScripts() {
   const onPage = [...document.querySelectorAll('script[src]')].map(el => el.src);
   return OCR_WORKER_FILES.map(f => onPage.find(src => src.split('?')[0].endsWith(`/ocr_tool/${f}`)));
@@ -207,6 +207,7 @@ function ocrClearPage(pageNum) {
 // (Letter beside Legal) took the shown page's, and its boxes landed scaled.
 function ocrAddBoxes(pageNum, img, res, pass, size = null) {
   window.ocrMovedPixels?.(pageNum, (res.lines || []).flatMap(L => L.moved || []));   // pixel-view.js
+  ocrCutLetters.set(`${state.docHash}|${pageNum}`, (res.lines || []).flatMap(L => (L.cut || []).map(g => ({ y: L.baseline, ...g }))));
   const sx = (size?.width || state.pageWidth || img.naturalWidth) / img.naturalWidth;
   const sy = (size?.height || state.pageHeight || img.naturalHeight) / img.naturalHeight;
   const { boxes, tally } = OCRLineBoxes.pageBoxes(pageNum, res, pass, { sx, sy });
@@ -493,6 +494,10 @@ function ocrReadSummary(tallies, { fonts, palette, dropped = 0 }) {
 // OCRTool.dropped(page) → [{ x0, y0, x1, y1, black, onLine, gap, hPitch, why }]
 // (raster px; black = the interior's black fraction; why = what failed).
 const ocrDropped = new Map();
+// Letters of the hidden text named at the bars (ocr-worker.js atBars), per page:
+// OCRTool.cutLetters(page) → [{ y, ch, pen, adv, unproven?, accent?, also? }], raster
+// px, y the baseline. To look at only: no box has them and nothing is measured from them.
+const ocrCutLetters = new Map();
 function ocrKeepRedactionBoxes(page, pageNum, res) {
   if (!res?.objects?.length || typeof OCRBoxRules === 'undefined') return 0;
   const { kept, dropped } = OCRBoxRules.filter(page, res.lines || [], res.objects);
@@ -804,6 +809,7 @@ PDFHooks.on('document:opening', () => {
   ocrShowBothLayers();
   ocrProducer.clear();
   ocrDropped.clear();
+  ocrCutLetters.clear();
 });
 
 // New document: boxes were already reset by the core; drop page-derived state,
@@ -832,4 +838,5 @@ async function ocrOffer() {
 
 // Programmatic entry point (used by the headless smoke test).
 window.OCRTool = { run: ocrRun, autoRead: ocrAutoRead, chooseLayer: ocrChooseLayer, cancel: ocrCancel, state: ocrToolState,
-  dropped: pageNum => ocrDropped.get(`${state.docHash}|${pageNum}`) || [] };
+  dropped: pageNum => ocrDropped.get(`${state.docHash}|${pageNum}`) || [],
+  cutLetters: pageNum => ocrCutLetters.get(`${state.docHash}|${pageNum}`) || [] };

@@ -4645,7 +4645,7 @@
 
   const api = { unionSets, quantMap, rgbQuantMap, detectObjects, barShapes, findBands, anchorGroups, boxBetween,
     CHAIN_PROBES, scanLine, probeBaseline, spaceCalib, readPage, colourInk, snapConverted, pagePalette, producerPalette, missingPictures, MISSING_PICTURE,
-    wipedRows, withWiped, crossed, account, withAccount, otherInks, penByte };
+    wipedRows, withWiped, crossed, account, withAccount, otherInks, penByte, acceptor, edgeKs };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OCREngine = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -70,7 +70,8 @@ indicates palette use and `union` indicates combined sets.
 | Incomplete | Orange indicates uncertain text. `□` marks unread clusters. Check `residual` even without squares. An unread band can appear as a red marker without a baseline. |
 | `frags` | Ink beside a bar with no identified letter. The line may pass. Select the box to locate it. A `fragOnly` row creates no text box. |
 | `tips` | Exposed columns fit several letters. The refiner needs their positions even though no letter was transcribed. |
-| `unproven` | Fewer than three visible pixels fit one available glyph. Another font could fit too. The entry and `baseCharPositions` retain the warning. |
+| `unproven` | Too little of a letter at a bar shows to say that it is this one. The entry and `baseCharPositions` retain the warning. On an entry `accent` says that only a hidden accent is in doubt and `also` lists letters that fit there too. |
+| `cut` | Letters of the hidden text, named by what a bar leaves of them. They are in no text box and nothing is measured from them. `OCRTool.cutLetters(page)` lists them with the same marks. |
 
 Exclude unproven letters from kerning, layout learning, face selection
 and width anchors. `hvLine` ends a stretch there. `widthUnproven`
@@ -131,9 +132,9 @@ the public cache, which contains recognized text.
 
 Save only completed whole reads. Skip cancellations and failed-library
 fallbacks. `ocr-result.js` defines `{version,readWith,pages}`.
-Require a pages array, `OCR_CACHE_VERSION` (6) and
-`ocrReadStamp(window.RECTO_ASSETS)` matching `engine/*`, `glyphs/*`
-and `ocr-worker.js`. Change the version for format changes. Omit empty
+Require a pages array, `OCR_CACHE_VERSION` (7) and
+`ocrReadStamp(window.RECTO_ASSETS)` matching `engine/*`, `glyphs/*`,
+`ocr-worker.js` and `box-rules.js`. Change the version for format changes. Omit empty
 optional fields. Keep per-line settings, `set.sizes`, ink, fragments,
 `tips` and `moved`. The latter stores repeating groups of `x, y, low, high`.
 
@@ -290,6 +291,31 @@ caching because the engine's height test alone admits rules and logos.
 4. Keep original `box.ink={x0,x1}` separate from editable position.
    If available, `utbConnectRedactionsToLines` connects to text and
    uses the line's face, falling back to embedded typography if the bar has no line.
+
+### Take a second look at the bars
+
+The reader takes one letter at a time. A letter that a bar cuts stays
+open or is read from very little, and a bar over the first letters of
+a line can hide the whole line from it. After the lookup, `atBars` in
+`ocr-worker.js` asks `engine/cuts.js` again at the bars the rules above
+keep. The rules therefore also run in the worker.
+
+- Mark a letter `unproven` if its open pixels do not settle it.
+- Add open signs and letters the bar had kept from being read, such
+  as a comma that touches it, and lines the reader had missed. A line
+  found this way is never `clean`.
+- Keep the letters of the hidden text out of the line, in `cut`.
+  Between two of them nobody knows what stands. The refiner would take
+  one for the word beside the bar. The pixel test counts every read
+  letter as explained ink, so that ink would no longer speak against a
+  wrong name. In a trial on 407 painted bars the wrong names left
+  after both tests went from 1.9 to 3.6% with these letters in the text.
+
+Pages without a bar are not touched. The full ladder gets no second
+look because its lines do not say how each was read. If this step
+fails, the first read stands and the console says so. tol0's
+`docs/CUT-LETTERS.md` says how well cut letters are read and where
+that ends.
 
 ## Layout and width measurements
 

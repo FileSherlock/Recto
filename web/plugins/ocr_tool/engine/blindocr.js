@@ -213,6 +213,7 @@
     // ligatures means text offsets need not equal glyph indices.
     const entries = L.glyphs.map(g => ({ ch: g.ch, pen: g.pen, adv: g.adv, score: 1,
       ...(g.clip != null ? { clip: g.clip, visible: g.visible, unproven: g.unproven } : g.unproven ? { unproven: true } : {}),
+      ...(g.accent ? { accent: true } : {}), ...(g.also ? { also: g.also } : {}),      // why it is in doubt (cuts.js)
       ...(g.ink ? { ink: g.ink } : {}) }));
     for (const col of L.fails) entries.push({ ch: '□', pen: col, adv: 8, score: 0 });
     entries.sort((a, b) => a.pen - b.pen);

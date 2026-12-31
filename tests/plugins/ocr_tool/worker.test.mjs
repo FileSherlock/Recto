@@ -71,6 +71,19 @@ test('a stored read keeps what a later look needs: moved pixels, and letters tha
   assert.equal('moved' in slim({ lines: [{ ...line, moved: undefined }], objects: [] }).lines[0], false);
 });
 
+test('a stored read keeps the letters named at a bar beside the line, and why a letter is in doubt', { skip }, () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(DIR, 'ocr-result.js'), 'utf8'), ctx);
+  const slim = r => JSON.parse(JSON.stringify(ctx.ocrSlimResult(r)));
+  const line = { text: 'e', font: 'times16', baseline: 20, clean: true, set: { sizePx: 16 }, entries: [{ i: 0, ch: 'e', pen: 10, adv: 7, unproven: true, accent: true, also: 'é', score: 1 }],
+    cut: [{ ch: 'g', pen: 30, adv: 8, unproven: true, also: 'q', under: true, clip: 20, visible: 6, shows: [30, 34] }, { ch: 'n', pen: 38, adv: 8, unproven: false, under: true }] };
+  const once = slim({ lines: [line, { ...line, cut: [] }], objects: [] });
+  assert.deepEqual(once.lines[0].cut, [{ ch: 'g', pen: 30, adv: 8, unproven: true, also: 'q' }, { ch: 'n', pen: 38, adv: 8 }]);
+  assert.deepEqual(once.lines[0].entries, [{ i: 0, pen: 10, adv: 7, ch: 'e', unproven: true, accent: true, also: 'é' }]);
+  assert.equal('cut' in once.lines[1], false);
+  assert.deepEqual(slim(once), once, 'a slim result slims to itself');
+});
+
 test('a stored read keeps the ink at a bar that no letter of the line is', { skip }, () => {
   const ctx = vm.createContext({});
   vm.runInContext(fs.readFileSync(path.join(DIR, 'ocr-result.js'), 'utf8'), ctx);

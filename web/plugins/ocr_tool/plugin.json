@@ -18,6 +18,8 @@
     "engine/lookup.js",
     "engine/library.js",
     "engine/readlookup.js",
+    "engine/cut-proof.js",
+    "engine/cuts.js",
     "engine/render.js",
     "engine/set-fonts.js",
     "engine/hypothesis.js",

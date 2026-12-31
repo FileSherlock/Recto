@@ -6,10 +6,22 @@ export const switches = ['ocr-toggle-text'];
 // short — after page 1, whose boxes the pixel view then judges (cut as soon as
 // it started, page 1 came or did not by timing: 62/62 one run, 0/0 the next).
 export async function settle(page, doc) {
+  listen(page);
   if (doc.num_pages <= 7) { await page.waitForFunction(() => OCRTool.state.autoDone && !OCRTool.state.running); return; }
   await page.waitForFunction(() => OCRTool.state.autoDone ||
     utbState.boxes.some(b => b.page === 1 && (b.type === 'ocr' || b.ocrSource)), { timeout: 180000 });
   await quiesce(page);
+}
+
+// The reader warns where it goes on without a part of itself: without the glyph library,
+// or without the second look at the bars. That is no console error, and the page looks
+// right with it, so it is asked for here. (Messages of its worker arrive the same way.)
+const warnings = new WeakMap();
+function listen(page) {
+  if (warnings.has(page)) return;
+  const said = [];
+  warnings.set(page, said);
+  page.on('console', m => { if (/^OCR:/.test(m.text()) && /^warn/.test(m.type())) said.push(m.text()); });
 }
 
 // A read stored by this browser is replayed only with the engine, bundle and
@@ -42,6 +54,10 @@ export async function exercise(page, doc, note) {
   // the full ladder reads only where glyphs/library.glz failed: the document looks the same and took ten times as long
   const by = await page.evaluate(() => OCRTool.state.readBy);
   if (by.ladder) throw new Error(`${by.ladder} page(s) read by the full ladder, not by the font lookup`);
+  const [warning] = warnings.get(page).splice(0);
+  if (warning) throw new Error(warning);
+  const named = await page.evaluate(() => Array.from({ length: state.numPages }, (_, i) => OCRTool.cutLetters(i + 1).length).reduce((a, b) => a + b, 0));
+  if (named) note.push(`${named} letters named at bars`);
   if (doc.num_pages <= 7) await storedReadStamp(page, note);
   await page.evaluate(() => document.getElementById('ocr-pixel-view').click());
   await page.waitForFunction(() => PixelView.state.on && !PixelView.state.loading);

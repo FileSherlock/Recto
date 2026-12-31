@@ -17,6 +17,10 @@ function setSizes(set) {
   return new Set(parts.map(p => p.sizePx)).size > 1 ? { sizes: Object.fromEntries(parts.map(p => [p.name, p.sizePx])) } : {};
 }
 
+// Why a letter at a bar is no evidence: too little of it shows (unproven), only an
+// accent on it may be hidden (accent), these letters fit there as well (also)
+const ocrDoubtOf = g => (g.unproven ? { unproven: true, ...(g.accent ? { accent: true } : {}), ...(g.also ? { also: g.also } : {}) } : {});
+
 // a line's pens besides black, 'r,g,b' each
 const otherInks = L => (L.inks || []).filter(c => c !== '0,0,0');
 
@@ -51,6 +55,10 @@ function ocrSlimResult(res) {
       // … and of it the letters of which too little shows to say which they are,
       // [from, to) each: the hidden text reaches out to there (the refiner)
       ...(L.tips?.length ? { tips: L.tips.map(t => Array.from(t)) } : {}),
+      // letters of the hidden text itself, named at a bar by what shows of them
+      // (ocr-worker.js atBars). They stand beside the line, not in its text, and
+      // nothing is measured from them
+      ...(L.cut?.length ? { cut: L.cut.map(g => ({ ch: g.ch, pen: g.pen, adv: g.adv, ...ocrDoubtOf(g) })) } : {}),
       boxes: (L.boxes || []).map(b => Array.from(b)),
       set: L.set ? { maxAsc: L.set.maxAsc, maxDesc: L.set.maxDesc, sizePx: L.set.sizePx, ...setSizes(L.set) } : null,
       // src: which set of a union pool drew the glyph. The engine records it on
@@ -63,12 +71,12 @@ function ocrSlimResult(res) {
       // ink: the glyph's colour, '#rrggbb' — from the reader for a letter in
       // another pen, else stamped on the main thread after a read
       // (line-boxes.js inkColours); black glyphs carry none
-      // unproven: a letter at a bar of which fewer than three pixels lie on the
-      // open page. It is read — nothing else in the pool fits — but it is no
-      // evidence, and nothing is measured from it
+      // unproven: a letter at a bar of which too little lies on the open page to
+      // say that it is this one. It is read, but it is no evidence, and nothing
+      // is measured from it
       entries: (L.entries || []).map(e => {
         const s = e.src ?? src.get(e.pen);
-        return { i: e.i, pen: e.pen, adv: e.adv, ch: e.ch, ...(s ? { src: s } : {}), ...(e.ink ? { ink: e.ink } : {}), ...(e.unproven ? { unproven: true } : {}) };
+        return { i: e.i, pen: e.pen, adv: e.adv, ch: e.ch, ...(s ? { src: s } : {}), ...(e.ink ? { ink: e.ink } : {}), ...ocrDoubtOf(e) };
       }),
     }; }),
     spaceAdv: res.spaceAdv ?? null,                    // page-calibrated space (the fallback for a line without its own)
@@ -86,9 +94,10 @@ function ocrSlimPass(pass) {
   return { tol: pass?.tol || 0, quant: !!pass?.quant, union: !!pass?.union, ...(pass?.lookup ? { lookup: true } : {}) };
 }
 
-// Reject stale reads when any engine, glyph or worker hash changes.
+// Reject stale reads when any engine, glyph or worker hash changes, or the
+// rules that say which bars get a second look.
 // The adapter can process a replay with ocrAddBoxes. Use OCR_CACHE_VERSION
 // separately to check the payload format.
-const OCR_READ_FILES = /^plugins\/ocr_tool\/((engine|glyphs)\/|ocr-worker\.js$)/;
+const OCR_READ_FILES = /^plugins\/ocr_tool\/((engine|glyphs)\/|(ocr-worker|box-rules)\.js$)/;
 globalThis.ocrReadStamp = assets => Object.keys(assets || {}).filter(f => OCR_READ_FILES.test(f)).sort()
   .map(f => `${f.slice('plugins/ocr_tool/'.length)}:${assets[f]}`).join(' ');
