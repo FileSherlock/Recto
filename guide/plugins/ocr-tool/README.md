@@ -134,7 +134,8 @@ Save only completed whole reads. Skip cancellations and failed-library
 fallbacks. `ocr-result.js` defines `{version,readWith,pages}`.
 Require a pages array, `OCR_CACHE_VERSION` (7) and
 `ocrReadStamp(window.RECTO_ASSETS)` matching `engine/*`, `glyphs/*`,
-`ocr-worker.js` and `box-rules.js`. Change the version for format changes. Omit empty
+`ocr-worker.js`, `ocr-result.js`, `box-rules.js` and `page-kind.js`.
+Change the version for format changes. Omit empty
 optional fields. Keep per-line settings, `set.sizes`, ink, fragments,
 `tips` and `moved`. The latter stores repeating groups of `x, y, low, high`.
 

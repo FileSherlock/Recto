@@ -94,10 +94,12 @@ function ocrSlimPass(pass) {
   return { tol: pass?.tol || 0, quant: !!pass?.quant, union: !!pass?.union, ...(pass?.lookup ? { lookup: true } : {}) };
 }
 
-// Reject stale reads when any engine, glyph or worker hash changes, or the
-// rules that say which bars get a second look.
+// Reject stale reads when the hash of any file changes that a read is made with:
+// the engine, the glyphs, the worker, this file, the rules that say which bars get
+// a second look and the ones that say which pages are not read at all. Not
+// ocr-tool.js: what it does with a read it does anew each time.
 // The adapter can process a replay with ocrAddBoxes. Use OCR_CACHE_VERSION
 // separately to check the payload format.
-const OCR_READ_FILES = /^plugins\/ocr_tool\/((engine|glyphs)\/|(ocr-worker|box-rules)\.js$)/;
+const OCR_READ_FILES = /^plugins\/ocr_tool\/((engine|glyphs)\/|(ocr-worker|ocr-result|box-rules|page-kind)\.js$)/;
 globalThis.ocrReadStamp = assets => Object.keys(assets || {}).filter(f => OCR_READ_FILES.test(f)).sort()
   .map(f => `${f.slice('plugins/ocr_tool/'.length)}:${assets[f]}`).join(' ');

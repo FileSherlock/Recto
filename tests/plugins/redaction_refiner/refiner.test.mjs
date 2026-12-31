@@ -950,8 +950,10 @@ test('row space width: the hole under a bar is no word gap', () => {
   try {
     utbState.boxes = [bar, span];
     assert.equal(R.rowSpaceWidth([span], 4), 4);
-    // on another page, or a line further down, the same bar says nothing about this gap
-    utbState.boxes = [{ ...bar, page: 2 }, { ...bar, y: 300 }, span];
+    // a bar that leaves the tops of the letters open, or their feet, covers the hole as well
+    for (const part of [{ y: 280, h: 12 }, { y: 268, h: 9 }]) { utbState.boxes = [{ ...bar, ...part }, span]; assert.equal(R.rowSpaceWidth([span], 4), 4, JSON.stringify(part)); }
+    // on another page, or on the next line, which it reaches over by a pixel or two, the same bar says nothing about this gap
+    utbState.boxes = [{ ...bar, page: 2 }, { ...bar, y: 286 }, span];
     near(R.rowSpaceWidth([span], 4), 4.11, 0.01, 'a gap like any other');
   } finally { utbState.boxes = had; }
 });

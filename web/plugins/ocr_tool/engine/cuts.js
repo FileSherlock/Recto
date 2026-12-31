@@ -148,13 +148,19 @@
     // The body goes on: look further. A bar can have been found in pieces.
     if (by < 40 && state.some((s, i) => { const c = i % w, r = (i - c) / w; return s && ((!r && Y) || (!c && X) || (c === w - 1 && X + w < page.w) || (r === h - 1 && Y + h < page.h)); })) return shapeOf(page, bar, by + 16, step);
     // A stem or a foot that touches the bar is as black as the bar. It is one to three lines
-    // wide and shorter than the bar's side.
-    const trim = (n, m, cell) => {
-      const long = Array.from({ length: n }, (_, a) => { let k = 0; for (let b = 0; b < m; b++) if (state[cell(a, b)] === HIDDEN) k++; return k; });
-      const stub = long.map((k, a) => k > 0 && k < 0.7 * Math.max(...long.slice(Math.max(0, a - 4), a + 5)));
+    // wide and shorter than the bar's side. But no letter is black over one and a half type sizes
+    // of a row: such a row is the bar's, which was drawn a little aslant or has a step.
+    const count = (n, m, cell) => Array.from({ length: n }, (_, a) => { let k = 0, run = 0, most = 0; for (let b = 0; b < m; b++) if (state[cell(a, b)] === HIDDEN) { k++; most = Math.max(most, ++run); } else run = 0; return { k, most }; });
+    const less = (L, a) => L[a].k > 0 && L[a].k < 0.7 * Math.max(...L.slice(Math.max(0, a - 4), a + 5).map(q => q.k)), row = (r, c) => r * w + c, col = (c, r) => r * w + c, widest = 1.5 * (bar.type ?? 16);
+    const trim = (n, m, cell, most) => {
+      const L = count(n, m, cell), stub = L.map((q, a) => less(L, a) && q.most <= most);
       for (let a = 0, b; a < n; a = b + 1) { for (b = a; b < n && stub[b]; b++); if (b > a && b - a <= 3) { bar.stub = true; for (let c = a; c < b; c++) for (let d = 0; d < m; d++) state[cell(c, d)] = 0; } }
     };
-    const round = rounded(state, w, h); if (!round && !step) { trim(w, h, (c, r) => r * w + c); trim(h, w, (r, c) => r * w + c); }
+    // Aslant or stepped, a bar changes its width within a few rows. One that keeps it for longer is
+    // another bar, of another width, that touches this one: both have straight edges.
+    const round = rounded(state, w, h), rows = count(h, w, row), alike = a => { let b = a, c = a; const as = i => i >= 0 && i < h && Math.abs(rows[i].k - rows[a].k) <= 2; while (as(b - 1)) b--; while (as(c + 1)) c++; return c - b + 1; };
+    const crooked = !round && rows.some((q, a) => less(rows, a) && q.most > widest && alike(a) < 4);
+    if (!round && !step) { trim(w, h, col, Infinity); trim(h, w, row, widest); }
     if (2 * both < size) for (let i = 0; i < w * h; i++) if (part[i]) state[i] = HIDDEN;      // no black bar: as it was found
     const core = state.slice(); let body = core, last = HIDDEN; const at = (c, r) => c >= 0 && r >= 0 && c < w && r < h && body[r * w + c] === last;
     // One edge: the cells beside the body in a row or column. Ink under a soft edge only
@@ -164,7 +170,10 @@
     // An edge can fade over two or three rows. A farther one is lighter than the one before it
     // and several cells show its own byte, or it is the ink of a letter. On a short side that
     // cannot be told: it fades as far as the long ones do.
+    // The edge of a bar drawn aslant runs through several rows, and each cell has a gray of its
+    // own: nothing there tells of ink.
     let ring = 0, deep = 0; const edge = (cells, side) => {
+      if (crooked) { if (!ring) for (const [c, r] of cells) if (g(c, r) < 254) state[r * w + c] = HIDDEN; return; }
       const n = new Map(); for (const [c, r] of cells) { const v = g(c, r); n.set(v, (n.get(v) ?? 0) + 1); }
       const top = Math.max(...n.keys()); if (top > 254 || (top > 252 && cells.length < 24 && 4 * n.get(top) < cells.length)) return;      // over 24 px of text some paper shows
       const least = cells.length >= 12 ? 2 : Math.max(2, 0.25 * cells.length), v = Math.max(-1, ...[...n].filter(([v, c]) => c >= least && top - v <= 3).map(([v]) => v));
@@ -317,10 +326,10 @@
    */
   function openPixels(page, ACC, L, g, bars) {
     const r = g.unproven || g.clip != null ? null : recordOf(L, g); if (!r) return null;
-    const tol = L.tol || 0, X = Math.floor(g.pen) + r.dx, Y = L.baseline + r.dy, own = []; let tells = 0;
+    const tol = L.tol || 0, X = Math.floor(g.pen) + r.dx, Y = L.baseline + r.dy, own = []; let tells = 0, darker = 0;
     for (let k = 0; k < r.inkC.length; k++) {
       const c = r.inkC[k], q = r.inkR[k], v = r.inkB[k], x = X + c, y = Y + q, p = y * page.w + x, claimed = bars.filter(b => b.shape.state[cellOf(b, x, y)]);
-      if (!ACC.ok(p, v, tol)) { if (claimed.length) continue; return null; }
+      if (!ACC.ok(p, v, tol)) { if (claimed.length || (page.gray[p] < v && ++darker <= Math.max(2, 0.05 * r.inkC.length))) continue; return null; }      // the next letter's ink may lie on it
       if (claimed.some(b => Math.abs(page.gray[p] - b.shape.tone) <= DARK)) continue;
       own.push([x, y]);
       if (Math.abs(v - (q ? r.bytes[(q - 1) * r.w + c] : 255)) > TELL + 2 * tol && Math.abs(v - (c ? r.bytes[q * r.w + c - 1] : 255)) > TELL + 2 * tol) tells++;
@@ -425,7 +434,7 @@
    */
   function readCuts(page, lines, objects, opts = {}) {
     const { only } = opts; if (!Array.isArray(only)) throw new Error('readCuts: name the bars to read at in `only`');
-    const given = lines; printed.delete(page.rgb ?? page.shown);                      // painted on since the last call?
+    const given = lines, seen = page; printed.delete(page.rgb ?? page.shown);                      // painted on since the last call?
     page._det ??= Engine.detectObjects(page);                                         // the reader may have looked at a copy of the page
     const named = o => only.some(b => o.x0 < b.x1 + 1 && o.x1 > b.x0 - 1 && o.y0 < b.y1 + 1 && o.y1 > b.y0 - 1);
     const typed = bar => { const near = lines.filter(L => L.set && L.baseline != null && L.baseline - L.set.sizePx < bar.y1 && L.baseline + 0.3 * L.set.sizePx > bar.y0); return near.length ? { ...bar, type: Math.max(...near.map(L => L.set.sizePx)) } : bar; };      // the size of the text beside it
@@ -445,7 +454,9 @@
     for (const b of bars) if (b.stub) b.step = shapeOf(page, { ...b }, 8, true);      // before inPens, which changes the shapes it is given
     giveBack(page, lines, bars.map(b => b.step).filter(Boolean), quant);
     page = inPens(page, lines, bars.flatMap(b => (b.step ? [b, b.step] : [b])));
-    lines = findLost(page, lines, objects, bars, quant); const out = lines.slice();
+    // With so few grays a dot or a colon is found in anything, and whole lines of them.
+    if (levels >= 16) lines = findLost(page, lines, objects, bars, quant);
+    const out = lines.slice();
     // Are the page's bytes exact? Not if lines were read at a tolerance only, or many stay open far from every bar.
     const far = lines.filter(L => L.set && L.baseline != null && ![...bars, ...others].some(b => b.y0 < L.baseline + 4 && b.y1 > L.baseline - L.set.sizePx)), loose = lines.some(L => L.set && L.tol) || 3 * far.filter(L => !L.clean).length > far.length, worn = loose || isWorn(page, lines, quant);
     // A line under or through the text that runs on past the bar is no letter's ink. Every cell of it is dark.
@@ -466,7 +477,7 @@
         if (next !== L) { added += next.glyphs.filter(g => g.under).length - L.glyphs.filter(g => g.under).length; out[n] = next; }
       }
     }
-    return { lines: opts.apart ? out.map((L, i) => apart(L, given[i], [...bars, ...others])) : out, added, bars: asked };
+    return { lines: opts.apart ? out.map((L, i) => apart(L, given[i], [...bars, ...others], seen)) : out, added, bars: asked };
   }
 
   /** White on white: the reader saw no bar. What it reads of a letter there stands only if the solver names it too. */
@@ -867,13 +878,21 @@
    * place in `frags` and the columns it shows in in `tips`.
    * Not so a letter that stands beside the bars and shows more than half of its ink, as a comma
    * that touches one: that is open text, and a bar measured past it would be too wide by its width.
-   * Where a bar covers the body of a letter, it is hidden text however much of its foot shows.
+   * Where a bar covers the body of a letter, it is hidden text however much of its foot shows. The
+   * page is asked as well as the bars' shapes: black across the body where the letter has no ink.
    * A letter the reader's own line `was` has stays. Where the reader took the foot of a `g` for a
    * comma, the comma goes and the `g` stands apart like the others.
    */
-  function apart(L, was, bars) {
+  function apart(L, was, bars, page) {
     if (L === was) return L;
-    const rows = Math.round(0.45 * L.set.sizePx), body = g => { let n = 0; for (let y = L.baseline - rows; y < L.baseline; y++) if (barred(bars, Math.floor(g.pen + g.adv / 2), y)) n++; return 2 * n >= rows; };
+    const rows = Math.round(0.45 * L.set.sizePx), body = g => {
+      const r = recordOf(L, g), X = Math.floor(g.pen) + r.dx, Y = L.baseline + r.dy; let over = 0, bare = 0, dark = 0;
+      for (let y = L.baseline - rows; y < L.baseline; y++) {
+        if (barred(bars, Math.floor(g.pen + g.adv / 2), y)) over++;
+        for (let x = Math.ceil(g.pen); x < g.pen + g.adv - 1; x++) { const c = x - X, q = y - Y; if (c >= 0 && q >= 0 && c < r.w && q < r.h && r.bytes[q * r.w + c] < 255) continue; bare++; if (page.gray[y * page.w + x] < 128) dark++; }
+      }
+      return 2 * over >= rows || (bare > 0 && 2 * dark >= bare);
+    };
     const open = g => 2 * g.visible > recordOf(L, g).inkC.length && g.visible > g.clip;
     const cut = L.glyphs.filter(g => g.under && (!open(g) || (g.clip && body(g))) && !was.glyphs.some(q => q.ch === g.ch && Math.abs(q.pen - g.pen) <= 0.5)); if (!cut.length) return L;
     const tips = [...L.tips ?? [], ...cut.map(g => g.shows).filter(Boolean)], frags = new Set([...L.frags ?? [], ...cut.map(g => Math.floor(g.pen))]);

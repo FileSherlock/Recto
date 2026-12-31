@@ -673,12 +673,14 @@
   // the spans that gave gaps. A gap with a bar over its middle is no word gap
   // but the place of hidden letters: "m" and nine spaces, read under a bar that
   // left the feet of "may be" open, made the row's 4.00 px spaces 4.11 px, and
-  // the right text no longer fitted.
+  // the right text no longer fitted. The bar may cover the upper or the lower
+  // part of the row only; a quarter of it is more than the bar of the next row
+  // reaches into this one.
   function barOver(s, from, to) {
     if (s.page == null || typeof utbState === 'undefined') return false;
-    const x = s.x + (from + to) / 2, y = s.y + s.h / 2;
+    const x = s.x + (from + to) / 2;
     return utbState.boxes.some((b) => {
-      if (b.type !== 'redaction' || b.page !== s.page || y <= b.y || y >= b.y + b.h) return false;
+      if (b.type !== 'redaction' || b.page !== s.page || Math.min(b.y + b.h, s.y + s.h) - Math.max(b.y, s.y) < s.h / 4) return false;
       const ink = b.ink || { x0: b.x, x1: b.x + b.w };
       return x > ink.x0 && x < ink.x1;
     });

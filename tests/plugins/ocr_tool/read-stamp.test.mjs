@@ -16,15 +16,15 @@ const skip = !fs.existsSync(path.join(PLUGIN, 'ocr-result.js')) && 'plugin not i
 if (!skip) await import(pathToFileURL(path.join(PLUGIN, 'ocr-result.js')).href);   // a classic script: defines globalThis.ocrReadStamp
 const stamp = assets => globalThis.ocrReadStamp(assets);
 
-test('the stamp follows the engine, the bundle, the worker and the rules for bars, and nothing else', { skip }, () => {
+test('the stamp follows every file a read is made with, and nothing else', { skip }, () => {
   const assets = {
     'plugins/ocr_tool/engine/blindocr.js': 'aaaaaaaa', 'plugins/ocr_tool/glyphs/glyphs.bin': 'bbbbbbbb',
-    'plugins/ocr_tool/ocr-worker.js': 'cccccccc', 'plugins/ocr_tool/ocr-tool.js': 'dddddddd', 'plugins/ocr_tool/box-rules.js': '99999999',
+    'plugins/ocr_tool/ocr-worker.js': 'cccccccc', 'plugins/ocr_tool/ocr-tool.js': 'dddddddd', 'plugins/ocr_tool/box-rules.js': '99999999', 'plugins/ocr_tool/ocr-result.js': '88888888', 'plugins/ocr_tool/page-kind.js': '77777777',
     'plugins/ocr_tool/cache/x.json': 'eeeeeeee', 'plugins/text_tool/engine/x.js': 'ffffffff',
   };
   const base = stamp(assets);
-  assert.equal(base, 'box-rules.js:99999999 engine/blindocr.js:aaaaaaaa glyphs/glyphs.bin:bbbbbbbb ocr-worker.js:cccccccc');
-  for (const f of ['plugins/ocr_tool/engine/blindocr.js', 'plugins/ocr_tool/glyphs/glyphs.bin', 'plugins/ocr_tool/ocr-worker.js', 'plugins/ocr_tool/box-rules.js'])
+  assert.equal(base, 'box-rules.js:99999999 engine/blindocr.js:aaaaaaaa glyphs/glyphs.bin:bbbbbbbb ocr-result.js:88888888 ocr-worker.js:cccccccc page-kind.js:77777777');
+  for (const f of ['plugins/ocr_tool/engine/blindocr.js', 'plugins/ocr_tool/glyphs/glyphs.bin', 'plugins/ocr_tool/ocr-worker.js', 'plugins/ocr_tool/box-rules.js', 'plugins/ocr_tool/ocr-result.js', 'plugins/ocr_tool/page-kind.js'])
     assert.notEqual(stamp({ ...assets, [f]: '00000000' }), base, f);
   for (const f of ['plugins/ocr_tool/ocr-tool.js', 'plugins/ocr_tool/cache/x.json', 'plugins/text_tool/engine/x.js'])
     assert.equal(stamp({ ...assets, [f]: '00000000' }), base, f);
