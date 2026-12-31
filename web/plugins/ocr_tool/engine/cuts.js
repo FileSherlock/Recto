@@ -285,17 +285,21 @@
     return Engine.quantMap(page, at);
   }
 
-  /** The bar's cells in a window. On a page that shows no edges, and in linear sets, a soft cell tells nothing. */
+  /**
+   * The bar's cells in a window. On a page that shows no edges, and in linear sets, a soft cell
+   * tells nothing. `blind`: another bar covers the cell. Its gray is that bar's, so any ink can be
+   * below it: a bar a little lighter than black ruled out the `Ñ` of which only the `N` showed.
+   */
   function cellsOf(bar, others, X0, X1, Y0, Y1, softSeen) {
-    const w = X1 - X0, state = new Uint8Array(w * (Y1 - Y0)), own = new Uint8Array(state.length);
+    const w = X1 - X0, state = new Uint8Array(w * (Y1 - Y0)), own = new Uint8Array(state.length), blind = new Uint8Array(state.length);
     for (const b of [...others, bar]) {
       const m = b.shape;
       for (let y = Math.max(Y0, m.Y); y < Math.min(Y1, m.Y + m.h); y++) for (let x = Math.max(X0, m.X); x < Math.min(X1, m.X + m.w); x++) {
         const i = (y - Y0) * w + x - X0, j = (y - m.Y) * m.w + x - m.X, s = m.state[j]; if (!s) continue;
-        if (b !== bar) state[i] = FOREIGN; else { state[i] = s === SOFT && !softSeen ? HIDDEN : s; own[i] = m.own[j]; }
+        if (b !== bar) { state[i] = FOREIGN; blind[i] = 1; } else { state[i] = s === SOFT && !softSeen ? HIDDEN : s; own[i] = m.own[j]; }
       }
     }
-    return { state, own, w };
+    return { state, own, w, blind };
   }
 
   /** Does the bar or its edge cover a pixel of the letter, or come within `rim` px of one? The reader does not always say so. */
@@ -556,7 +560,7 @@
     const from = A ? A.g.pen + A.g.adv - Math.max(2.5, 0.129 * set.sizePx + 0.25) : Math.max(0, bar.x0 - REACH), to = C ? C.g.pen : Math.min(W, bar.x1 + REACH);
     if (to - from > WIDEST) { no('too wide'); return doubtedAt(L, bar, []); }
     const X0 = Math.max(0, Math.floor(from) - 6), X1 = Math.min(W, Math.ceil(to) + 8);
-    const { state, own, w } = cellsOf(bar, o.bars.filter(b => b !== bar), X0, X1, Y0, Y1, o.softSeen && !set.linear);
+    const { state, own, w, blind } = cellsOf(bar, o.bars.filter(b => b !== bar), X0, X1, Y0, Y1, o.softSeen && !set.linear);
     const at = (x, y) => (y - Y0) * w + x - X0;
     // Ink of the letters on both sides, of other lines and of other bars proves nothing here.
     const beyond = new Set(), foreign = (r, pen, base) => { const gx = Math.floor(pen) + r.dx, gy = base + r.dy; if (gx >= X1 || gx + r.w <= X0) return; for (let k = 0; k < r.inkC.length; k++) { const x = gx + r.inkC[k], y = gy + r.inkR[k]; if (y < Y0 || y >= Y1) beyond.add(y * W + x); else if (x >= X0 && x < X1 && state[at(x, y)] !== HIDDEN) state[at(x, y)] = FOREIGN; } };
@@ -602,7 +606,7 @@
     for (let y = Y0; y < Y1; y++) for (let x = X0; x < X1; x++) {
       const i = at(x, y), j = (y - Y0) * STRIDE + x - X0, p = y * W + x, s = state[i];
       if (s === HIDDEN) { cells[j] = HIDDEN; if (y < baseline - 0.33 * set.sizePx) above++; else below++; } else if (s === SOFT) cells[j] = SOFT;
-      else { const c = conv && conv[p]; cells[j] = s === FOREIGN ? FOREIGN : c ? BAND : OPEN; least[j] = (c ? (s === FOREIGN ? 0 : page.bandLo[p] - slip) : gray[p]) - tol; most[j] = (c ? page.bandHi[p] + slip : gray[p]) + tol; }
+      else { const c = conv && conv[p]; cells[j] = s === FOREIGN ? FOREIGN : c ? BAND : OPEN; least[j] = (s === FOREIGN && (c || blind[i]) ? 0 : c ? page.bandLo[p] - slip : gray[p]) - tol; most[j] = (c ? page.bandHi[p] + slip : gray[p]) + tol; }
     }
     const back = above > below, share = qu ?? SAME;                        // begin where the bar is not
     fill: for (const r of recs) {
@@ -861,15 +865,17 @@
    * two such letters is not known, it passes for a visible letter beside the bar, and its ink no
    * longer speaks against a wrong name. Like a letter the reader refuses at a bar, it leaves its
    * place in `frags` and the columns it shows in in `tips`.
-   * Not so a letter that stands beside the bars and shows more than they hide, as a comma that
-   * touches one: that is open text, and a bar measured past it would be too wide by its width.
+   * Not so a letter that stands beside the bars and shows more than half of its ink, as a comma
+   * that touches one: that is open text, and a bar measured past it would be too wide by its width.
    * Where a bar covers the body of a letter, it is hidden text however much of its foot shows.
-   * Nor one in a place where the reader's own line `was` has a letter.
+   * A letter the reader's own line `was` has stays. Where the reader took the foot of a `g` for a
+   * comma, the comma goes and the `g` stands apart like the others.
    */
   function apart(L, was, bars) {
     if (L === was) return L;
     const rows = Math.round(0.45 * L.set.sizePx), body = g => { let n = 0; for (let y = L.baseline - rows; y < L.baseline; y++) if (barred(bars, Math.floor(g.pen + g.adv / 2), y)) n++; return 2 * n >= rows; };
-    const cut = L.glyphs.filter(g => g.under && (g.clip >= g.visible || body(g)) && !was.glyphs.some(q => clash(q, g))); if (!cut.length) return L;
+    const open = g => 2 * g.visible > recordOf(L, g).inkC.length && g.visible > g.clip;
+    const cut = L.glyphs.filter(g => g.under && (!open(g) || (g.clip && body(g))) && !was.glyphs.some(q => q.ch === g.ch && Math.abs(q.pen - g.pen) <= 0.5)); if (!cut.length) return L;
     const tips = [...L.tips ?? [], ...cut.map(g => g.shows).filter(Boolean)], frags = new Set([...L.frags ?? [], ...cut.map(g => Math.floor(g.pen))]);
     return { ...L, glyphs: L.glyphs.filter(g => !cut.includes(g)), cut, frags: [...frags].sort((a, b) => a - b), ...(tips.length ? { tips } : {}) };
   }

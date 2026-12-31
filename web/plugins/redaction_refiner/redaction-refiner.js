@@ -670,7 +670,19 @@
   // need not cancel. Measured from start to start they telescope: the gaps of
   // a span add up to its last word's start less its first's, less the
   // advances, so a span's snapping is ¼ px over all its gaps. `chains` counts
-  // the spans that gave gaps.
+  // the spans that gave gaps. A gap with a bar over its middle is no word gap
+  // but the place of hidden letters: "m" and nine spaces, read under a bar that
+  // left the feet of "may be" open, made the row's 4.00 px spaces 4.11 px, and
+  // the right text no longer fitted.
+  function barOver(s, from, to) {
+    if (s.page == null || typeof utbState === 'undefined') return false;
+    const x = s.x + (from + to) / 2, y = s.y + s.h / 2;
+    return utbState.boxes.some((b) => {
+      if (b.type !== 'redaction' || b.page !== s.page || y <= b.y || y >= b.y + b.h) return false;
+      const ink = b.ink || { x0: b.x, x1: b.x + b.w };
+      return x > ink.x0 && x < ink.x1;
+    });
+  }
   function rowGaps(spans) {
     const gaps = [];
     let chains = 0;
@@ -682,7 +694,7 @@
         if ((cp.c || '') === ' ') { if (start != null) n++; continue; }
         if (start != null && n > 0) {                 // the first glyph after a gap
           const w = (cp.x - (start + adv)) / n;
-          if (w > 0 && !doubt && !cp.unproven) { gaps.push(w); gave = true; }
+          if (w > 0 && !doubt && !cp.unproven && !barOver(s, start + adv, cp.x)) { gaps.push(w); gave = true; }
           start = null;
         }
         if (start == null) { start = cp.x; adv = 0; n = 0; doubt = false; }

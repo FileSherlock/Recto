@@ -90,13 +90,17 @@ globalThis.OCRReading = (() => {
   }
 
   // Not after the ladder: its lines do not say how each of them was read. If anything
-  // goes wrong here, the first read stands.
+  // goes wrong here, the first read stands. A line it did not change is handed on as it
+  // was: shaping measures a page's word space from all its lines, so one more letter at
+  // a bar moved the space of every other line by a hair.
   function atBars(page, res) {
     try {
       const only = OCRBoxRules.filter(page, res.lines, res.objects).kept.filter(o => o.type === 'box');
       const lines = only.length ? OCRCuts.readCuts(page, res.lines, res.objects, { only, apart: true }).lines : res.lines;
       if (lines.every((L, i) => L === res.lines[i])) return res;
-      return BlindOCR.shape(lines.map(L => ({ ...L })), res.objects, L => L.font);        // text, entries and spaces anew
+      const { spaceAdv, spaceAdvBySet, ...anew } = BlindOCR.shape(lines.map(L => ({ ...L })), res.objects, L => L.font);        // text, entries and spaces anew
+      if (res.spaceAdv == null) return { ...res, ...anew, spaceAdv, spaceAdvBySet };      // the first read had too few words to measure one: every line gains
+      return { ...res, ...anew, lines: anew.lines.map((L, i) => (lines[i] === res.lines[i] ? res.lines[i] : L)) };
     } catch (e) {
       console.warn('OCR: no second look at the bars of this page —', e);
       return res;

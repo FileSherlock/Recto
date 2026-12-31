@@ -84,7 +84,9 @@ Use `getNaturalSpaceWidth` or estimate 0.25 em. Measure from word
 start plus advances to the next start so rounding cancels across
 the line. Count a gap once to avoid overweighting tabs. Ignore gaps
 beside unproven letters and gaps below natural by more than the
-larger of 12% and 0.5 px. Average values within 0.5 px of the
+larger of 12% and 0.5 px. Ignore a gap with a bar over its middle:
+hidden letters stood there. Read as nine spaces, one such hole made
+4.00 px spaces 4.11 px. Average values within 0.5 px of the
 remaining median. Use that mean for justified text only when it
 exceeds natural by more than `max(0.1, 0.25 × max(1, chains) / count)`
 pixels. A fixed 12% stretch threshold missed small real increases

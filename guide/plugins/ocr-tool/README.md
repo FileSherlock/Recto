@@ -311,8 +311,10 @@ keep. The rules therefore also run in the worker.
   wrong name. In a trial on 407 painted bars the wrong names left
   after both tests went from 1.9 to 3.6% with these letters in the text.
 
-Pages without a bar are not touched. The full ladder gets no second
-look because its lines do not say how each was read. If this step
+Pages without a bar are not touched, and a line this step does not
+change is handed on as it was. Its word space stays too, unless the
+first read had too few words to measure one. The full ladder gets no
+second look because its lines do not say how each was read. If this step
 fails, the first read stands and the console says so. tol0's
 `docs/CUT-LETTERS.md` says how well cut letters are read and where
 that ends.

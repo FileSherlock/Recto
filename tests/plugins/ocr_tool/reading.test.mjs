@@ -250,6 +250,22 @@ test('the bars the app keeps get a second look, and what it names goes beside th
   assert.equal(first.lines[1].text, 'cd', 'the first read is left as it was');
 });
 
+test('a line the second look does not change is handed on as the first read had it, its word space included', { skip }, async () => {
+  const bar = { type: 'box', x0: 10, x1: 60, y0: 8, y1: 24 }, lines = [{ ...line, spaceAdv: 4.004 }, { ...line, text: 'cd', spaceAdv: 4.004 }];
+  const run = async spaceAdv => {
+    const { ctx, read } = reader({ over: { OCRReadLookup: { readPageAuto: async () => ({ res: { lines, objects: [bar], spaceAdv }, pass: { tol: 0 } }) }, OCRCuts: { readCuts: (page, L) => ({ lines: [{ ...L[0], text: 'a,' }, L[1]] }) } } });
+    ctx.BlindOCR.shape = (L, objects) => ({ lines: L.map(q => Object.assign(q, { text: `${q.text} anew`, spaceAdv: 4.1 })), objects, spaceAdv: 4.1, spaceAdvBySet: {} });      // one more sign moved the page's mean
+    return (await read())[0].res;
+  };
+  const known = await run(4.004);
+  assert.deepEqual([...known.lines].map(L => L.text), ['a, anew', 'cd']);
+  assert.deepEqual([known.spaceAdv, known.lines[1].spaceAdv ?? 4.004], [4.004, 4.004]);
+  // a page on which the first read could measure no space at all: now it can, and every line gains by it
+  const none = await run(null);
+  assert.deepEqual([...none.lines].map(L => L.text), ['a, anew', 'cd anew']);
+  assert.equal(none.spaceAdv, 4.1);
+});
+
 test('a second look that changes nothing, fails or has no bar to look at leaves the first read; the ladder gets none', { skip }, async () => {
   const boxed = { lines: [line], objects: [{ type: 'box', x0: 0, x1: 9, y0: 0, y1: 9 }] }, by = res => ({ readPageAuto: async () => ({ res, pass: { tol: 0 } }) });
   for (const [what, res, readCuts, warned] of [

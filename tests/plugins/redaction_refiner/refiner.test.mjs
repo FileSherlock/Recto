@@ -498,6 +498,7 @@ test('nothing is measured from a letter of which fewer than three pixels show', 
   assert.deepEqual(sure.told.remnants, [{ text: 'S', side: 'left' }]);
   near(shown.box.x, sure.box.x, 1e-9, 'the same edge');
   // nor does the row's space rest on its pen
+  reset();                                                           // no bar over the row
   const gap = (at) => { const s = ocr('to the end', 100, at); s.baseCharPositions.forEach((cp, k) => { if (k > 2) cp.x += 3; if (k > 6) cp.x += 3; }); return R.rowSpaceWidth([s], SPACE); };
   near(gap(-1), SPACE + 3, 0.01, 'a justified row');
   near(gap(0), SPACE + 3, 0.01, 'one gap less says the same');
@@ -939,6 +940,20 @@ test('row space width: gaps measured start to start, so the pens\' ¼-px snaps c
   // one gap read as nine spaces (a tab) is one gap among the row's
   const tab = [{ baseCharPositions: [{ c: 'x', x: 0, w: 7 }, ...Array.from({ length: 9 }, (_, k) => ({ c: ' ', x: 7 + k * 4.4, w: 4.4 })), { c: 'y', x: 46.6, w: 7 }] }];
   assert.equal(R.rowSpaceWidth([...row([4, 4, 4.25, 3.75]), ...tab], 4), 4);
+});
+
+test('row space width: the hole under a bar is no word gap', () => {
+  // Astra's case of 31 December 2026: `m` under the bar, nine spaces, and the line goes on
+  const word = (c, x, n) => Array.from({ length: n }, (_, k) => ({ c, x: x + 7 * k, w: 7 })), blanks = (x, n, w) => Array.from({ length: n }, (_, k) => ({ c: ' ', x: x + k * w, w }));
+  const span = { type: 'ocr', page: 1, x: 129.5, y: 270, w: 220, h: 18, baseCharPositions: [...word('m', 0, 1), ...blanks(7, 9, 4.23), ...word('a', 45.07, 4), ...blanks(73.07, 1, 4.1), ...word('b', 77.17, 4), ...blanks(105.17, 1, 4), ...word('c', 109.17, 3)] };
+  const bar = { type: 'redaction', page: 1, x: 129.5, y: 271, w: 46.5, h: 20, ink: { x0: 129, x1: 174 } }, had = utbState.boxes;
+  try {
+    utbState.boxes = [bar, span];
+    assert.equal(R.rowSpaceWidth([span], 4), 4);
+    // on another page, or a line further down, the same bar says nothing about this gap
+    utbState.boxes = [{ ...bar, page: 2 }, { ...bar, y: 300 }, span];
+    near(R.rowSpaceWidth([span], 4), 4.11, 0.01, 'a gap like any other');
+  } finally { utbState.boxes = had; }
 });
 
 test('refineAllRedactions skips the selected box and re-measures once', async () => {
