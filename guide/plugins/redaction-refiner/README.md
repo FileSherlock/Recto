@@ -24,7 +24,8 @@ and has no controls.
    because embedded text may keep hidden characters or drop visible
    ones. Check `ocr.trusted`, falling back to `ocr.clean` only if the
    flag is absent. An untrusted stretch next to the bar can disqualify
-   that row (`doubtBeside`). Ignore unread bands and unidentified bullets.
+   that row (`doubtBeside`). A stretch mostly under the bar is the hidden
+   text and has no say. Ignore unread bands and unidentified bullets.
    Fall back to embedded spans on the linked line, then on the row,
    then to `ocr-tolerant`. These fallbacks use HarfBuzz widths and
    cannot supply exact edges or pixel verdicts.
@@ -90,7 +91,9 @@ hidden letters stood there. Read as nine spaces, one such hole made
 remaining median. Use that mean for justified text only when it
 exceeds natural by more than `max(0.1, 0.25 × max(1, chains) / count)`
 pixels. A fixed 12% stretch threshold missed small real increases
-and the median alone retained rounding error.
+and the median alone retained rounding error. One gap alone that is
+twice or three times the natural space is that many spaces, as after
+a label.
 
 ## Check against the ink
 
@@ -103,6 +106,8 @@ and the median alone retained rounding error.
   ink edge (`reason: 'gap'`) unless a visible remnant extends it.
   Estimate column margins from text starts and ends or use page
   width divided by 8.5 on each side without spans.
+- Between two bars, `[A], [B]`, a mark that A's bar runs into is still
+  B's neighbour as long as any of it shows.
 - Keep a facing `unproven` letter as a neighbour but use only the
   ink edge. One or two pixels cannot anchor a width, column or
   match filter. Skip an isolated mostly covered letter as hidden.
