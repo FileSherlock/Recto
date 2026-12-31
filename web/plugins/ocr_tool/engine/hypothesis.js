@@ -75,6 +75,7 @@
     return (gb, ev) => known[ev << 8 | gb] ??= edgeRange(gb, ev, lin, quant);
   }
   const FEW = 16;                                            // pixels: a wrong text is off by more, mostly
+  const TURN = 0.1875;                                       // px: how far round its best start a text or a word is laid again
   const greys = new WeakMap();
   function greysOf(page) {
     let has = greys.get(page.gray);
@@ -193,27 +194,41 @@
     // ranks below every judged verdict, contradiction included
     const rank = v => v.reason === 'missing' ? 3 : { consistent: 0, 'no-evidence': 1, contradicted: 2 }[v.verdict];
     let best = null;
-    const wrong = v => v.open.differ + v.edge.differ + v.dark.differ + v.unexplained;
+    const wrong = v => v.open.differ + v.edge.differ + v.dark.differ + v.unexplained, inkOf = v => v.open.ink + v.edge.ink + v.dark.ink + v.unexplained;
+    // where each word starts (a letter's number, spaces not counted), and what to add before each letter so that every word stands its own `shifts` px further
+    const words = [], ends = [...text].reduce((n, ch, i, t) => { if (ch === ' ') return n; if (!i || t[i - 1] === ' ') words.push(n); return n + 1; }, 0);
+    const nudgesOf = shifts => { const out = new Array(ends).fill(0); words.forEach((at, k) => { out[at] = shifts[k] - (k ? shifts[k - 1] : 0); }); return out; };
     // Of a pen that is off by as much as the best one so far nothing is wanted
     // but that it lost: its count stops there (judge returns null). It could only
     // win by a better verdict, and one wrong pixel already makes it "contradicted".
     const bar = barCells(page, det, set, line, { quant, explained, tol, judgeRows: opts?.judgeRows });
-    const tryAt = p => {
+    const tryAt = (p, shifts = null) => {
       const limit = !best || best.key[0] === 3 || opts?.trace ? Infinity : best.key[0] === 2 ? best.key[1] : 1;
-      const v = testAtPen(page, det, set, line, text, p, lay0, { bar, limit, quant, minInk, explained, tol, phy, spaceLine, gapRight, judgeRows: opts?.judgeRows, trace: opts?.trace });
+      const v = testAtPen(page, det, set, line, text, p, lay0, { nudges: shifts && nudgesOf(shifts), bar, limit, quant, minInk, explained, tol, phy, spaceLine, gapRight, judgeRows: opts?.judgeRows, trace: opts?.trace });
       if (!v) return false;
       const key = [rank(v), wrong(v)];
-      if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1])) best = { v, key, p };
+      if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1])) best = { v, key, p, shifts };
       return v.verdict === 'consistent';                     // the nearest pen that fits wins
     };
     // Every letter's pen is rounded to its own quarter, so where WITHIN a quarter
     // the text starts decides which of them round up: begun on the quarters alone,
-    // a true text stood ¼ px off at every other letter, and a bar that ends in the
-    // letters' tails shows them all. So a text that a few pixels speak against is
-    // laid again from the sixteenths around its best start.
-    if (!pens.some(tryAt) && line.pen0 == null && best.v.verdict === 'contradicted' && best.key[1] <= FEW) {
+    // a true text stood ¼ px off at every other letter, and a bar that leaves parts
+    // of the letters open shows them all. So a text that at least as many pixels
+    // speak for as against is laid again from every start round its best one that
+    // rounds some letter another way. Then its words, one by one: the line's space
+    // is measured, and a hundredth of a pixel moves the words after it. Where little
+    // shows and most of it speaks against the text, the sixteenths have to do.
+    const wrongs = () => (best.v.verdict === 'contradicted' ? best.key[1] : 0), close = () => wrongs() && 2 * wrongs() <= inkOf(best.v);
+    if (!pens.some(p => tryAt(p)) && line.pen0 == null) {
       const p0 = best.p;
-      [1, -1, 2, -2, 3, -3].some(d => tryAt(p0 + d / 16));
+      if (close()) {
+        const raw = R.layoutLine(set, text, p0, { spaceAdv: spaceLine ?? undefined, metrics: line.metrics ?? null }).glyphs.map(g => g.penRaw);
+        turns(raw).some(d => tryAt(p0, words.map(() => d)));
+        for (let k = 0; words.length > 1 && k < words.length && close(); k++) {
+          const now = best.shifts ?? words.map(() => 0);
+          turns(raw.slice(words[k], words[k + 1]).map(x => x + now[k])).some(d => tryAt(p0, now.map((s, i) => (i === k ? s + d : s))));
+        }
+      } else if (wrongs() && wrongs() <= FEW) [1, -1, 2, -2, 3, -3].some(d => tryAt(p0 + d / 16));
     }
     // 2. the width: the name must not OVERRUN its right neighbour — its end
     //    plus the gap may miss the neighbour's pen by the same 1¼ px its
@@ -232,13 +247,22 @@
     return out;
   }
 
+  // The shifts within TURN px that round some of these pens another way, one of each kind, the nearest first
+  function turns(raw) {
+    const at = new Set([-TURN, TURN]);
+    for (const x of raw) { const q = x * 4 + 0.5, over = q - Math.floor(q); for (const d of [-over / 4, (1 - over) / 4]) if (Math.abs(d) < TURN) at.add(d); }
+    const cuts = [...at].sort((a, b) => a - b), out = [];
+    for (let i = 1; i < cuts.length; i++) if (cuts[i] - cuts[i - 1] > 1e-4) out.push(cuts[i - 1] <= 0 && cuts[i] > 0 ? 0 : (cuts[i - 1] + cuts[i]) / 2);
+    return out.sort((a, b) => Math.abs(a) - Math.abs(b));
+  }
+
   // one candidate at one pen
   function testAtPen(page, det, set, line, text, pen0, lay0, o) {
     const { quant, minInk, explained, tol, phy, spaceLine } = o;
     const none = (reason, extra) => ({ verdict: 'no-evidence', reason, ...extra,
       open: { ink: 0, match: 0, differ: 0 }, edge: { ink: 0, match: 0, differ: 0 }, dark: { ink: 0, match: 0, differ: 0 },
       unexplained: 0, edgeOnly: false, pen0 });
-    const lay = R.layoutLine(set, text, pen0, { spaceAdv: spaceLine ?? undefined, metrics: line.metrics ?? null });
+    const lay = R.layoutLine(set, text, pen0, { spaceAdv: spaceLine ?? undefined, metrics: line.metrics ?? null, nudges: o.nudges ?? null });
     const advanceW = lay.advanceW;
     // the producer's own positioning: a PDF's text carries per-glyph
     // adjustments — kern pairs and advances the page has not shown
@@ -477,8 +501,21 @@
     const link = LINK.test(text), blue = g => Math.round((2 * g + 255) / 3);
     const ulTop = yb + 1, ulBot = yb + Math.max(2, Math.round(0.14 * (set.sizePx || 16)));
     const open = { ink: 0, match: 0, differ: 0 }, edge = { ink: 0, match: 0, differ: 0 }, dark = { ink: 0, match: 0, differ: 0 }, rows = { ink: 0, match: 0, differ: 0 };
+    // The bar's own byte in an edge column is the lightest the page shows there
+    // (barCells). Under a bar no taller than the stem of an l the stem darkens every
+    // row of it, and that byte is a shadow already. So where the text inks the whole
+    // column and one lighter edge would explain all of it, the column says nothing.
+    const cells = bar.cells(wx0, wx1), inkAt = (x, y) => (x >= r.x0 && y >= r.y0 && x < r.x0 + r.w && y < r.y0 + r.h ? r.gray[(y - r.y0) * r.w + x - r.x0] : 255), mute = new Map();
+    const shaded = x => {
+      if (!mute.has(x)) {
+        let lo = 0, hi = 255;
+        for (const q of cells) if (q.x === x && q.isCol && q.ev) { const g = inkAt(x, q.y), pv = page.gray[q.pOff]; if (g === 255) hi = -1; else if (g > 2 && !quant) { lo = Math.max(lo, (pv - 2) * 255 / g); hi = Math.min(hi, (pv + 2) * 255 / g); } }
+        mute.set(x, lo <= hi);
+      }
+      return mute.get(x);
+    };
     let unexplained = 0, wrong = 0;
-    for (const { x, y, pOff, ev, isCol, bare } of bar.cells(wx0, wx1)) {
+    for (const { x, y, pOff, ev, isCol, bare } of cells) {
       if (x < wx0 || x >= wx1) continue;
       if (wrong >= o.limit) return null;
       const pv = page.gray[pOff], rx = x - r.x0, ry = y - r.y0;
@@ -506,15 +543,17 @@
         // user's rule — strip the column's lightest pixels, judge the rest)
         const shadow = !inRange(bare, pv, t, quant, has);
         if (g < 255) {
+          if (!ok && isCol && pv > range[1] && shaded(x)) continue;
           if (!ok) { c.ink++; c.differ++; wrong++; if (!isCol) { rows.ink++; rows.differ++; } mism[mi] = 1; if (o.trace) o.trace.push({ x, y, ev, g, pv, kind: (isCol ? '' : 'row-') + (dk ? 'dark' : 'edge') }); }
           else if (shadow) { c.ink++; c.match++; if (!isCol) { rows.ink++; rows.match++; } }
         }
         else if (!ok && y >= jTop && y < jBot && !(link && y >= ulTop && y <= ulBot) && !inkedBy(x, y) && !(isCol && goesOn(x, y))) { unexplained++; wrong++; mism[mi] = 1; if (o.trace) o.trace.push({ x, y, ev, g, pv, kind: (isCol ? '' : 'row-') + (dk ? 'dark-unexplained' : 'edge-unexplained') }); }
         continue;
       }
-      // a link's sliver beside the bar is colour with nothing to read it by:
-      // the reader whitened it, and white there is no missing letter
-      if (link && g < 255 && pv === white && boxes.some(b => x >= b.x0 - 2 && x <= b.x1 + 1 && y >= b.y0 - 1 && y <= b.y1)) continue;
+      // White where the reader whitened colour is no missing letter: a link's sliver
+      // beside the bar, or the dots of a blue address two rows above it, are too
+      // little to be read by. The page keeps a map of what it whitened.
+      if (g < 255 && pv === white && (page.whitened?.[pOff] || (link && boxes.some(b => x >= b.x0 - 2 && x <= b.x1 + 1 && y >= b.y0 - 1 && y <= b.y1)))) continue;
       if (g < 255) {                                        // open page: the glyph's own byte
         open.ink++;
         if (pageDist(page, pOff, g, quant) <= t) open.match++;

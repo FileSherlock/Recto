@@ -540,9 +540,11 @@
       const votes = new Map(); for (const g of L.glyphs) votes.set(g.src ?? set.name, (votes.get(g.src ?? set.name) ?? 0) + 1);
       const font = [...votes].sort((a, b) => b[1] - a[1])[0][0], like = lines.find(M => M.set && M.font === font) ?? lines.find(M => M.set === set);
       const found = Object.assign(L, { top, bot, baseline: yb, phy, set, font, tol: 0, quant: !!quant, union: !!set.parts, spaceAdv: like.spaceAdv, objects: row.objects, boxes: row.boxes, clean: false });
-      // A bar can reach further than the objects it was found as. With few grays a dot is found in many a letter: there each needs its own proof.
-      const hid = (b, r, pen) => r.inkC.some((c, k) => b.shape.state[cellOf(b, Math.floor(pen) + r.dx + c, yb + r.dy + r.inkR[k])] === HIDDEN), ACC = quant ? Engine.acceptor(page, quant) : null;
-      const line = without(found, (r, g) => near.some(b => hiddenOf(b.parts, r, g.pen, yb) || hid(b, r, g.pen))); if (ACC) line.glyphs = line.glyphs.map(g => (g.unproven || openPixels(page, ACC, line, g, bars, quant) ? g : { ...g, unproven: true }));
+      // A bar can reach further than the objects it was found as. Two kinds of letters need their own proof: on a page of few
+      // grays all of them, a dot is found in many a letter there, and one that left ink unexplained (`pending`). The page is
+      // not counted again here, and the stem of an `É` in a font nobody has was read twice, as an `í` and an `i`.
+      const hid = (b, r, pen) => r.inkC.some((c, k) => b.shape.state[cellOf(b, Math.floor(pen) + r.dx + c, yb + r.dy + r.inkR[k])] === HIDDEN), ACC = Engine.acceptor(page, quant);
+      const line = without(found, (r, g) => near.some(b => hiddenOf(b.parts, r, g.pen, yb) || hid(b, r, g.pen))); line.glyphs = line.glyphs.map(g => (g.unproven || !(quant || g.pending) || openPixels(page, ACC, line, g, bars, quant) ? g : { ...g, unproven: true }));
       out[out.indexOf(row)] = line; take(line);
     }
     return out;
