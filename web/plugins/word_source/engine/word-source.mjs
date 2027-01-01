@@ -7,13 +7,15 @@
 //   recoverDocument   Process pages supplied as [{ w, h, rows }].
 //   lineEnds          Infer paragraph constraints on a line's ends.
 //   tryBar            Test proposed text against the visible letters.
+//   textPlaces        Place a text's letters on a printer's grid.
 //
 // If only margins and breaks support Word, report an unknown writer
 // and retain the observed positions. Optionally supply faces(run) with
 // { kern, openKern, ligature } or null to test kerned layouts. openKern
 // applies when ligatures are enabled. Use word-line.mjs for layout and
 // word-docx.mjs for export. The caller handles files and fonts.
-import { WRITERS, countRuns, designWidth, inTables, kernedIn, layParagraph, letter, placeUnits, sameRun, shareLigature, toUnits } from './word-line.mjs';
+import { layoutUnits } from './word-layout.mjs';
+import { WRITERS, countRuns, designWidth, gridOf, inTables, kernedIn, layParagraph, letter, placeUnits, sameRun, shareLigature, toUnits } from './word-line.mjs';
 import { COVERS, EIGHTH, LABEL as LIST, SPREAD, STEPS, onStep, blankAfter, blankBefore, cutAtDash, evened, explainRow, lettersOf, likelyTwips, pensOf, plainPens, recount, recountBar, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
 
 const sum = (list, f = v => v) => list.reduce((s, v) => s + f(v), 0);
@@ -1028,6 +1030,39 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
   const profile = WRITERS[writer];
   if (profile.dpi && profile.pdf === 'word') return { ...got, strict: true, ...(margins.loose ? { loose: true, slack: 2 * got.slack } : {}) };
   return { ...got, slack: got.slack * scale, offs: got.offs.map(v => v && v * scale) };
+}
+
+// Where a text's letters stand on the grid of the printer the document was sent
+// to, for a bar whose line cannot be laid (tryBar lays it where it can). A letter
+// is as wide as whole printer units make it, and where the line has run more than
+// a unit and a half from the exact widths, the next one moves by a unit
+// (layoutUnits). Which one that is hangs on how far the line was off at the bar,
+// so there are a few ways, all given. found: as for tryBar; run: the text's face;
+// space: how wide the line's blanks are, points, where they are stretched.
+//   -> { ways: [[0, …, end], …], step }, points: every letter from the first one
+//      (blanks left out) and where the text ends. null for a writer that puts
+//      pieces of text on the page and not letters, for kerned text, and where
+//      the tables lack a letter
+const OFF = [0, ...Array.from({ length: 30 }, (_, k) => (k + 1) / 20).flatMap(v => [v, -v])];
+export function textPlaces(text, { writer, margins }, run, space = null) {
+  const profile = WRITERS[writer];
+  if (profile?.pdf !== 'placed' || margins?.look?.kern) return null;
+  const grid = gridOf(profile.dpi), step = grid.unitPt, letters = [...text].map(c => letter(c, run, writer));
+  if (!letters.length || letters.some(g => !g)) return null;
+  const wide = letters.map(g => {
+    const extra = g.c === ' ' && space != null ? space / step - g.a : 0;
+    return Math.abs(extra) < 0.5 ? g : { ...g, a: g.a + extra, b: g.b + Math.round(extra * grid.scale) };
+  });
+  const ways = new Map();
+  for (const off of OFF) {
+    // a letter before the text brings in what the line is off by, and one behind it takes the last rounding
+    const { s } = layoutUnits([{ a: 0, b: off }, ...wide, { a: 0, b: 0 }], grid), pens = [];
+    let x = 0;
+    wide.forEach((g, i) => { if (g.c !== ' ') pens.push(x * step); x += s[i + 1]; });
+    pens.push(x * step);
+    if (!ways.has(pens.join())) ways.set(pens.join(), pens);
+  }
+  return { ways: [...ways.values()], step };
 }
 
 // How much room a filled line has left, points, once the next line's first word

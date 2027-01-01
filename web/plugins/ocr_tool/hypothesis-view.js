@@ -319,12 +319,13 @@ async function ocrTestHypothesis(box, name) {
   // from it; the name was drawn a space after the label and contradicted
   // (the refiner's anchor where it has one: the neighbour's solved end, ocrWordPens)
   // A tab found when laying the line also rules that pen out for the pixel test.
-  const detached = ri?.x === box.x && ri.w === box.w ? box.widthOpenSide : null;
+  // Nor from a word the refiner measured nothing from: it stands too far off.
+  const refined = ri?.x === box.x && ri.w === box.w, detached = refined ? box.widthOpenSide : null;
   // (nor from a letter of which fewer than three pixels are open, `unproven`:
   // which letter it is, and so where it ends, is not known. The other side still
   // places the pixels, and says nothing about a width.)
   const doubt = { left: !!leftChars[leftChars.length - 1]?.cp.unproven, right: !!rightChars[0]?.cp.unproven && !rightChars[0].cp.stands };      // (where the right one starts can be known)
-  const pen = side => !doubt[side] && ri?.[side]?.kind !== 'ink' && detached !== side && detached !== 'both';
+  const pen = side => !doubt[side] && ri?.[side]?.kind !== 'ink' && !(refined && !ri[side]) && detached !== side && detached !== 'both';
   const penLeft = leftChars.length && pen('left') ? (ri?.left?.inkEdge ?? leftChars[leftChars.length - 1].x1) / sx : null;
   const penRight = rightChars.length && pen('right') ? (ri?.right?.inkEdge ?? rightChars[0].x0) / sx : null;
   if (penLeft == null && penRight == null) return hvReason(box, 'no pen on either side');
@@ -344,6 +345,11 @@ async function ocrTestHypothesis(box, name) {
 
   // ink already accounted for: the neighbour spans, and the other reader
   // lines whose rows reach into this line's window
+  // (Not the letters the reader read in the gap itself: where the bar leaves them open they are the hidden
+  // text's, and a wrong text has to answer for their ink. A mark there can be the open text's, a comma the bar
+  // runs into.)
+  const from = nb.left ? nb.left.x1 / sx : bx0, to = nb.right ? nb.right.x0 / sx : bx1;
+  const own = (s, g) => s.ocr.baseline === span.ocr.baseline && /[\p{L}\p{N}]/u.test(g.ch) && g.pen > from - 0.6 && g.pen < to - 0.6;
   const explained = [];
   const drawn = new Set();
   const draw = s => {
@@ -351,7 +357,7 @@ async function ocrTestHypothesis(box, name) {
     drawn.add(s.id);
     const si = pvSetsForBox(s);
     if (!si) return;
-    const glyphs = hvSpanGlyphs(s, sx, si);
+    const glyphs = hvSpanGlyphs(s, sx, si).filter(g => !own(s, g));
     if (!glyphs.length) return;
     const r = OCRRender.renderLine(si.primary, glyphs, s.ocr.baseline, { phy: s.ocr.phy || 0 });
     if (r.glyphs) explained.push(r);
@@ -375,15 +381,36 @@ async function ocrTestHypothesis(box, name) {
   // How well the start is known: what the neighbour's letters leave open (an edge from one letter is good to an
   // eighth of a pixel), and the error of the row's space where it was measured from its gaps. Two hundredths more
   // for the font's own rounding. On a page Word printed every letter is moved to the printer's grid besides, and no
-  // even layout lays them all (hvLoosePens): there the text and each of its words may stand GRID further off.
-  const page = hvPageRule(box.page), ruled = !!page.rule(hvMono(hvLine(span).glyphs)), grid = !ruled && page.loosePens().loose ? HV_GRID : 0;
+  // even layout lays them all (hvLoosePens): there the text and each of its words may stand GRID further off. Where
+  // the printer is known its grid lays them (hvPrinted). Then the text stands up to one of its units off (of 13,300
+  // texts in lines laid like that 95 % at most 0.9 to 1.1), and no word more than two from the others.
+  const page = hvPageRule(box.page), ruled = !!page.rule(hvMono(hvLine(span).glyphs)), printed = ruled ? null : await hvPrinted(text, set, spaceLine / sx);
+  const grid = printed ? Math.max(printed.step, HV_GRID) : !ruled && page.loosePens().loose ? HV_GRID : 0;
   const known = side => { const s = ri?.[side]; return (s?.penSlack ?? s?.slack ?? 0.125) / sx + (s?.spaceErr ?? 0) / sx * Math.max(1, s?.spaces ?? 1) + 0.02 + grid; };
   const spaceErr = Math.max(ri?.left?.spaceErr ?? 0, ri?.right?.spaceErr ?? 0) / sx, inner = (text.match(/ /g) || []).length;
   line.tolLeft = known('left'); line.tolRight = known('right') + inner * spaceErr; line.spaceTol = spaceErr + 0.02 + grid;
+  if (printed) Object.assign(line, { ways: printed.ways, spaces: null, drift: 2 * grid + inner * (spaceErr + 0.02) });
   // At an exact width on a page laid by a rule, the text stands where its neighbours put it and nowhere else.
   line.placed = ruled && !!ri?.exact && ri.x === box.x && ri.w === box.w && penLeft != null && penRight != null;
-  const v = OCRHypothesis.testHypothesis(info.page, info.det, set, line, boxObj, text,
-    { quant: span.ocr.quant ? pvQuant(info) : null, explained });
+  const opts = { quant: span.ocr.quant ? pvQuant(info) : null, explained }, test = (l, t, s = set) => OCRHypothesis.testHypothesis(info.page, info.det, s, l, boxObj, t, opts);
+  let v = test(line, text);
+  // A page can hold two builds of a face, and the reader takes for each glyph the first that fits: a bracket read
+  // in one stands beside text of the other. So a text is drawn in the page's main build as well.
+  const st = v.verdict === 'contradicted' && pvStyleOf(set), main = st && pvPageSet(box, { family: st.family, bold: !!st.bold, italic: !!st.italic }, set.sizePx);
+  if (main && main !== set) { const w = test(line, text, main); if (w.verdict !== 'contradicted') v = w; }
+  // A mark that touches the bar can be set tight or spaced, and a second space be a comma (hvReadings): what one
+  // reading contradicts another may bear out.
+  if (v.verdict === 'contradicted' && refined) {
+    // (the first of a side is the refiner's own: the gap the line already has)
+    const at = side => (hvPenSide(ri[side]) ? hvReadings(ri[side], side) : [{}]).map((c, k) => (k ? { gap: c.gap * spaceLine / sx, more: c.pre || c.post || '' } : { gap: line[side === 'left' ? 'gapLeft' : 'gapRight'], more: '' }));
+    for (const [l, r] of at('left').flatMap(l => at('right').map(r => [l, r])).slice(1)) {
+      const w = test({ ...line, gapLeft: l.gap, gapRight: r.gap, placed: false, ...(l.more || r.more ? { spaces: null, ways: null } : {}) }, l.more + text + r.more);
+      if (w.verdict !== 'contradicted') { v = w; break; }
+    }
+    // And a guess proves nothing wrong: a second space the black asked for, or the rest of a word it cuts.
+    const firm = side => (side === 'left' ? penLeft : penRight) != null && !ri[side]?.unsure && ri[side]?.kind !== 'fragment';
+    if (v.verdict === 'contradicted' && !firm('left') && !firm('right')) return hvReason(box, 'where the text stands is a guess');
+  }
   hypothesisView.reasons.delete(box.id);
   // plain data for box.verdicts (the render and the mismatch map stay here)
   const { render, mism, window: win, ...plain } = v;
@@ -740,6 +767,14 @@ function hvFaces(pageNum) {
     }
     return faces.get(g.run);
   };
+}
+// Where a text's letters stand on the grid of the printer this document was
+// sent to, page px: { ways: [[each letter …, the end], …], step }, or null (any
+// other document, or window.WordSource not installed).
+async function hvPrinted(text, set, space) {
+  const st = pvStyleOf(set);
+  if (!text || !st || typeof window.WordSource?.textPlaces !== 'function') return null;
+  return window.WordSource.textPlaces(text, { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() }, space).catch(() => null);
 }
 // A read line put together again from its boxes (line-boxes.js cuts a line at
 // a bar and at a change of face, ink or underline): its glyphs in page px at

@@ -455,6 +455,16 @@ last. Inspect `open,edge,unexplained,penFit` and `OCRHypothesisView.last`.
 - `no-evidence` covers too little visible ink or a missing glyph.
   A lone survivor without evidence has no positive support.
 
+A text is contradicted only if it has no other way to stand there.
+It is tried again in the page's main build of the face, because a
+bracket can be read in one build and the text be set in another, and
+with the other reading of a mark that touches the bar: a dash set
+tight or spaced, a second space that may be a swallowed comma. On a
+page Word sent to a printer the letters stand on the printer's grid,
+which `WordSource.textPlaces` gives. A word the refiner measured
+nothing from gives no place. Where only a guess gives one, the
+answer is null and not `contradicted`.
+
 Compare outside the black body. Remove the edge shade, allow one
 level of rounding and count actual shadows only. Skip edges too dark
 to distinguish levels. Top and bottom edges count only inside the

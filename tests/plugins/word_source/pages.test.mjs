@@ -399,6 +399,14 @@ test('a page laid by plain widths names no writer, and a bar on it is measured a
   }
 });
 
+test('where a text\'s letters stand is said on a printed page, by its printer\'s grid, and on no other', { skip }, async () => {
+  const { openDesk } = await load('word_source/desk.mjs'), source = await load('word_source/engine/word-source.mjs'), run = { family: 'Times New Roman', sizePt: 12 };
+  const of = (writer, type = 'places') => { const answer = openDesk({ ...source, recoverDocument: () => ({ source: true, writer, margins: {} }) }); answer({ type: 'look', pages: [] }); return answer({ type, text: 'Ann Lee', run, space: 3 }); };
+  const { ways, step } = of('word-printed-300'); assert.equal(step, 0.24); assert.ok(ways.length > 1 && ways.every(way => way.length === 7 && way[0] === 0));
+  assert.equal(of('word'), null); assert.equal(of(null), null, 'nobody known');
+  assert.equal(openDesk({ ...source, textPlaces: undefined, recoverDocument: () => ({ writer: 'word-printed', margins: {} }) })({ type: 'places', text: 'Ann', run }), null, 'an engine without it');
+});
+
 test('a confirmed manual Word break contributes no trailing space to the masked line', { skip }, async () => {
   const { openDesk } = await load('word_source/desk.mjs'), source = await load('word_source/engine/word-source.mjs');
   const run = { family: 'Times New Roman', sizePt: 12 }, column = { mode: 15, origin: 72, width: 348.3 };

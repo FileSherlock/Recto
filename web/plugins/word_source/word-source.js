@@ -140,6 +140,16 @@
     return got.why ? { writer, ...got } : { writer, filled: got.filled, far: got.far, strict: !!got.strict, loose: !!got.loose, slack: got.slack / .75, offs: got.offs.map(v => (v == null ? null : v / .75)) };
   }
 
+  // Where a text's letters stand on the grid of the printer this document was
+  // sent to, in page px (space too: how wide the line's blanks are):
+  // { ways: [[0, …, end], …], step }, every way they can. null for any other
+  // document (engine: textPlaces).
+  async function textPlaces(text, run, space) {
+    await ws.looking;
+    const seq = ws.seq, got = ws.found?.writer ? await ask({ type: 'places', text, run: { ...run, family: WP.familyOf(run.family) }, space: space * .75 }) : null;
+    return got && live(seq) ? { ways: got.ways.map(at => at.map(v => v / .75)), step: got.step / .75 } : null;
+  }
+
   // ── the page as Word text ──
 
   // Frames the user has not deleted (or has brought back with Redo).
@@ -273,5 +283,5 @@
     }, 1500);
   });
 
-  window.WordSource = { look, edit, back, documentBytes, fitBar, state: ws };
+  window.WordSource = { look, edit, back, documentBytes, fitBar, textPlaces, state: ws };
 })();

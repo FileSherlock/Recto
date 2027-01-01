@@ -89,11 +89,15 @@
     // opts.nudges: px added before each glyph (spaces excluded, in order) —
     // a word the law cannot write, laid as the page has it (lineLayout)
     const nudges = opts?.nudges ?? null;
+    // opts.pens: where each glyph stands from x0, px (spaces excluded), and then
+    // where the text ends: a text on a printer's grid, which no advances lay
+    // (word-source.mjs textPlaces). Nudges move it as ever
+    const places = opts?.pens ?? null;
     const glyphs = [], missing = [];
-    let x = x0, prev = null, prevSet = null, si = 0, gi = 0;
+    let x = x0, prev = null, prevSet = null, si = 0, gi = 0, moved = 0;
     for (const ch of text) {
       if (ch === ' ') {
-        const w = spaceWidths?.[si] ?? spaceAdv;
+        const w = spaceWidths?.[si] ?? (places ? 0 : spaceAdv);
         si++;
         if (w == null) { if (!missing.includes(' ')) missing.push(' '); continue; }
         x += w + ls; prev = null;
@@ -111,8 +115,9 @@
       }
       if (gm?.kern && prev !== null && prevSet === gs) { const k = gm.kern.get(prev + ch); if (k) x += k; }
       x += nudge;
+      if (places) { moved += nudge; x = x0 + places[gi - 1] + moved; }
       glyphs.push({ ch, pen: snapX(x), penRaw: x, adv, set: gs });
-      x += adv + ls; prev = ch; prevSet = gs;
+      x = places?.[gi] != null ? x0 + places[gi] + moved : x + adv + ls; prev = ch; prevSet = gs;
     }
     return { glyphs, advanceW: x - x0 - (ls && (glyphs.length || si) ? ls : 0), missing };
   }

@@ -58,10 +58,12 @@
   // as a range [lo, hi] before the palette. Two things are not known of a bar:
   // how its program rounds (a byte either way, on light edges as on dark ones:
   // 182 where the law says 181), and on a page saved with a palette which grey
-  // its edge had before it took the nearest one there is
+  // its edge had before it took the nearest one there is. (Of two as near it can
+  // have taken either: 78 where there are 77 and 79.)
+  const tookIt = (quant, x, v) => quant[x] === v || Math.abs(x - v) === Math.abs(x - quant[x]);
   function edgeRange(gb, ev, lin, quant) {
     let a = ev, b = ev;
-    if (quant) { while (a > 0 && quant[a - 1] === ev) a--; while (b < 255 && quant[b + 1] === ev) b++; }
+    if (quant) { while (a > 0 && tookIt(quant, a - 1, ev)) a--; while (b < 255 && tookIt(quant, b + 1, ev)) b++; }
     const p = [...edgePreds(gb, a, lin), ...edgePreds(gb, b, lin)];
     return [Math.max(0, Math.min(...p) - 1), Math.min(255, Math.max(...p) + 1)];
   }
@@ -92,7 +94,7 @@
     if (pv >= lo - t && pv <= hi + t) return true;
     if (has && pv > hi && pv <= hi + 2) { let q = hi; while (q < pv && !has[q]) q++; if (q === pv) return true; }
     if (has && pv < lo && pv >= lo - 2) { let q = lo; while (q > pv && !has[q]) q--; if (q === pv) return true; }
-    if (quant) for (let p = lo; p <= hi; p++) if (Math.abs(quant[p] - pv) <= t) return true;
+    if (quant) for (let p = lo; p <= hi; p++) if (Math.abs(quant[p] - pv) <= t || tookIt(quant, p, pv)) return true;
     return false;
   }
 
@@ -133,7 +135,12 @@
   //                      puts it (px): what the neighbour's letters leave open, and
   //                      the error of the space between them (default PEN_TOL)
   //           spaceTol = the error of the line's space between two words (default SPACE_TOL)
+  //           drift    = how far two words of the text can stand off each other in all
+  //                      (px), where that is less than spaceTol for every space
   //           spaces   = [px, …] what to add to each space of the text: kerning with it
+  //           ways     = [[px, …], …] where each letter of the text stands from its start,
+  //                      and where it ends: on a page a printer's grid laid, each way
+  //                      it can have (word-source.mjs textPlaces)
   //           placed   = both neighbours are measured, the text fits between them
   //                      and a rule lays the page: it stands where they put it,
   //                      and nowhere else (a printer's grid would move letters)
@@ -179,7 +186,7 @@
       unexplained: 0, edgeOnly: false });
 
     // 1. layout: advance first (pen0 may hang on it), then at the real pen
-    const laid = { spaceAdv: spaceLine ?? undefined, metrics: line.metrics ?? null, spaceWidths: line.spaces && spaceLine != null ? line.spaces.map(k => spaceLine + k) : null };
+    const laid = { spaceAdv: spaceLine ?? undefined, metrics: line.metrics ?? null, spaceWidths: line.spaces && spaceLine != null ? line.spaces.map(k => spaceLine + k) : null, pens: null };
     const lay0 = R.layoutLine(set, text, 0, laid);
     if (lay0.missing.length) return none('missing', { missing: lay0.missing });
     let pens = []; const places = [];                         // on the quarters round the neighbours' places, and those themselves
@@ -187,7 +194,7 @@
     else {
       const est = [];
       if (line.penLeft != null && gapLeft != null) { est.push(line.penLeft + gapLeft); places.push([est.at(-1), line.tolLeft ?? PEN_TOL]); }
-      if (line.penRight != null && gapRight != null) { est.push(line.penRight - gapRight - lay0.advanceW); places.push([est.at(-1), line.tolRight ?? PEN_TOL]); }
+      if (line.penRight != null && gapRight != null) { est.push(line.penRight - gapRight - lay0.advanceW); places.push([est.at(-1), line.tolRight ?? PEN_TOL, true]); }
       if (!est.length) return none('no-pen');
       const dist = p => Math.min(...est.map(e => Math.abs(p - e)));
       const seen = new Set();
@@ -229,13 +236,24 @@
     // word is seen on the way, and one start for each has to fit in a chain. More room
     // lets other names in: with a quarter for the text and one for each word
     // `Liza Gomes` passed for `Lisa Gomez`.
+    // (A word is judged by the quarters its letters round to, and the same ones come back: from the other neighbour's
+    // place, from another start, in another way of a printer's grid. What spoke against it there is kept in `spoke`,
+    // and nothing is drawn of which that is known for every word.)
+    const spoke = new Map();
     const standsAt = ([p, room]) => {
-      const raw = R.layoutLine(set, text, p, laid).glyphs.map(g => g.penRaw), between = words.length > 1 ? line.spaceTol ?? SPACE_TOL : 0, free = words.map(() => []);
-      const columns = words.map((at, k) => [Math.floor(raw[at]) - 1, (words[k + 1] ? raw[words[k + 1]] : Infinity) - 1]);      // the page's that are this word's
-      for (const { lo, hi, d } of turns(raw, room + between * (words.length - 1))) {
-        const v = weigh(p, { nudges: nudgesOf(words.map(() => d)), noSlack: true, limit: Infinity });
-        if (Math.abs(d) <= room && keep(v, p + d)) return true;
-        if (words.length > 1 && v.mism) for (const [k, [a, b]] of columns.entries()) { const { x0, w, h } = v.window; let n = 0; for (let x = Math.max(0, a - x0); x < Math.min(w, b - x0) && !n; x++) for (let y = 0; y < h && !n; y++) n += v.mism[y * w + x]; if (!n) free[k].push([lo, hi]); }
+      const { glyphs } = R.layoutLine(set, text, p, laid), raw = glyphs.map(g => g.penRaw), between = words.length > 1 ? line.spaceTol ?? SPACE_TOL : 0, free = words.map(() => []);
+      // the page's columns that are this word's, from the middle of one blank to the middle of the next: laid a pixel
+      // off, the word behind a blank would else speak against the one before it
+      const middle = k => Math.round((glyphs[words[k] - 1].penRaw + glyphs[words[k] - 1].adv + raw[words[k]]) / 2), columns = words.map((_, k) => [k ? middle(k) : -Infinity, k + 1 < words.length ? middle(k + 1) : Infinity]);
+      for (const { lo, hi, d } of turns(raw, room + Math.min(between * (words.length - 1), line.drift ?? Infinity))) {
+        const keys = words.map((at, k) => { let key = `${k}:`; for (let i = at, end = words[k + 1] ?? letters; i < end; i++) key += 4 * R.snapX(raw[i] + d) + ' '; return key; }), whole = keys.join('');
+        const inRoom = Math.abs(d) <= room, against = keys.reduce((n, key) => n + (spoke.get(key) ?? NaN), 0);
+        if (Number.isNaN(against) || (inRoom && !spoke.has(whole) && against < (best?.key[0] === 2 ? best.key[1] : 1))) {
+          const v = weigh(p, { nudges: nudgesOf(words.map(() => d)), noSlack: true, limit: Infinity });
+          if (inRoom) { if (keep(v, p + d)) return true; spoke.set(whole, true); }
+          if (v.mism) for (const [k, [a, b]] of columns.entries()) { const { x0, w, h } = v.window; let n = 0; for (let x = Math.max(0, a - x0); x < Math.min(w, b - x0); x++) for (let y = 0; y < h; y++) n += v.mism[y * w + x]; spoke.set(keys[k], Math.min(n, spoke.get(keys[k]) ?? n)); }
+        }
+        keys.forEach((key, k) => { if (spoke.get(key) === 0) free[k].push([lo, hi]); });
       }
       // what two lists of ranges have in common, the second one wider by `more`. Ranges that touch are made one: kept
       // apart they multiply from word to word, and a phrase of nine words took all the memory there is
@@ -251,7 +269,9 @@
     // Where they do not know it, or a letter stands off its place (a pair nobody has
     // seen kerned), the quarters within 1¼ px, and round the best of them, if few
     // pixels speak against it, the sixteenths.
-    if (!places.some(standsAt) && !(line.placed && places.length)) {
+    // (evenly laid as well where a printer's grid moved the letters: of its ways one is right, but not every line keeps to them)
+    const standsSomeWay = [...(line.ways ?? []), null].some(way => { laid.pens = way; return places.some(([p, room, end]) => standsAt([end && way ? p + lay0.advanceW - way.at(-1) : p, room])); });
+    if (!standsSomeWay && !(line.placed && places.length)) {
       if (!pens.some(tryAt) && line.pen0 == null && best.v.verdict === 'contradicted' && best.key[1] <= FEW) { const p0 = best.p; [1, -1, 2, -2, 3, -3].some(d => tryAt(p0 + d / 16)); }
     }
     // 2. the width: the name must not OVERRUN its right neighbour — its end
@@ -397,13 +417,16 @@
     // is never contradicted by it.
     const ranges = rangesOf(!!set.linear, quant);
     const white = quant ? quant[255] : 255, has = greysOf(page);
-    const inkedBy = (x, y) => {
+    // the ink of what stands beside the text, or on the lines above and below: its byte there, 255 for none
+    const besideInk = (x, y) => {
+      let g = 255;
       for (const w of explained) {
         const rx = x - w.x0, ry = y - w.y0;
-        if (rx >= 0 && ry >= 0 && rx < w.w && ry < w.h && w.gray[ry * w.w + rx] < 255) return true;
+        if (rx >= 0 && ry >= 0 && rx < w.w && ry < w.h) g = Math.min(g, w.gray[ry * w.w + rx]);
       }
-      return false;
+      return g;
     };
+    const inkedBy = (x, y) => besideInk(x, y) < 255, twoInks = rangesOf(!!set.linear, null);
 
     // the bar's top and bottom ROWS judge too, where they are this line's
     // own: strictly inside the box's columns (a corner composites both
@@ -477,7 +500,7 @@
       }
       return list;
     };
-    return { cells, mask, white, has, boxes, inkedBy, ranges };
+    return { cells, mask, white, has, boxes, inkedBy, besideInk, twoInks, ranges };
   }
 
   // the comparison itself, for one laid-out candidate
@@ -504,7 +527,7 @@
     const jBot = line.bot != null ? Math.min(wy1, line.bot) : wy1;
     const W = wx1 - wx0, H = wy1 - wy0;
     const mism = new Uint8Array(Math.max(0, W * H));
-    const { mask, white, has, boxes, inkedBy, ranges } = bar;
+    const { mask, white, has, boxes, inkedBy, besideInk, twoInks, ranges } = bar;
     // what darkens the edge's column and goes on just outside the bar is the
     // neighbour's letter, where nobody read it: a > the text touches, cut by the
     // bar. (Of a letter that was read, inkedBy knows every pixel.)
@@ -566,6 +589,11 @@
       const g = inR ? r.gray[ry * r.w + rx] : 255, hits = inR ? r.hits[ry * r.w + rx] : 0;
       const mi = (y - wy0) * W + (x - wx0);
       const t = tol && hits > 1 ? 2 * tol : tol;
+      // A bracket can lean over the text's first letter: both have ink in the cell, and
+      // the page shows one laid over the other. Taken for the letter alone, one such
+      // pixel contradicted `(Wolf)` and its like. (Or the letter alone: what the reader
+      // read at a bar can be the hidden text's own letter.)
+      const beside = g < 255 ? besideInk(x, y) : 255, both = beside < 255 ? twoInks(beside, g) : null;
       if (ev) {                                             // an edge: the composite is judged,
         const dk = ev < 160, slack = 1;                     // with the compositor's byte of slack
         // an edge byte is the shadow's whole dynamic range ((255·k)>>8 is
@@ -579,7 +607,7 @@
         if (pv > bare[1] + t) continue;
         let range = ranges(g, ev);
         if (link && g < 255) range = [range[0], Math.max(range[1], ranges(blue(g), ev)[1])];
-        const ok = inRange(range, pv, t, quant, has);
+        const ok = inRange(range, pv, t, quant, has) || (!!both && inRange([ranges(both[0], ev)[0], ranges(both[1], ev)[1]], pv, t, quant, has));
         const c = dk ? dark : edge;
         // a match is evidence only where the page SHOWS a shadow: the
         // bar's own byte under a glyph's faint pixel says nothing (the
@@ -600,7 +628,7 @@
       if (g < 255 && pv === white && (colourInk(x, y, pOff, g) || (link && boxes.some(b => x >= b.x0 - 2 && x <= b.x1 + 1 && y >= b.y0 - 1 && y <= b.y1)))) continue;
       if (g < 255) {                                        // open page: the glyph's own byte
         open.ink++;
-        if (pageDist(page, pOff, g, quant) <= t) open.match++;
+        if (pageDist(page, pOff, g, quant) <= t || (both && inRange(both, pv, t, quant, has))) open.match++;
         else { open.differ++; wrong++; mism[mi] = 1; }
       } else if (pv !== white && y >= jTop && y < jBot && !inkedBy(x, y)) {
         unexplained++; wrong++; mism[mi] = 1;               // page ink nothing draws

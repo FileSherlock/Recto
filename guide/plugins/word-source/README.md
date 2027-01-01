@@ -105,6 +105,13 @@ behind it move a little. Such a seam may lie under the bar, where nobody sees it
 text may have some in its line, up to four, as an open line may. Documents without a seam
 elsewhere are held to the strict rule.
 
+`WordSource.textPlaces(text, run, space)` says where a text's letters stand on the grid of
+the printer the document was sent to, where its line cannot be laid: `{ ways, step }`, page
+pixels, each way the places of the letters from the first one and the text's end. There are a
+few ways, because a letter moves by one printer unit where the line has run too far from the
+exact widths, and how far it had run at the bar is not known. null for a document nobody
+printed. The OCR tool's pixel test tries them all.
+
 When Word saved the file on a printer grid, `strict` means the visible letters must
 be within 0.10125 pt (0.135 page pixels at 96 dpi). The grid already accounts for
 rounding. The reader puts about one letter in a hundred a step aside, so a few letters on

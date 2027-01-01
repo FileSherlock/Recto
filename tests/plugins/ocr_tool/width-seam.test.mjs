@@ -32,7 +32,7 @@ function page({ laws = {}, boxes = [] } = {}) {
   const ctx = { console, state: { docHash: 'd', pageWidth: 816 }, utbState: { boxes }, GEO: { docPxPerPt: () => 4 / 3, docScale: () => 400 / 3 },
     OCRRender: R, RedactionRefiner: null, pvKernTables: new Map(),
     pvStyleOf: set => STYLE[set.name], pvSetStyle: name => STYLE[name],
-    pvPageLaw: (span, set) => laws[set.name] || null,
+    pvPageLaw: (span, set) => laws[set.name] || null, pvPageSet: () => null,
     pvLaw: (box, set) => ({ ...laws[set.name], kerned: !!box.kerning, kern: new Map(box.kerning ? Object.entries(KERN) : []) }),
     pvSetsForBox: box => ({ primary: Object.values(SETS).find(s => STYLE[s.name].bold === box.bold) }),
     FontCatalog: { metrics: async () => ({ kern: KERN }) },
@@ -203,6 +203,82 @@ test('the pixel test is told how well the start of a text is known: closely, and
   const less = await told(false, info(side(undefined, 0.06, 2), side(0.02, 0.06))); near(less.tolLeft, 0.125 + 0.12 + 0.02); near(less.tolRight, 0.02 + 0.06 + 0.02 + 0.06); near(less.spaceTol, 0.08);
   const printed = await told(true, info(side(0.03, 0), side(0.02, 0))); near(printed.tolLeft, 0.2); near(printed.tolRight, 0.19); near(printed.spaceTol, 0.17); assert.equal(printed.placed, false, 'no rule lays it');
   near((await told(false, null)).tolLeft, 0.145, 1e-9);
+});
+
+// `memo [bar] memo` put to the pixel test, which answers each question by `says(line, text, set)`: what it was asked, and what comes back
+async function asked({ refineInfo, says = () => 'contradicted', text = 'Ann Lee', gap = null, main = null, textPlaces = null, rows = [] }) {
+  const spans = [line('memo', { start: 100 }), line('memo', { start: 200 })], calls = [], drawn = [];
+  spans.forEach((s, k) => { s.id = `s${k}`; Object.assign(s.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); });
+  if (gap) { const more = line(gap.text, { start: gap.at }); more.id = 'gap'; Object.assign(more.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); spans.push(more); }
+  const ctx = page({ laws: { reg16: law(false) }, boxes: [...rows, ...spans] });
+  Object.assign(ctx, { ocrToolState: { sets: [] }, pvEnsureSets: async () => {}, pvSetsForBox: () => ({ primary: SETS.reg16, byName: new Map(Object.entries(SETS)) }), pvFaceOfSet: () => ({}), pvSpaceAdv: () => 4, pvPageSet: () => main,
+    pvPageInfo: () => ({ page: { w: 816, h: 1056 }, det: { objects: [{ type: 'box', x0: 136, y0: 36, x1: 196, y1: 54 }] } }),
+    OCRHypothesis: { testHypothesis: (...a) => { calls.push({ ...a[3], text: a[5], set: a[2].name }); return { verdict: says(a[3], a[5], a[2].name) }; } },
+    OCRRender: { ...R, renderLine: (set, glyphs) => { drawn.push(glyphs.map(g => g.ch).join('')); return { glyphs: 0 }; }, pageMetrics: () => ({}), layoutLine: (set, t) => ({ missing: [], advanceW: t.length * 8 }) } });
+  if (textPlaces) ctx.WordSource = { textPlaces };
+  const word = (span, x0) => ({ text: 'memo', x0, x1: x0 + 32, span });
+  ctx.RedactionRefiner = { ...ctx.RedactionRefiner, neighboursFor: () => ({ source: 'ocr', left: word(spans[0], 100), right: word(spans[1], 200), spans }) };
+  const v = await ctx.ocrTestHypothesis({ id: 'r', type: 'redaction', page: 1, x: 136, y: 36, w: 60, h: 18, bold: false, italic: false, refineInfo }, text);
+  return { verdict: v?.verdict ?? null, calls, drawn, why: ctx.OCRHypothesisView.reasons.get('r') ?? null };
+}
+const WORD = { kind: 'word', edge: 136, inkEdge: 132, space: 4, spaces: 1, penSlack: 0.03, spaceErr: 0 }, NEXT = { ...WORD, edge: 196, inkEdge: 200 };
+const refinedTo = (left, right) => ({ source: 'ocr', x: 136, w: 60, exact: true, left, right });
+
+test('a word the refiner measured nothing from gives the pixel test no place', { skip }, async () => {
+  // 30 px off and measured by nobody, it put every text a space after itself and contradicted the right one
+  const both = (await asked({ refineInfo: refinedTo(WORD, NEXT) })).calls[0], right = (await asked({ refineInfo: refinedTo(null, NEXT) })).calls[0];
+  assert.deepEqual([both.penLeft, both.penRight], [132, 200]); assert.deepEqual([right.penLeft, right.penRight], [null, 200]);
+  const none = await asked({ refineInfo: refinedTo(null, null) });
+  assert.deepEqual([none.verdict, none.calls.length, none.why], [null, 0, 'no pen on either side']);
+  // what it said of the bar before somebody moved it says nothing about this one
+  const moved = (await asked({ refineInfo: { ...refinedTo(null, null), x: 130 } })).calls[0]; assert.deepEqual([moved.penLeft, moved.penRight], [132, 200]);
+});
+
+test('a dash that touches the bar: the pixel test lays the text tight, then a space further on', { skip }, async () => {
+  const dash = { ...WORD, kind: 'punct', reason: 'abuts', token: '–', edge: 132, space: 0, spaces: 0 };
+  const spaced = await asked({ refineInfo: refinedTo(dash, NEXT), says: l => (l.gapLeft === 4 ? 'consistent' : 'contradicted') });
+  assert.deepEqual([spaced.verdict, spaced.calls.map(c => c.gapLeft)], ['consistent', [0, 4]]);
+  const tight = await asked({ refineInfo: refinedTo(dash, NEXT), says: () => 'consistent' }); assert.equal(tight.calls.length, 1, 'the first reading holds');
+  const neither = await asked({ refineInfo: refinedTo(dash, NEXT) }); assert.deepEqual([neither.verdict, neither.calls.length], ['contradicted', 2]);
+  const word = await asked({ refineInfo: refinedTo(WORD, NEXT) }); assert.equal(word.calls.length, 1, 'a word has one reading');
+});
+
+test('a comma the black may hide is laid with the text, and the rest of a word is not laid twice', { skip }, async () => {
+  const two = { ...NEXT, edge: 192, space: 8, spaces: 2, unsure: true };
+  const comma = await asked({ refineInfo: refinedTo(WORD, two), says: (l, t) => (t.endsWith(',') ? 'consistent' : 'contradicted') });
+  assert.deepEqual([comma.verdict, comma.calls.map(c => [c.text, c.gapRight])], ['consistent', [['Ann Lee', 8], ['Ann Lee,', 4]]]);
+  const cut = { kind: 'fragment', hidden: 'ry', edge: 152, inkEdge: 132, space: 4 }, part = await asked({ refineInfo: refinedTo(cut, two) });
+  assert.deepEqual(part.calls.map(c => [c.text, c.gapLeft, c.gapRight]), [['Ann Lee', 20, 8], ['Ann Lee,', 20, 4], ['Ann Lee', 4, 8], ['Ann Lee,', 4, 4]]);
+});
+
+test('where only a guess places the text, its letters contradict nothing', { skip }, async () => {
+  const guess = { ...NEXT, edge: 192, space: 8, spaces: 2, unsure: true }, at = (left, right, says) => asked({ refineInfo: refinedTo(left, right), says });
+  const only = await at(null, guess); assert.deepEqual([only.verdict, only.why], [null, 'where the text stands is a guess']);
+  assert.equal((await at(null, guess, () => 'consistent')).verdict, 'consistent', 'what fits there fits');
+  assert.equal((await at(WORD, guess)).verdict, 'contradicted', 'the other side is known'); assert.equal((await at(null, NEXT)).verdict, 'contradicted');
+});
+
+test('letters the reader read in the gap are the hidden text\'s, a mark there can be the line\'s', { skip }, async () => {
+  assert.deepEqual((await asked({ refineInfo: refinedTo(WORD, NEXT), gap: { text: 'L,', at: 180 } })).drawn, ['memo', 'memo', ',']);
+});
+
+test('a page set in two builds of a face: a text one of them draws right is not contradicted', { skip }, async () => {
+  const main = { name: 'reg16b', sizePx: 16 }, run = says => asked({ refineInfo: refinedTo(WORD, NEXT), main, says });
+  const other = await run((l, t, set) => (set === 'reg16b' ? 'consistent' : 'contradicted')); assert.deepEqual([other.verdict, other.calls.map(c => c.set)], ['consistent', ['reg16', 'reg16b']]);
+  assert.equal((await run(() => 'contradicted')).verdict, 'contradicted'); assert.equal((await run(() => 'consistent')).calls.length, 1);
+  assert.equal((await asked({ refineInfo: refinedTo(WORD, NEXT), main: SETS.reg16 })).calls.length, 1, 'the same build is not asked twice');
+});
+
+test('on a printer\'s page the letters stand on its grid, every way they can, with a unit of room', { skip }, async () => {
+  const wanted = [], ways = [[0, 8.3, 16, 28.3, 36, 44.3, 52.3], [0, 8, 16, 28.3, 36, 44.3, 52.3]], textPlaces = async (text, run, space) => { wanted.push([text, run.family, run.sizePt, space]); return { ways, step: 0.32 }; };
+  const [call] = (await asked({ refineInfo: refinedTo(WORD, NEXT), textPlaces })).calls; assert.deepEqual(wanted, [['Ann Lee', 'Face', 12, 4]]);
+  assert.equal(call.ways, ways); near(call.tolLeft, 0.03 + 0.02 + 0.32); near(call.spaceTol, 0.02 + 0.32); near(call.drift, 0.64 + 0.02); assert.equal(call.spaces, null);
+  assert.equal((await asked({ refineInfo: refinedTo(WORD, NEXT), textPlaces: async () => null })).calls[0].ways, undefined, 'a page no printer laid');
+  assert.equal((await asked({ refineInfo: refinedTo(WORD, NEXT), textPlaces: async () => { throw new Error('gone'); } })).calls[0].ways, undefined);
+  const rows = ['another statement reached', 'several persons wanted answers', 'neither letter arrived monday', 'certain numbers changed places'].map((t, i) => Object.assign(laid(t, 100.2), { id: `t${i}` }));
+  assert.equal((await asked({ refineInfo: refinedTo(WORD, NEXT), textPlaces, rows })).calls[0].ways, undefined, 'a page a browser\'s rule lays'); assert.equal(wanted.length, 1, 'nobody was asked');
+  // a comma that may stand under the black too is not in the ways
+  const two = { ...NEXT, edge: 192, space: 8, spaces: 2, unsure: true }, comma = (await asked({ refineInfo: refinedTo(WORD, two), textPlaces })).calls; assert.deepEqual(comma.map(c => [c.text, c.ways]), [['Ann Lee', ways], ['Ann Lee,', null]]);
 });
 
 test('words in two faces beside the bar: each text is measured in both, the nearer counts, and no pixel verdict is given', { skip }, async () => {
