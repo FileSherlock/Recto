@@ -8,6 +8,7 @@
 //   lineEnds          Infer paragraph constraints on a line's ends.
 //   tryBar            Test proposed text against the visible letters.
 //   textPlaces        Place a text's letters on a printer's grid.
+//   placesBehind      Place them by the letters before the bar.
 //
 // If only margins and breaks support Word, report an unknown writer
 // and retain the observed positions. Optionally supply faces(run) with
@@ -15,7 +16,7 @@
 // applies when ligatures are enabled. Use word-line.mjs for layout and
 // word-docx.mjs for export. The caller handles files and fonts.
 import { layoutUnits } from './word-layout.mjs';
-import { WRITERS, countRuns, designWidth, gridOf, inTables, kernedIn, layParagraph, letter, placeUnits, sameRun, shareLigature, toUnits } from './word-line.mjs';
+import { WRITERS, countRuns, designWidth, gridOf, inTables, kernedIn, layParagraph, letter, placeUnits, printedPens, sameRun, shareLigature, toUnits } from './word-line.mjs';
 import { COVERS, EIGHTH, LABEL as LIST, SPREAD, STEPS, onStep, blankAfter, blankBefore, cutAtDash, evened, explainRow, lettersOf, likelyTwips, pensOf, plainPens, recount, recountBar, runsOf, settle, settleEdits, startTwips, stretchesOf, tryTexts } from './word-rows.mjs';
 
 const sum = (list, f = v => v) => list.reduce((s, v) => s + f(v), 0);
@@ -1033,7 +1034,7 @@ export function tryBar(row, at, texts, { writer, margins, faces = null }, { run,
 }
 
 // Where a text's letters stand on the grid of the printer the document was sent
-// to, for a bar whose line cannot be laid (tryBar lays it where it can). A letter
+// to, if nothing is known of the line before it (placesBehind). A letter
 // is as wide as whole printer units make it, and where the line has run more than
 // a unit and a half from the exact widths, the next one moves by a unit
 // (layoutUnits). Which one that is hangs on how far the line was off at the bar,
@@ -1063,6 +1064,42 @@ export function textPlaces(text, { writer, margins }, run, space = null) {
     if (!ways.has(pens.join())) ways.set(pens.join(), pens);
   }
   return { ways: [...ways.values()], step };
+}
+
+// The same where the letters before the bar say more: from them it is known where
+// the line starts on the grid and how far it is off when it reaches the bar, and
+// so where each hidden letter stands, whatever comes behind. How far the blanks
+// of a justified line are stretched the letters before the bar say too, but not to
+// the last unit, so each stretch that puts them where they are seen counts.
+// text with the blanks around it; row, at, found, run: as for tryBar.
+//   -> [[each letter without the blanks …, the end of the last], …], points on the
+//      page, at most six, the likeliest first (few letters before the bar leave many
+//      more open, and then none of them is worth much); [] where no layout explains
+//      the letters, or null for a document nobody printed
+export function placesBehind(row, at, text, { writer, margins }, run) {
+  const profile = WRITERS[writer], place = margins?.place ?? null;
+  if (profile?.pdf !== 'placed' || margins?.look?.kern || !(at > 0)) return null;
+  const laid = recountBar(settle([row], place)[0], at, writer), grid = gridOf(profile.dpi), unit = grid.unitPt;
+  const from = stretchesOf(laid).filter(([i, , after]) => after === 'tab' && i <= laid.glyphs[at - 1].i).at(-1)?.[0] ?? 0;
+  const left = laid.glyphs.slice(0, at).filter(g => g.i >= from), own = [...text].map(c => letter(c, run, writer)), last = own.findLastIndex(g => g && g.c !== ' ');
+  const before = left.length ? lettersOf(laid, left[0].i, left.at(-1).i + 1, writer, { apart: true }) : null;
+  if (!before || last < 0 || own.some(g => !g)) return null;
+  const glyphs = [...before, ...own], n = before.length, limit = EIGHTH + (place?.slack ?? 0), blanks = before.filter(g => g.c === ' ').length, stretches = [0];
+  if (blanks) {
+    const each = ((left.at(-1).x - left[0].x) / unit - sum(before.slice(0, -1), g => g.a)) / blanks, room = 2 * EIGHTH / unit + 1.5;
+    for (let d = 0; d <= room; d += 0.1) stretches.push((each * blanks + d) / blanks, (each * blanks - d) / blanks);
+  }
+  const found = new Map();
+  for (const more of stretches) {
+    const units = layoutUnits([...glyphs.map(g => (g.c === ' ' && more ? { ...g, a: g.a + more, b: g.b + Math.round(more * grid.scale) } : g)), { a: 0, b: 0 }], grid).s.slice(0, -1);
+    for (let u = Math.round(left[0].x / unit) - 3; u <= left[0].x / unit + 3.5; u++) {
+      const pens = printedPens(glyphs, units, u, profile), off = Math.max(...left.map(g => Math.abs(pens[g.i - left[0].i] - g.x)));
+      if (off > limit) continue;
+      const own_ = [...own.flatMap((g, i) => (g.c === ' ' ? [] : [pens[n + i]])), pens[n + last] + units[n + last] * unit], key = own_.map(x => Math.round(x / unit)).join();
+      if (!(found.get(key)?.off <= off)) found.set(key, { off, pens: own_ });
+    }
+  }
+  return [...found.values()].sort((p, q) => p.off - q.off).slice(0, 6).map(f => f.pens.map(x => x * (place?.scale ?? 1) + (place?.shift ?? 0)));
 }
 
 // How much room a filled line has left, points, once the next line's first word

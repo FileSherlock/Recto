@@ -110,7 +110,10 @@ the printer the document was sent to, where its line cannot be laid: `{ ways, st
 pixels, each way the places of the letters from the first one and the text's end. There are a
 few ways, because a letter moves by one printer unit where the line has run too far from the
 exact widths, and how far it had run at the bar is not known. null for a document nobody
-printed. The OCR tool's pixel test tries them all.
+printed. The OCR tool's pixel test tries them all. Asked with `places: true`, `fitBar`
+says instead where each text's letters stand in this very line, by the letters before the
+bar, up to six ways. A line that has no width to give, as a ragged one at its end, can still
+say that. The pixel test asks for it when everything else speaks against a text.
 
 When Word saved the file on a printer grid, `strict` means the visible letters must
 be within 0.10125 pt (0.135 page pixels at 96 dpi). The grid already accounts for

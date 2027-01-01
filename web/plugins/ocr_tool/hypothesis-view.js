@@ -398,6 +398,12 @@ async function ocrTestHypothesis(box, name) {
   // in one stands beside text of the other. So a text is drawn in the page's main build as well.
   const st = v.verdict === 'contradicted' && pvStyleOf(set), main = st && pvPageSet(box, { family: st.family, bold: !!st.bold, italic: !!st.italic }, set.sizePx);
   if (main && main !== set) { const w = test(line, text, main); if (w.verdict !== 'contradicted') v = w; }
+  // The letters before the bar say how far the line is off there, and so where each hidden letter stands, also behind
+  // a place in the line where the count of units starts again. The plugin that knows the printer lays the line.
+  if (v.verdict === 'contradicted' && printed) for (const own of (await hvPrinterHole(box, nb, set, [text], false, true))?.get?.(text) ?? []) {
+    const at = own.pens.map(x => x / sx), w = test({ ...line, ways: [at.map(x => x - at[0])], penLeft: at[0], gapLeft: 0, penRight: null, tolLeft: 0.05, spaceTol: 0.02, drift: 0.02, placed: true }, own.text);
+    if (w.verdict !== 'contradicted') { v = w; break; }
+  }
   // A mark that touches the bar can be set tight or spaced, and a second space be a comma (hvReadings): what one
   // reading contradicts another may bear out.
   if (v.verdict === 'contradicted' && refined) {
@@ -682,7 +688,7 @@ const hvPrinterKnown = () => { const w = window.WordSource?.state?.found?.writer
 // several justified lines (asked of 436 such lines with their last words hidden,
 // 376 can be laid: the hidden words fit 99.7 % of them, 1.06 % of names do).
 // Where the paragraph does not say, { why }.
-async function hvPrinterHole(box, nb, set, texts, prefix = false) {
+async function hvPrinterHole(box, nb, set, texts, prefix = false, places = false) {
   const ri = box.refineInfo, st = pvStyleOf(set), bare = !nb.left ? 'left' : !nb.right ? 'right' : null;
   if (typeof window.WordSource?.fitBar !== 'function' || !st || !(nb.left || nb.right) || !ri || ri.source !== (prefix ? 'ocr-tolerant' : 'ocr') || ri.x !== box.x || ri.w !== box.w) return null;
   if ((nb.left && !hvPenSide(ri.left)) || (nb.right && !hvPenSide(ri.right))) return null;
@@ -701,8 +707,10 @@ async function hvPrinterHole(box, nb, set, texts, prefix = false) {
     return face && { page: info.page, mask: info.mask, face, FT: FTRaster, E: BlindOCR };
   };
   const got = await window.WordSource.fitBar(box, all.flatMap(t => readings.map(c => stands(t, c))),
-    { left: nb.left?.span ?? null, right: nb.right?.span ?? null, ...(nb.remnants?.length ? { shows: nb.reach } : {}), ...(prefix ? { raster } : {}), run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
+    { left: nb.left?.span ?? null, right: nb.right?.span ?? null, ...(nb.remnants?.length ? { shows: nb.reach } : {}), ...(prefix ? { raster } : {}), places, run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
   if (!got) return null;
+  // (places: not whether they fit, but where each text's letters stand on the printer's grid, every way the line allows)
+  if (places) return new Map(all.map((t, i) => [t, readings.flatMap((c, k) => got[i * readings.length + k].map(pens => ({ text: stands(t, c).trim(), pens })))]));
   if (!got.offs) return { why: got.why, side: got.side ?? (got.why === 'short' ? bare : null) };
   const best = new Map(all.map((t, i) => {
     let own = null;

@@ -206,7 +206,7 @@ test('the pixel test is told how well the start of a text is known: closely, and
 });
 
 // `memo [bar] memo` put to the pixel test, which answers each question by `says(line, text, set)`: what it was asked, and what comes back
-async function asked({ refineInfo, says = () => 'contradicted', text = 'Ann Lee', gap = null, main = null, textPlaces = null, rows = [] }) {
+async function asked({ refineInfo, says = () => 'contradicted', text = 'Ann Lee', gap = null, main = null, textPlaces = null, fitBar = undefined, rows = [] }) {
   const spans = [line('memo', { start: 100 }), line('memo', { start: 200 })], calls = [], drawn = [];
   spans.forEach((s, k) => { s.id = `s${k}`; Object.assign(s.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); });
   if (gap) { const more = line(gap.text, { start: gap.at }); more.id = 'gap'; Object.assign(more.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); spans.push(more); }
@@ -215,7 +215,7 @@ async function asked({ refineInfo, says = () => 'contradicted', text = 'Ann Lee'
     pvPageInfo: () => ({ page: { w: 816, h: 1056 }, det: { objects: [{ type: 'box', x0: 136, y0: 36, x1: 196, y1: 54 }] } }),
     OCRHypothesis: { testHypothesis: (...a) => { calls.push({ ...a[3], text: a[5], set: a[2].name }); return { verdict: says(a[3], a[5], a[2].name) }; } },
     OCRRender: { ...R, renderLine: (set, glyphs) => { drawn.push(glyphs.map(g => g.ch).join('')); return { glyphs: 0 }; }, pageMetrics: () => ({}), layoutLine: (set, t) => ({ missing: [], advanceW: t.length * 8 }) } });
-  if (textPlaces) ctx.WordSource = { textPlaces };
+  if (textPlaces) ctx.WordSource = { textPlaces, fitBar };
   const word = (span, x0) => ({ text: 'memo', x0, x1: x0 + 32, span });
   ctx.RedactionRefiner = { ...ctx.RedactionRefiner, neighboursFor: () => ({ source: 'ocr', left: word(spans[0], 100), right: word(spans[1], 200), spans }) };
   const v = await ctx.ocrTestHypothesis({ id: 'r', type: 'redaction', page: 1, x: 136, y: 36, w: 60, h: 18, bold: false, italic: false, refineInfo }, text);
@@ -279,6 +279,18 @@ test('on a printer\'s page the letters stand on its grid, every way they can, wi
   assert.equal((await asked({ refineInfo: refinedTo(WORD, NEXT), textPlaces, rows })).calls[0].ways, undefined, 'a page a browser\'s rule lays'); assert.equal(wanted.length, 1, 'nobody was asked');
   // a comma that may stand under the black too is not in the ways
   const two = { ...NEXT, edge: 192, space: 8, spaces: 2, unsure: true }, comma = (await asked({ refineInfo: refinedTo(WORD, two), textPlaces })).calls; assert.deepEqual(comma.map(c => [c.text, c.ways]), [['Ann Lee', ways], ['Ann Lee,', null]]);
+});
+
+test('on a printed page a text is tried where the letters of its line put it, every way they allow', { skip }, async () => {
+  const textPlaces = async () => ({ ways: [[0, 8, 16, 28, 36, 44, 52]], step: 0.16 }), one = [136.1, 144.1, 152.3, 164.2, 172.2, 180.1, 188.2], two = one.map(x => x + 0.2), wanted = [];
+  const run = (says, places = [one, two], left = WORD) => asked({ refineInfo: refinedTo(left, NEXT), textPlaces, fitBar: async (bar, texts, about) => { wanted.push([texts.join('|'), about.places]); return places && texts.map(() => places); }, says });
+  const won = await run(l => (l.placed && l.ways && Math.abs(l.penLeft - 136.3) < 1e-9 ? 'consistent' : 'contradicted')), last = won.calls.at(-1);
+  assert.deepEqual([won.verdict, won.calls.length, wanted], ['consistent', 3, [[' Ann Lee ', true]]]); assert.deepEqual([last.gapLeft, last.penRight, last.text], [0, null, 'Ann Lee']);
+  assert.equal(last.ways.length, 1); last.ways[0].forEach((x, k) => near(x, two[k] - 136.3)); near(last.tolLeft, 0.05);
+  assert.equal((await run(() => 'contradicted')).verdict, 'contradicted'); for (const none of [[], null]) assert.equal((await run(() => 'contradicted', none)).calls.length, 1, 'a line that says nothing');
+  wanted.length = 0; assert.equal((await run(() => 'consistent')).calls.length, 1); assert.equal(wanted.length, 0, 'the line is asked only for a text that is contradicted');
+  // a dash read tight or spaced: the line is laid with either
+  const dash = { ...WORD, kind: 'punct', reason: 'abuts', token: '–', edge: 132, space: 0, spaces: 0 }; await run(() => 'contradicted', [one], dash); assert.deepEqual(wanted.at(-1), ['Ann Lee | Ann Lee ', true]);
 });
 
 test('words in two faces beside the bar: each text is measured in both, the nearer counts, and no pixel verdict is given', { skip }, async () => {

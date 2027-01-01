@@ -461,7 +461,8 @@ bracket can be read in one build and the text be set in another, and
 with the other reading of a mark that touches the bar: a dash set
 tight or spaced, a second space that may be a swallowed comma. On a
 page Word sent to a printer the letters stand on the printer's grid,
-which `WordSource.textPlaces` gives. A word the refiner measured
+which `WordSource.textPlaces` gives, and by the letters before the bar
+`WordSource.fitBar`. A word the refiner measured
 nothing from gives no place. Where only a guess gives one, the
 answer is null and not `contradicted`.
 

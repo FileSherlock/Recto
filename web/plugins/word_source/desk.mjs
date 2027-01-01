@@ -25,7 +25,7 @@
 //     layout    The model cannot reproduce this line.
 //
 // docx { document } returns { bytes }.
-export function openDesk({ recoverDocument, recoverPage, tryBar, textPlaces, lineEnds, facesFrom, docx }) {
+export function openDesk({ recoverDocument, recoverPage, tryBar, textPlaces, placesBehind, lineEnds, facesFrom, docx }) {
   let found = null;
   const tables = {}, faces = facesFrom(tables);
   const keep = more => { for (const [face, lists] of Object.entries(more)) for (const [list, entries] of Object.entries(lists)) Object.assign((tables[face] ??= {})[list] ??= {}, entries); };
@@ -81,6 +81,7 @@ export function openDesk({ recoverDocument, recoverPage, tryBar, textPlaces, lin
       return far ? { why: 'layout' } : null;
     }
     if (m.type === 'places') return found?.writer && textPlaces ? textPlaces(m.text, found, m.run, m.space) : null;
+    if (m.type === 'behind') return found?.writer && placesBehind ? m.texts.map(t => placesBehind(m.row, m.at, t, found, m.run) ?? []) : null;
     if (m.type === 'docx') return { bytes: docx(m.document) };
     throw new Error(`unknown request: ${m.type}`);
   };

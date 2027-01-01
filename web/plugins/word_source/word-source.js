@@ -124,16 +124,21 @@
   //     or 'end' where the paragraph stood in for the letters missing on that side.
   //   → { writer, why, side? } when a line end is unknown or a gap rules out
   //     the letters beside the bar, even in the middle of a line (desk.mjs)
+  //   With places → per text where its letters stand, if they stand on a printer's grid:
+  //     [[each letter …, the end of the last], …], page px, every way the letters before
+  //     the bar allow (engine: placesBehind)
   //   → null where that is no line to ask (no writer known, another bar in it, a
   //     letter not read, a line the writer's rule does not hold for)
-  async function fitBar(bar, texts, { left, right, run, raster, shows }) {
+  async function fitBar(bar, texts, { left, right, run, raster, shows, places }) {
     await ws.looking;
     const seq = ws.seq, read = ws.found?.writer ? await rowsFor(bar.page) : null;
     const where = read && WP.rowAround(read, bar, left, right, !!raster, shows);
     if (raster && (where?.row.whole !== false || ws.found?.writer !== 'word' || ws.found.margins?.place || read.w !== 816 || read.h !== 1056)) return null;
     const at = raster ? await WP.completeCaps(where, raster) : where;
     if (!at || !live(seq)) return null;
-    const own = { ...run, family: WP.familyOf(run.family) }, faces = ws.fonts ? await facesOf([at.row], texts.map(text => ({ text, run: own }))) : null;
+    const own = { ...run, family: WP.familyOf(run.family) };
+    if (places) return (await ask({ type: 'behind', row: at.row, at: at.at, texts, run: own }))?.map(all => all.map(pens => pens.map(x => x / .75))) ?? null;
+    const faces = ws.fonts ? await facesOf([at.row], texts.map(text => ({ text, run: own }))) : null;
     const got = await ask({ type: 'try', page: bar.page, index: at.index, row: at.row, at: at.at, texts, run: own, ...(faces ? { faces } : {}) });
     if (!got || !live(seq)) return null;
     const writer = WP.WRITER[ws.found.plain ? 'plain' : ws.found.writer] || ws.found.writer;

@@ -407,6 +407,19 @@ test('where a text\'s letters stand is said on a printed page, by its printer\'s
   assert.equal(openDesk({ ...source, textPlaces: undefined, recoverDocument: () => ({ writer: 'word-printed', margins: {} }) })({ type: 'places', text: 'Ann', run }), null, 'an engine without it');
 });
 
+test('where a text stands in its printed line the letters before the bar say, at a line\'s end too', { skip }, async () => {
+  const { openDesk } = await load('word_source/desk.mjs'), source = await load('word_source/engine/word-source.mjs'), run = { family: 'Times New Roman', sizePt: 12 };
+  const text = 'The minutes say that Karen Vance was there', { lines: [line] } = layParagraph({ runs: [{ ...run, text }] }, { origin: 72, width: 468 }, 'word-printed'), at = text.indexOf('Karen');
+  const all = [...text].flatMap((c, i) => (c === ' ' ? [] : [{ c, i, x: seen(line.pens[i]) * PT, run }])), truth = [...'Karen Vance'].flatMap((c, i) => (c === ' ' ? [] : [line.pens[at + i]]));
+  const ask = (end, writer = 'word-printed', engine = source) => { const answer = openDesk({ ...engine, recoverDocument: () => ({ source: true, writer, margins: {} }) }), own = end ? text.slice(0, at + 11) : text; answer({ type: 'look', pages: [] });
+    const row = { text: own, y: 84, glyphs: all.filter(g => g.i < at || (!end && g.i >= at + 11)), bars: [[line.pens[at] - .5, line.pens[at + 10] + 5]] }; return answer({ type: 'behind', at: row.glyphs.filter(g => g.i < at).length, row, run, texts: [` Karen Vance${end ? '' : ' '}`, ' \u4e00'] }); };
+  for (const end of [false, true]) {
+    const [places, lacking] = ask(end); assert.deepEqual(lacking, [], 'a letter the tables lack');
+    assert.ok(places.some(pens => pens.length === 11 && truth.every((x, k) => Math.abs(x - pens[k]) < .02)), `${end}: ${JSON.stringify(places.map(p => p.slice(0, 3)))}`);
+  }
+  assert.deepEqual(ask(true, 'word'), [[], []], 'no printer\'s grid'); assert.equal(ask(true, null), null, 'nobody known'); assert.equal(ask(true, 'word-printed', { ...source, placesBehind: undefined }), null, 'an engine without it');
+});
+
 test('a confirmed manual Word break contributes no trailing space to the masked line', { skip }, async () => {
   const { openDesk } = await load('word_source/desk.mjs'), source = await load('word_source/engine/word-source.mjs');
   const run = { family: 'Times New Roman', sizePt: 12 }, column = { mode: 15, origin: 72, width: 348.3 };
