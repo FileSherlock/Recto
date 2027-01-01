@@ -357,7 +357,7 @@ function listStop(m, rows, slack) {
 }
 function measured(rows, writer, slack, edge = null, margin = 0) {
   const all = rows.filter(r => r.glyphs.length).toSorted((a, b) => a.y - b.y).map(r => measure(recount(r), writer, slack));
-  for (const [n, m] of all.entries()) if (m.label && goesOn(all[n - 1], m)) all[n] = measure(recount({ ...m.row, tabAt: undefined, goesOn: true }), writer, slack);
+  for (const [n, m] of all.entries()) if (m.label && goesOn(all, n)) all[n] = measure(recount({ ...m.row, tabAt: undefined, goesOn: true }), writer, slack);
   // A filled line comes back only with the edge it fills (and a printed one
   // whole or not at all): ask those with the edge the page seems to have.
   if (writer && edge != null && WRITERS[writer].dpi) for (const m of all) if (!m.sure && Math.abs(m.end - edge) < 1.2) startsAt(m, writer, edge, { most: WRITERS[writer].pdf === 'word' ? 1 : 0, slack, margin });
@@ -368,8 +368,8 @@ function measured(rows, writer, slack, edge = null, margin = 0) {
   return all.map((m, n) => {
     if (m.barText && writer && m.row.bars.length === 1) listStop(m, all, slack);
     const g = m.row.glyphs, k = g.findIndex((q, j) => j && q.i > g[j - 1].i + 1), below = all[n + 1];
-    if (m.label || k < 1 || !LIST.test(m.row.text.slice(g[0].i, g[k].i).trim()) || goesOn(all[n - 1], m)) return m;
-    const hung = below && !below.label && below.y - m.y < 40 && Math.abs(below.left - g[k].x) < .2 && g[k].x > m.left + 5;
+    if (m.label || k < 1 || !LIST.test(m.row.text.slice(g[0].i, g[k].i).trim()) || goesOn(all, n)) return m;
+    const hung = below && below.y - m.y < 40 && Math.abs(below.left - g[k].x) < .2 && g[k].x > m.left + 5;
     return hung || hangs.some(x => Math.abs(x - g[k].x) < .3) ? measure({ ...m.row, tabAt: g[k].i }, writer, slack) : m;
   });
 }
@@ -379,14 +379,25 @@ function measured(rows, writer, slack, edge = null, margin = 0) {
 // where the gap is one or two of the line's own blanks. Filled: it ends at the
 // edge this one ends at too, and one of them is stretched (the other may be as long
 // as the column by chance), or its letters come back by that edge only (fills).
-function goesOn(above, m) {
-  const g = m.row.glyphs, bars = m.row.bars || [], k = g.findIndex((q, j) => j && q.i > g[j - 1].i + 1);
+// A list's item can follow a full line too, so the page must not speak for one:
+// the line starts where the text above does (an item starts left of it), follows at
+// the usual distance, the next line does not hang from the text behind the word,
+// and no number one lower stands above it at the same place.
+function goesOn(all, n) {
+  const m = all[n], above = all[n - 1], before = all[n - 2], below = all[n + 1], g = m.row.glyphs, bars = m.row.bars || [], k = g.findIndex((q, j) => j && q.i > g[j - 1].i + 1);
   if (m.row.goesOn) return true;
+  if (!above || k < 1 || above.label && above.text == null) return false;
+  const body = q => q.text ?? q.left, same = (a, b) => Math.abs(a - b) < .4, step = m.y - above.y, usual = pitchOf(all.slice(1).map((q, i) => q.y - all[i].y).filter(d => d > 5 && d < 40));
+  const opens = !above.label && m.left < above.left && above.left - m.left <= 72 && !(before && same(body(before), above.left));       // the first line, indented
+  const number = q => +/^\(?(\d+)[.)]$/.exec(q)?.[1], own = number(m.row.text.slice(g[0].i, g[k].i).trim());
+  if (!(same(m.left, body(above)) || opens) || !(step <= usual + 2.5 || (below && step <= below.y - m.y + 1.6))) return false;
+  if (below && below.y - m.y < 40 && !below.label && same(below.left, g[k].x) && g[k].x > m.left + 5) return false;
+  if (all.slice(0, n).some(q => q.label && number(q.label) === own - 1 && same(q.left, m.left))) return false;
   const stretched = above && filled(above), level = above && Math.abs(above.end - m.end) < 1.2;
   if (!above || m.bar || k < 1 || bars.some(([x0]) => x0 < g[k].x) || !(stretched ? above.fills || above.barEnd || m.barEnd || level : level && filled(m))) return false;
   const gapAt = j => { const a = g[j - 1], b = g[j]; return b.x - a.x - width(a.c, a.run) - ((a.run.kern?.(a.c, ' ') || 0) + (b.run.kern?.(' ', b.c) || 0)) * a.run.sizePt; };
-  const own = g.flatMap((q, j) => (j > k && q.i === g[j - 1].i + 2 && !bars.some(([x0, x1]) => x1 > g[j - 1].x && x0 < q.x) ? [gapAt(j)] : []));
-  return own.length > 2 && [1, 2].some(n => Math.abs(gapAt(k) - n * median(own)) < .5);
+  const blanks = g.flatMap((q, j) => (j > k && q.i === g[j - 1].i + 2 && !bars.some(([x0, x1]) => x1 > g[j - 1].x && x0 < q.x) ? [gapAt(j)] : []));
+  return blanks.length > 2 && [1, 2].some(n => Math.abs(gapAt(k) - n * median(blanks)) < .5);
 }
 // Where a filled line starts, by its letters: to a twip, not to a pixel.
 function startsAt(m, writer, edge, options) {
