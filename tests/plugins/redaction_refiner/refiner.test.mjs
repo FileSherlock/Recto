@@ -930,6 +930,10 @@ test('row space width: natural unless the row is clearly justified', () => {
   near(R.rowSpaceWidth(row([8.1]), 4), 8.1, 0.001);
   // a gap of more than four spaces is a tab or the next column: of 27.6 px one put the name 24 px off its place
   assert.equal(R.rowSpaceWidth(row([27.6]), 4), 4); near(R.rowSpaceWidth(row([6, 27.6, 6.2, 30]), 4), 6.1, 0.001, 'the others say how far the row is stretched');
+  assert.equal(R.rowSpaceWidth(row([27.6, 40]), 4), 4, 'two columns'); near(R.rowSpaceWidth(row([6, 27.6, 27.7]), 4), 6, 0.001);
+  // where all of them are as wide, the line is stretched that far: `Met with (Karen Vance) on` in a very narrow column (found by Carbon)
+  near(R.rowSpaceWidth(row([16.8, 16.9, 16.7]), 4), 16.8, 0.001);
+  near(R.rowSpaceWidth(row([19.6, 36.3, 19.5]), 4), 19.55, 0.001, 'two agree, and the third ends at a letter the bar left standing');
 });
 
 test('row space: how far off it can be', () => {

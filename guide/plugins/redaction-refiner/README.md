@@ -97,7 +97,8 @@ and the median alone retained rounding error. One gap alone after a
 mark that is twice or three times the natural space is that many
 spaces, as after a label. After a word it is a stretched space: a line
 of a narrow column can be stretched that far. A gap of more than four
-spaces is a tab or the next column and says nothing. A gap before a letter in
+spaces is a tab or the next column and says nothing, unless the row has
+no other kind and two of them are as wide. A gap before a letter in
 doubt counts if its place is known (`stands`). `rowSpace` also says how
 far off the space can be (`err`), and each side of a bar carries that
 and what the neighbour's letters leave open (`spaceErr`, `penSlack`):

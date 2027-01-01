@@ -120,7 +120,7 @@
   // of a pixel).
   const SNAP_PX = 0.25;
   const SNAP_SPREAD_PX = 0.5;
-  const STRETCH_MAX = 4;             // times the font's own space: a wider gap is a tab or the next column (of 1,388 measured the widest was three times)
+  const STRETCH_MAX = 4;             // times the font's own space: a wider gap alone is a tab or the next column (of 1,388 measured the widest was three times)
   const STRETCH_MIN_PX = 0.1;
 
   const DICT_PATH = 'plugins/redaction_refiner/words.txt';
@@ -736,7 +736,10 @@
     const own = { width: natural, err: 0 }, { gaps, chains, marks } = rowGaps(spans);
     if (!gaps.length) return own;
     const tol = Math.max(JUSTIFY_TOL_MIN_PX, natural * JUSTIFY_TOL_FRAC);
-    const real = gaps.filter((w) => w >= natural - tol && w <= STRETCH_MAX * natural);
+    // (Gaps of more than STRETCH_MAX spaces are tabs or columns, unless the row has no other and two of them agree:
+    // a line of a very narrow column stretches every space alike.)
+    const whole = gaps.filter((w) => w >= natural - tol), usual = whole.filter((w) => w <= STRETCH_MAX * natural);
+    const real = usual.length ? usual : whole.filter((w, k) => whole.some((v, n) => n !== k && Math.abs(v - w) <= SNAP_SPREAD_PX));
     if (!real.length) return own;
     const typical = median(real);
     const near = real.filter((w) => Math.abs(w - typical) <= SNAP_SPREAD_PX);

@@ -32,7 +32,7 @@ function page({ laws = {}, boxes = [] } = {}) {
   const ctx = { console, state: { docHash: 'd', pageWidth: 816 }, utbState: { boxes }, GEO: { docPxPerPt: () => 4 / 3, docScale: () => 400 / 3 },
     OCRRender: R, RedactionRefiner: null, pvKernTables: new Map(),
     pvStyleOf: set => STYLE[set.name], pvSetStyle: name => STYLE[name],
-    pvPageLaw: (span, set) => laws[set.name] || null, pvPageSet: () => null,
+    pvPageLaw: (span, set) => laws[set.name] || null,
     pvLaw: (box, set) => ({ ...laws[set.name], kerned: !!box.kerning, kern: new Map(box.kerning ? Object.entries(KERN) : []) }),
     pvSetsForBox: box => ({ primary: Object.values(SETS).find(s => STYLE[s.name].bold === box.bold) }),
     FontCatalog: { metrics: async () => ({ kern: KERN }) },
@@ -206,15 +206,16 @@ test('the pixel test is told how well the start of a text is known: closely, and
 });
 
 // `memo [bar] memo` put to the pixel test, which answers each question by `says(line, text, set)`: what it was asked, and what comes back
-async function asked({ refineInfo, says = () => 'contradicted', text = 'Ann Lee', gap = null, main = null, textPlaces = null, fitBar = undefined, rows = [] }) {
+// (`wide(text)`: how wide the text is before it is drawn, if that is known)
+async function asked({ refineInfo, says = () => 'contradicted', text = 'Ann Lee', gap = null, textPlaces = null, fitBar = undefined, rows = [], laws = { reg16: law(false) }, wide = () => NaN }) {
   const spans = [line('memo', { start: 100 }), line('memo', { start: 200 })], calls = [], drawn = [];
   spans.forEach((s, k) => { s.id = `s${k}`; Object.assign(s.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); });
   if (gap) { const more = line(gap.text, { start: gap.at }); more.id = 'gap'; Object.assign(more.ocr, { baseline: 50, top: 38, bot: 54, tol: 0, quant: false }); spans.push(more); }
-  const ctx = page({ laws: { reg16: law(false) }, boxes: [...rows, ...spans] });
-  Object.assign(ctx, { ocrToolState: { sets: [] }, pvEnsureSets: async () => {}, pvSetsForBox: () => ({ primary: SETS.reg16, byName: new Map(Object.entries(SETS)) }), pvFaceOfSet: () => ({}), pvSpaceAdv: () => 4, pvPageSet: () => main,
+  const ctx = page({ laws, boxes: [...rows, ...spans] });
+  Object.assign(ctx, { ocrToolState: { sets: [] }, pvEnsureSets: async () => {}, pvSetsForBox: () => ({ primary: SETS.reg16, byName: new Map(Object.entries(SETS)) }), pvFaceOfSet: () => ({}), pvSpaceAdv: () => 4,
     pvPageInfo: () => ({ page: { w: 816, h: 1056 }, det: { objects: [{ type: 'box', x0: 136, y0: 36, x1: 196, y1: 54 }] } }),
-    OCRHypothesis: { testHypothesis: (...a) => { calls.push({ ...a[3], text: a[5], set: a[2].name }); return { verdict: says(a[3], a[5], a[2].name) }; } },
-    OCRRender: { ...R, renderLine: (set, glyphs) => { drawn.push(glyphs.map(g => g.ch).join('')); return { glyphs: 0 }; }, pageMetrics: () => ({}), layoutLine: (set, t) => ({ missing: [], advanceW: t.length * 8 }) } });
+    OCRHypothesis: { testHypothesis: (...a) => { calls.push({ ...a[3], text: a[5], set: a[2].name }); const v = says(a[3], a[5], a[2].name); return typeof v === 'string' ? { verdict: v, pen0: a[3].penLeft + a[3].gapLeft, advanceW: a[3].penRight - a[3].gapRight - a[3].penLeft - a[3].gapLeft } : v; } },
+    OCRRender: { ...R, renderLine: (set, glyphs) => { drawn.push(glyphs.map(g => g.ch).join('')); return { glyphs: 0 }; }, pageMetrics: () => ({}), layoutLine: (set, t) => ({ missing: [], advanceW: wide(t) }) } });
   if (textPlaces) ctx.WordSource = { textPlaces, fitBar };
   const word = (span, x0) => ({ text: 'memo', x0, x1: x0 + 32, span });
   ctx.RedactionRefiner = { ...ctx.RedactionRefiner, neighboursFor: () => ({ source: 'ocr', left: word(spans[0], 100), right: word(spans[1], 200), spans }) };
@@ -244,15 +245,45 @@ test('a dash that touches the bar: the pixel test lays the text tight, then a sp
 });
 
 test('a comma the black may hide is laid with the text, and the rest of a word is not laid twice', { skip }, async () => {
-  const two = { ...NEXT, edge: 192, space: 8, spaces: 2, unsure: true };
+  const two = { ...NEXT, edge: 192, spaces: 2, unsure: true };
   const comma = await asked({ refineInfo: refinedTo(WORD, two), says: (l, t) => (t.endsWith(',') ? 'consistent' : 'contradicted') });
   assert.deepEqual([comma.verdict, comma.calls.map(c => [c.text, c.gapRight])], ['consistent', [['Ann Lee', 8], ['Ann Lee,', 4]]]);
   const cut = { kind: 'fragment', hidden: 'ry', edge: 152, inkEdge: 132, space: 4 }, part = await asked({ refineInfo: refinedTo(cut, two) });
-  assert.deepEqual(part.calls.map(c => [c.text, c.gapLeft, c.gapRight]), [['Ann Lee', 20, 8], ['Ann Lee,', 20, 4], ['Ann Lee', 4, 8], ['Ann Lee,', 4, 4]]);
+  assert.deepEqual(part.calls.map(c => [c.text, c.gapLeft, c.gapRight]), [['Ann Lee', 20, 8], ['Ann Lee,', 20, 4], ['Ann Lee', 4, 8]], 'never both sides at once');
+});
+
+test('another gap beside the text holds for all of it, and only one side is read another way', { skip }, async () => {
+  // `Done.  [Olga Goldberg]/on Tuesday`: `Douglas Burns` is as wide, and with one space before it and one behind it its g stood where the other's shows (found by Carbon)
+  const two = { ...WORD, kind: 'punct', reason: 'spaced', edge: 140, spaces: 2 }, slash = { ...NEXT, kind: 'punct', reason: 'abuts', token: '/', edge: 200, space: 0, spaces: 0 }, ok = (from, to) => ({ verdict: 'consistent', pen0: from, advanceW: to - from });
+  const run = (left, right, says) => asked({ refineInfo: refinedTo(left, right), says });
+  const both = await run(two, slash, l => (l.gapLeft === 4 && l.gapRight === 4 ? ok(136, 196) : 'contradicted')); assert.deepEqual([both.verdict, both.calls.map(c => [c.gapLeft, c.gapRight])], ['contradicted', [[8, 0], [8, 4], [4, 0]]]);
+  // one side: it has to begin and to end at its neighbours, a third of a pixel and what they leave open aside
+  const at = (from, to) => run(two, NEXT, l => (l.gapLeft === 8 ? 'contradicted' : ok(from, to)));
+  assert.equal((await at(136, 192)).verdict, 'contradicted', 'it ends a space before its place'); assert.equal((await at(140, 196)).verdict, 'contradicted', 'it begins where the first reading had it');
+  assert.equal((await at(136, 196)).verdict, 'consistent', 'a text a space wider does stand there'); assert.equal((await at(136.2, 196.3)).verdict, 'consistent');
+  // and what the width rules out is not drawn: 60 px wide with one space on either side, 56 with two before it
+  const drawn = async w => (await asked({ refineInfo: refinedTo(two, NEXT), wide: () => w })).calls.map(c => c.gapLeft); assert.deepEqual([await drawn(60), await drawn(56), await drawn(60.9)], [[8, 4], [8], [8]]);
+  // so for a place the line gives
+  const textPlaces = async () => ({ ways: [[0, 8, 16, 28, 36, 44, 52]], step: 0.16 }), placed = end => asked({ refineInfo: refinedTo(WORD, NEXT), textPlaces, fitBar: async (bar, texts) => texts.map(() => [[136, 144, 152, 164, 172, 180, end]]), says: l => (l.placed ? 'consistent' : 'contradicted') });
+  assert.deepEqual([(await placed(196)).verdict, (await placed(190)).verdict], ['consistent', 'contradicted']);
+  // with one neighbour only nobody knows where it ends
+  const dash = { ...WORD, kind: 'punct', reason: 'abuts', token: '–', edge: 132, space: 0, spaces: 0 }, open = await run(dash, null, l => (l.gapLeft === 4 ? ok(136, 166) : 'contradicted')); assert.equal(open.verdict, 'consistent');
+});
+
+test('where no pair on the page shows its kerning, a text is laid plain too before it is contradicted', { skip }, async () => {
+  const silent = { reg16: law(true, 0) }, run = (laws, says, more = {}) => asked({ refineInfo: refinedTo(WORD, NEXT), laws, says, ...more }), kerned = l => l.metrics.kerned;
+  const both = await run(silent, l => (kerned(l) ? 'contradicted' : 'consistent')); assert.deepEqual([both.verdict, both.calls.map(kerned)], ['consistent', [true, false]]);
+  assert.deepEqual((await run(silent, () => 'consistent')).calls.map(kerned), [true], 'the first holds'); assert.equal((await run(silent)).verdict, 'contradicted', 'neither does');
+  assert.equal((await run(silent, l => (kerned(l) ? 'contradicted' : { verdict: 'consistent', pen0: 136, advanceW: 57 }))).verdict, 'contradicted', 'laid plain it ends three pixels before its place');
+  // the page says it, or how its lines are laid
+  for (const laws of [{ reg16: law(true, 3) }, { reg16: law(false, 3) }]) assert.equal((await run(laws)).calls.length, 1);
+  const rows = ['another statement reached', 'several persons wanted answers', 'neither letter arrived monday', 'certain numbers changed places'].map((t, i) => Object.assign(laid(t, 100.2), { id: `t${i}` }));
+  assert.equal((await run(silent, undefined, { rows })).calls.length, 1, 'a page a browser\'s rule lays');
+  assert.equal((await run(silent, undefined, { textPlaces: async () => ({ ways: [[0, 8, 16, 28, 36, 44, 52]], step: 0.16 }), fitBar: async () => null })).calls.length, 1, 'a page Word printed');
 });
 
 test('where only a guess places the text, its letters contradict nothing', { skip }, async () => {
-  const guess = { ...NEXT, edge: 192, space: 8, spaces: 2, unsure: true }, at = (left, right, says) => asked({ refineInfo: refinedTo(left, right), says });
+  const guess = { ...NEXT, edge: 192, spaces: 2, unsure: true }, at = (left, right, says) => asked({ refineInfo: refinedTo(left, right), says });
   const only = await at(null, guess); assert.deepEqual([only.verdict, only.why], [null, 'where the text stands is a guess']);
   assert.equal((await at(null, guess, () => 'consistent')).verdict, 'consistent', 'what fits there fits');
   assert.equal((await at(WORD, guess)).verdict, 'contradicted', 'the other side is known'); assert.equal((await at(null, NEXT)).verdict, 'contradicted');
@@ -260,13 +291,6 @@ test('where only a guess places the text, its letters contradict nothing', { ski
 
 test('letters the reader read in the gap are the hidden text\'s, a mark there can be the line\'s', { skip }, async () => {
   assert.deepEqual((await asked({ refineInfo: refinedTo(WORD, NEXT), gap: { text: 'L,', at: 180 } })).drawn, ['memo', 'memo', ',']);
-});
-
-test('a page set in two builds of a face: a text one of them draws right is not contradicted', { skip }, async () => {
-  const main = { name: 'reg16b', sizePx: 16 }, run = says => asked({ refineInfo: refinedTo(WORD, NEXT), main, says });
-  const other = await run((l, t, set) => (set === 'reg16b' ? 'consistent' : 'contradicted')); assert.deepEqual([other.verdict, other.calls.map(c => c.set)], ['consistent', ['reg16', 'reg16b']]);
-  assert.equal((await run(() => 'contradicted')).verdict, 'contradicted'); assert.equal((await run(() => 'consistent')).calls.length, 1);
-  assert.equal((await asked({ refineInfo: refinedTo(WORD, NEXT), main: SETS.reg16 })).calls.length, 1, 'the same build is not asked twice');
 });
 
 test('on a printer\'s page the letters stand on its grid, every way they can, with a unit of room', { skip }, async () => {
@@ -278,11 +302,11 @@ test('on a printer\'s page the letters stand on its grid, every way they can, wi
   const rows = ['another statement reached', 'several persons wanted answers', 'neither letter arrived monday', 'certain numbers changed places'].map((t, i) => Object.assign(laid(t, 100.2), { id: `t${i}` }));
   assert.equal((await asked({ refineInfo: refinedTo(WORD, NEXT), textPlaces, rows })).calls[0].ways, undefined, 'a page a browser\'s rule lays'); assert.equal(wanted.length, 1, 'nobody was asked');
   // a comma that may stand under the black too is not in the ways
-  const two = { ...NEXT, edge: 192, space: 8, spaces: 2, unsure: true }, comma = (await asked({ refineInfo: refinedTo(WORD, two), textPlaces })).calls; assert.deepEqual(comma.map(c => [c.text, c.ways]), [['Ann Lee', ways], ['Ann Lee,', null]]);
+  const two = { ...NEXT, edge: 192, spaces: 2, unsure: true }, comma = (await asked({ refineInfo: refinedTo(WORD, two), textPlaces })).calls; assert.deepEqual(comma.map(c => [c.text, c.ways]), [['Ann Lee', ways], ['Ann Lee,', null]]);
 });
 
 test('on a printed page a text is tried where the letters of its line put it, every way they allow', { skip }, async () => {
-  const textPlaces = async () => ({ ways: [[0, 8, 16, 28, 36, 44, 52]], step: 0.16 }), one = [136.1, 144.1, 152.3, 164.2, 172.2, 180.1, 188.2], two = one.map(x => x + 0.2), wanted = [];
+  const textPlaces = async () => ({ ways: [[0, 8, 16, 28, 36, 44, 52]], step: 0.16 }), one = [136.1, 144.1, 152.3, 164.2, 172.2, 180.1, 196.1], two = one.map(x => x + 0.2), wanted = [];
   const run = (says, places = [one, two], left = WORD) => asked({ refineInfo: refinedTo(left, NEXT), textPlaces, fitBar: async (bar, texts, about) => { wanted.push([texts.join('|'), about.places]); return places && texts.map(() => places); }, says });
   const won = await run(l => (l.placed && l.ways && Math.abs(l.penLeft - 136.3) < 1e-9 ? 'consistent' : 'contradicted')), last = won.calls.at(-1);
   assert.deepEqual([won.verdict, won.calls.length, wanted], ['consistent', 3, [[' Ann Lee ', true]]]); assert.deepEqual([last.gapLeft, last.penRight, last.text], [0, null, 'Ann Lee']);

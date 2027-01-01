@@ -158,13 +158,16 @@ async function hvFamilyKerned(pageNum, family) {
 // advances rounded as the PDF rounds them, and the face's kern pairs where
 // the producer kerned — the bar's own Pair kerning once someone chose it.
 // null until a law is known. The face's kern table is awaited.
-async function hvLaw(box, span, set) {
+// other: the same with the kerning the other way, for a page that does not say
+// which of the two it is; null where it does, or somebody chose.
+async function hvLaw(box, span, set, { other = false } = {}) {
   const page = pvPageLaw(span, set);
   if (!page) return null;
   // (the set's own law where its page told kerned from not: hvKernEvidence)
   const own = hvKernEvidence(window.ocrProducerFor?.(box.page, set.name));
-  const kerning = box.kerningAuto === false ? !!box.kerning
-    : own ? own > 0 : await hvFamilyKerned(box.page, pvStyleOf(set)?.family) ?? (page.tableKnown ?? !!page.kerned);
+  const said = box.kerningAuto === false ? !!box.kerning : own ? own > 0 : await hvFamilyKerned(box.page, pvStyleOf(set)?.family);
+  if (other && said !== undefined) return null;
+  const kerning = (said ?? page.tableKnown ?? !!page.kerned) !== other;
   const asked = { page: box.page, fontFamily: span.fontFamily, kerning, kerningAuto: true };
   pvLaw(asked, set);                                        // starts the table's load
   await Promise.allSettled([...pvKernTables.values()].filter(t => t instanceof Promise));
@@ -392,26 +395,40 @@ async function ocrTestHypothesis(box, name) {
   if (printed) Object.assign(line, { ways: printed.ways, spaces: null, drift: 2 * grid + inner * (spaceErr + 0.02) });
   // At an exact width on a page laid by a rule, the text stands where its neighbours put it and nowhere else.
   line.placed = ruled && !!ri?.exact && ri.x === box.x && ri.w === box.w && penLeft != null && penRight != null;
-  const opts = { quant: span.ocr.quant ? pvQuant(info) : null, explained }, test = (l, t, s = set) => OCRHypothesis.testHypothesis(info.page, info.det, s, l, boxObj, t, opts);
+  const opts = { quant: span.ocr.quant ? pvQuant(info) : null, explained }, test = (l, t) => OCRHypothesis.testHypothesis(info.page, info.det, set, l, boxObj, t, opts);
   let v = test(line, text);
-  // A page can hold two builds of a face, and the reader takes for each glyph the first that fits: a bracket read
-  // in one stands beside text of the other. So a text is drawn in the page's main build as well.
-  const st = v.verdict === 'contradicted' && pvStyleOf(set), main = st && pvPageSet(box, { family: st.family, bold: !!st.bold, italic: !!st.italic }, set.sizePx);
-  if (main && main !== set) { const w = test(line, text, main); if (w.verdict !== 'contradicted') v = w; }
+  // Any other gap beside the text holds for the whole of it: it has to begin and to end at its neighbours with the very
+  // gaps it was laid with. And only one of the two is read another way. With both, two spaces before the text and none
+  // behind it become one and one, as wide together, and a wrong name passes a space further left, where its letters
+  // happen to meet what shows.
+  const room = 0.3 + line.tolLeft + line.tolRight, near = (x, pen, gap) => pen == null || Math.abs(x + gap - pen) <= room;
+  // (What is too wide or too narrow for those gaps is not drawn at all.)
+  const misfit = (l, t) => penLeft != null && penRight != null && !l.ways &&
+    Math.abs(penLeft + l.gapLeft + l.gapRight - penRight + OCRRender.layoutLine(set, t, 0, { spaceAdv: l.spaceLine, metrics: l.metrics, spaceWidths: l.spaces?.map(k => l.spaceLine + k) ?? null }).advanceW) > 2 * room;
   // The letters before the bar say how far the line is off there, and so where each hidden letter stands, also behind
   // a place in the line where the count of units starts again. The plugin that knows the printer lays the line.
   if (v.verdict === 'contradicted' && printed) for (const own of (await hvPrinterHole(box, nb, set, [text], false, true))?.get?.(text) ?? []) {
     const at = own.pens.map(x => x / sx), w = test({ ...line, ways: [at.map(x => x - at[0])], penLeft: at[0], gapLeft: 0, penRight: null, tolLeft: 0.05, spaceTol: 0.02, drift: 0.02, placed: true }, own.text);
-    if (w.verdict !== 'contradicted') { v = w; break; }
+    if (w.verdict !== 'contradicted' && near(at[at.length - 1], penRight, own.gapRight * spaceLine / sx)) { v = w; break; }
+  }
+  // That the letters are kerned is only assumed where no pair on the page shows it. The text can have been laid plain.
+  const other = v.verdict === 'contradicted' && !ruled && !printed ? await hvLaw(box, span, set, { other: true }) : null;
+  if (other) {
+    const k = await hvKerning(box, span, set, other, leftChars[leftChars.length - 1], rightChars[0]);
+    const l = { ...line, metrics: other, gapLeft: gapLeft + k.before(text), gapRight: gapRight + k.after(text), spaces: k.spaces(text) }, w = misfit(l, text) ? v : test(l, text);
+    if (w.verdict !== 'contradicted' && near(w.pen0, penLeft, -l.gapLeft) && near(w.pen0 + w.advanceW, penRight, l.gapRight)) v = w;
   }
   // A mark that touches the bar can be set tight or spaced, and a second space be a comma (hvReadings): what one
   // reading contradicts another may bear out.
   if (v.verdict === 'contradicted' && refined) {
     // (the first of a side is the refiner's own: the gap the line already has)
     const at = side => (hvPenSide(ri[side]) ? hvReadings(ri[side], side) : [{}]).map((c, k) => (k ? { gap: c.gap * spaceLine / sx, more: c.pre || c.post || '' } : { gap: line[side === 'left' ? 'gapLeft' : 'gapRight'], more: '' }));
-    for (const [l, r] of at('left').flatMap(l => at('right').map(r => [l, r])).slice(1)) {
-      const w = test({ ...line, gapLeft: l.gap, gapRight: r.gap, placed: false, ...(l.more || r.more ? { spaces: null, ways: null } : {}) }, l.more + text + r.more);
-      if (w.verdict !== 'contradicted') { v = w; break; }
+    const [L, R] = [at('left'), at('right')];
+    for (const [l, r] of [...R.slice(1).map(r => [L[0], r]), ...L.slice(1).map(l => [l, R[0]])]) {
+      const t = l.more + text + r.more, as = { ...line, gapLeft: l.gap, gapRight: r.gap, placed: false, ...(l.more || r.more ? { spaces: null, ways: null } : {}) };
+      if (misfit(as, t)) continue;
+      const w = test(as, t);
+      if (w.verdict !== 'contradicted' && near(w.pen0, penLeft, -l.gap) && near(w.pen0 + w.advanceW, penRight, r.gap)) { v = w; break; }
     }
     // And a guess proves nothing wrong: a second space the black asked for, or the rest of a word it cuts.
     const firm = side => (side === 'left' ? penLeft : penRight) != null && !ri[side]?.unsure && ri[side]?.kind !== 'fragment';
@@ -710,7 +727,7 @@ async function hvPrinterHole(box, nb, set, texts, prefix = false, places = false
     { left: nb.left?.span ?? null, right: nb.right?.span ?? null, ...(nb.remnants?.length ? { shows: nb.reach } : {}), ...(prefix ? { raster } : {}), places, run: { family: st.family, bold: !!st.bold, italic: !!st.italic, sizePt: set.sizePx / GEO.docPxPerPt() } }).catch(() => null);
   if (!got) return null;
   // (places: not whether they fit, but where each text's letters stand on the printer's grid, every way the line allows)
-  if (places) return new Map(all.map((t, i) => [t, readings.flatMap((c, k) => got[i * readings.length + k].map(pens => ({ text: stands(t, c).trim(), pens })))]));
+  if (places) return new Map(all.map((t, i) => [t, readings.flatMap((c, k) => (c.l !== readings[0].l && c.r !== readings[0].r ? [] : got[i * readings.length + k].map(pens => ({ text: stands(t, c).trim(), pens, gapRight: c.r.gap }))))]));
   if (!got.offs) return { why: got.why, side: got.side ?? (got.why === 'short' ? bare : null) };
   const best = new Map(all.map((t, i) => {
     let own = null;

@@ -456,15 +456,18 @@ last. Inspect `open,edge,unexplained,penFit` and `OCRHypothesisView.last`.
   A lone survivor without evidence has no positive support.
 
 A text is contradicted only if it has no other way to stand there.
-It is tried again in the page's main build of the face, because a
-bracket can be read in one build and the text be set in another, and
-with the other reading of a mark that touches the bar: a dash set
-tight or spaced, a second space that may be a swallowed comma. On a
-page Word sent to a printer the letters stand on the printer's grid,
-which `WordSource.textPlaces` gives, and by the letters before the bar
-`WordSource.fitBar`. A word the refiner measured
-nothing from gives no place. Where only a guess gives one, the
-answer is null and not `contradicted`.
+It is tried again with the other reading of a mark that touches the
+bar: a dash set tight or spaced, a second space that may be a
+swallowed comma. Only one side is read another way, and the text has
+to begin and end at its neighbours with those gaps: with both sides,
+two spaces and none become one and one, and `Douglas Burns` passed
+for `Olga Goldberg`. On a page Word sent to a printer the letters
+stand on the printer's grid, which `WordSource.textPlaces` gives, and
+by the letters before the bar `WordSource.fitBar`. Where the page's
+lines follow no known rule and no pair on it shows whether they are
+kerned, the text is laid both ways. A word the refiner measured
+nothing from gives no place. Where only a guess gives one, the answer
+is null and not `contradicted`.
 
 Compare outside the black body. Remove the edge shade, allow one
 level of rounding and count actual shadows only. Skip edges too dark

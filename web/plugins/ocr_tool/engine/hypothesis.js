@@ -105,7 +105,7 @@
       const lo = page.bandLo[pOff], hi = page.bandHi[pOff];
       return pred < lo ? lo - pred : pred > hi ? pred - hi : 0;
     }
-    return Math.abs(page.gray[pOff] - (quant ? quant[pred] : pred));
+    return quant && tookIt(quant, pred, page.gray[pOff]) ? 0 : Math.abs(page.gray[pOff] - (quant ? quant[pred] : pred));
   }
 
   // Pick the immediate neighbours BEFORE checking their evidence. Jumping
@@ -219,7 +219,7 @@
     // but that it lost: its count stops there (judge returns null). It could only
     // win by a better verdict, and one wrong pixel already makes it "contradicted".
     const bar = barCells(page, det, set, line, { quant, explained, tol, judgeRows: opts?.judgeRows });
-    const weigh = (p, o) => testAtPen(page, det, set, line, text, p, lay0, { bar, laid, quant, minInk, explained, tol, phy, spaceLine, gapRight, judgeRows: opts?.judgeRows, trace: opts?.trace, ...o });
+    const weigh = (p, o) => testAtPen(page, det, set, line, text, p, lay0, { bar, box, laid, quant, minInk, explained, tol, phy, spaceLine, gapRight, judgeRows: opts?.judgeRows, trace: opts?.trace, ...o });
     const keep = (v, p) => { const key = [rank(v), wrong(v)]; if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1])) best = { v, key, p }; return v.verdict === 'consistent'; };
     const tryAt = p => {
       const v = weigh(p, { limit: !best || best.key[0] === 3 || opts?.trace ? Infinity : best.key[0] === 2 ? best.key[1] : 1 });
@@ -237,8 +237,8 @@
     // lets other names in: with a quarter for the text and one for each word
     // `Liza Gomes` passed for `Lisa Gomez`.
     // (A word is judged by the quarters its letters round to, and the same ones come back: from the other neighbour's
-    // place, from another start, in another way of a printer's grid. What spoke against it there is kept in `spoke`,
-    // and nothing is drawn of which that is known for every word.)
+    // place, from another start, in another way of a printer's grid. How many pixels spoke against it there and how many
+    // could judge it is kept in `spoke`, and nothing is drawn of which that is known for every word.)
     const spoke = new Map();
     const standsAt = ([p, room]) => {
       const { glyphs } = R.layoutLine(set, text, p, laid), raw = glyphs.map(g => g.penRaw), between = words.length > 1 ? line.spaceTol ?? SPACE_TOL : 0, free = words.map(() => []);
@@ -246,14 +246,14 @@
       // off, the word behind a blank would else speak against the one before it
       const middle = k => Math.round((glyphs[words[k] - 1].penRaw + glyphs[words[k] - 1].adv + raw[words[k]]) / 2), columns = words.map((_, k) => [k ? middle(k) : -Infinity, k + 1 < words.length ? middle(k + 1) : Infinity]);
       for (const { lo, hi, d } of turns(raw, room + Math.min(between * (words.length - 1), line.drift ?? Infinity))) {
-        const keys = words.map((at, k) => { let key = `${k}:`; for (let i = at, end = words[k + 1] ?? letters; i < end; i++) key += 4 * R.snapX(raw[i] + d) + ' '; return key; }), whole = keys.join('');
-        const inRoom = Math.abs(d) <= room, against = keys.reduce((n, key) => n + (spoke.get(key) ?? NaN), 0);
-        if (Number.isNaN(against) || (inRoom && !spoke.has(whole) && against < (best?.key[0] === 2 ? best.key[1] : 1))) {
+        const keys = words.map((at, k) => { let key = `${k}:`; for (let i = at, end = words[k + 1] ?? letters; i < end; i++) key += String.fromCharCode(64 + 4 * R.snapX(raw[i] + d)); return key; }), whole = keys.join('');      // (a letter for each quarter)
+        const inRoom = Math.abs(d) <= room, known = keys.every(key => spoke.has(key)), against = known ? keys.reduce((n, key) => n + spoke.get(key)[0], 0) : 0, shown = known ? keys.reduce((n, key) => n + spoke.get(key)[1], 0) : 0;
+        if (!known || (inRoom && !spoke.has(whole) && against < (best?.key[0] === 2 ? best.key[1] : 1) && !(best?.key[0] === 1 && shown < minInk))) {
           const v = weigh(p, { nudges: nudgesOf(words.map(() => d)), noSlack: true, limit: Infinity });
-          if (inRoom) { if (keep(v, p + d)) return true; spoke.set(whole, true); }
-          if (v.mism) for (const [k, [a, b]] of columns.entries()) { const { x0, w, h } = v.window; let n = 0; for (let x = Math.max(0, a - x0); x < Math.min(w, b - x0); x++) for (let y = 0; y < h; y++) n += v.mism[y * w + x]; spoke.set(keys[k], Math.min(n, spoke.get(keys[k]) ?? n)); }
+          if (inRoom) { if (keep(v, p + d)) return true; if (words.length > 1) spoke.set(whole, null); }
+          if (v.mism) for (const [k, [a, b]] of columns.entries()) { const { x0, w, h } = v.window; let n = 0, judged = 0; for (let x = Math.max(0, a - x0); x < Math.min(w, b - x0); x++) { judged += v.judgedAt[x]; for (let y = 0; y < h; y++) n += v.mism[y * w + x]; } const was = spoke.get(keys[k]); spoke.set(keys[k], [Math.min(n, was?.[0] ?? n), Math.max(judged, was?.[1] ?? 0)]); }
         }
-        keys.forEach((key, k) => { if (spoke.get(key) === 0) free[k].push([lo, hi]); });
+        keys.forEach((key, k) => { if (spoke.get(key)?.[0] === 0) free[k].push([lo, hi]); });
       }
       // what two lists of ranges have in common, the second one wider by `more`. Ranges that touch are made one: kept
       // apart they multiply from word to word, and a phrase of nine words took all the memory there is
@@ -261,10 +261,17 @@
         const out = []; for (const [a, b] of A.flatMap(([a, b]) => B.map(([c, d]) => [Math.max(a, c - more), Math.min(b, d + more)])).filter(([a, b]) => a <= b).sort((p, q) => p[0] - q[0])) { const last = out.at(-1); if (last && a <= last[1] + 1e-9) last[1] = Math.max(last[1], b); else out.push([a, b]); }
         return out;
       };
-      const chain = []; for (const [k, f] of free.entries()) chain.push(both(f, k ? chain[k - 1] : [[-room, room]], k ? between : 0));
-      if (words.length < 2 || !chain.at(-1).length) return false;
-      const shifts = []; let next = null; for (let k = words.length - 1; k >= 0; k--) { const [[a, b]] = next == null ? chain[k] : both(chain[k], [[next, next]], between); shifts[k] = next = (a + b) / 2; }
-      return keep(weigh(p, { nudges: nudgesOf(shifts), noSlack: true, limit: Infinity }), p + shifts[0]);
+      const chained = (from, to) => {
+        const chain = []; for (const [k, f] of free.entries()) chain.push(both(f.flatMap(([a, b]) => (a > to || b < from ? [] : [[Math.max(a, from), Math.min(b, to)]])), k ? chain[k - 1] : [[-room, room]], k ? between : 0));
+        if (!chain.at(-1).length) return null;
+        const shifts = []; let next = null; for (let k = words.length - 1; k >= 0; k--) { const [[a, b]] = next == null ? chain[k] : both(chain[k], [[next, next]], between); shifts[k] = next = (a + b) / 2; }
+        return shifts;
+      };
+      let shifts = words.length > 1 ? chained(-Infinity, Infinity) : null;
+      // (each word near the one before it is not enough where no two may stand more than `drift` apart: with four words
+      // `Liza Roza Lopes Peres` went astray and back again and stood for `Lisa Rosa Lopez Perez`)
+      const most = line.drift ?? Infinity; if (shifts && Math.max(...shifts) - Math.min(...shifts) > most) { shifts = null; for (const from of new Set(free.flat().map(([a]) => a))) { shifts = chained(from, from + most); if (shifts) break; } }
+      return !!shifts && keep(weigh(p, { nudges: nudgesOf(shifts), noSlack: true, limit: Infinity }), p + shifts[0]);
     };
     // Where they do not know it, or a letter stands off its place (a pair nobody has
     // seen kerned), the quarters within 1¼ px, and round the best of them, if few
@@ -285,7 +292,7 @@
     //    justified line (v3's "Seats:" sits 1.6 px before its value) — the
     //    bar's own width is the matcher's measurement, reported as penFit
     const fitTol = opts?.fitTol ?? 1.25;
-    const out = best.v;
+    const { judgedAt, ...out } = best.v;                      // (the counts by column are for the search alone)
     if (out.verdict !== 'contradicted' && out.reason !== 'missing' && out.penFit != null && out.penFit > fitTol)
       return { ...out, verdict: 'contradicted', reason: 'width' };
     return out;
@@ -521,12 +528,15 @@
 
     // 3. the window: the name's columns ±2, the set's scan rows
     const yb = R.snapY(line.baseline);
-    const wx0 = Math.max(0, Math.floor(pen0) - 2), wx1 = Math.min(page.w, Math.ceil(pen0 + advanceW) + 2);
+    // (The window goes on to the bar's ends: what shows there beyond a text that is too short speaks against it. But not
+    // what is no higher than a comma: the black can have swallowed one that nobody read.)
+    const tx0 = Math.floor(pen0) - 2, tx1 = Math.ceil(pen0 + advanceW) + 2, low = yb - Math.ceil(0.15 * set.sizePx);
+    const wx0 = Math.max(0, Math.min(tx0, o.box ? o.box.x0 - 1 : tx0)), wx1 = Math.min(page.w, Math.max(tx1, o.box ? o.box.x1 + 1 : tx1));
     const wy0 = Math.max(0, yb - set.maxAsc), wy1 = Math.min(page.h, yb + set.maxDesc);
     const jTop = line.top != null ? Math.max(wy0, line.top) : wy0;   // rows judged for unexplained ink
     const jBot = line.bot != null ? Math.min(wy1, line.bot) : wy1;
     const W = wx1 - wx0, H = wy1 - wy0;
-    const mism = new Uint8Array(Math.max(0, W * H));
+    const mism = new Uint8Array(Math.max(0, W * H)), judgedAt = new Uint16Array(Math.max(0, W));      // the pixels that speak against the text; how many judge it in each column
     const { mask, white, has, boxes, inkedBy, besideInk, twoInks, ranges } = bar;
     // what darkens the edge's column and goes on just outside the bar is the
     // neighbour's letter, where nobody read it: a > the text touches, cut by the
@@ -582,7 +592,7 @@
     };
     let unexplained = 0, wrong = 0;
     for (const { x, y, pOff, ev, isCol, bare } of cells) {
-      if (x < wx0 || x >= wx1) continue;
+      if (x < wx0 || x >= wx1 || (y >= low && (x < tx0 || x >= tx1))) continue;
       if (wrong >= o.limit) return null;
       const pv = page.gray[pOff], rx = x - r.x0, ry = y - r.y0;
       const inR = rx >= 0 && ry >= 0 && rx < r.w && ry < r.h;
@@ -615,8 +625,8 @@
         const shadow = !inRange(bare, pv, t, quant, has);
         if (g < 255) {
           if (!ok && isCol && pv > range[1] && shaded(x)) continue;
-          if (!ok) { c.ink++; c.differ++; wrong++; if (!isCol) { rows.ink++; rows.differ++; } mism[mi] = 1; if (o.trace) o.trace.push({ x, y, ev, g, pv, kind: (isCol ? '' : 'row-') + (dk ? 'dark' : 'edge') }); }
-          else if (shadow) { c.ink++; c.match++; if (!isCol) { rows.ink++; rows.match++; } }
+          if (!ok) { judgedAt[x - wx0]++; c.ink++; c.differ++; wrong++; if (!isCol) { rows.ink++; rows.differ++; } mism[mi] = 1; if (o.trace) o.trace.push({ x, y, ev, g, pv, kind: (isCol ? '' : 'row-') + (dk ? 'dark' : 'edge') }); }
+          else if (shadow) { judgedAt[x - wx0]++; c.ink++; c.match++; if (!isCol) { rows.ink++; rows.match++; } }
         }
         else if (!ok && y >= jTop && y < jBot && !(link && y >= ulTop && y <= ulBot) && !inkedBy(x, y) && !(isCol && goesOn(x, y))) { unexplained++; wrong++; mism[mi] = 1; if (o.trace) o.trace.push({ x, y, ev, g, pv, kind: (isCol ? '' : 'row-') + (dk ? 'dark-unexplained' : 'edge-unexplained') }); }
         continue;
@@ -627,7 +637,7 @@
       // ink would show (colourInk).
       if (g < 255 && pv === white && (colourInk(x, y, pOff, g) || (link && boxes.some(b => x >= b.x0 - 2 && x <= b.x1 + 1 && y >= b.y0 - 1 && y <= b.y1)))) continue;
       if (g < 255) {                                        // open page: the glyph's own byte
-        open.ink++;
+        open.ink++; judgedAt[x - wx0]++;
         if (pageDist(page, pOff, g, quant) <= t || (both && inRange(both, pv, t, quant, has))) open.match++;
         else { open.differ++; wrong++; mism[mi] = 1; }
       } else if (pv !== white && y >= jTop && y < jBot && !inkedBy(x, y)) {
@@ -641,7 +651,7 @@
     return { verdict, pens: lay.glyphs.map(g => g.pen), advanceW, penFit, pen0,
       open, edge, dark, rows, unexplained, edgeOnly: open.ink === 0 && edge.ink + dark.ink > 0,
       darkOnly: open.ink === 0 && edge.ink === 0 && dark.ink > 0,
-      window: { x0: wx0, y0: wy0, w: W, h: H }, mism, render: r,
+      window: { x0: wx0, y0: wy0, w: W, h: H }, mism, judgedAt, render: r,
       ...(verdict === 'no-evidence' ? { reason: judged ? 'below-floor' : 'destroyed' } : {}) };
   }
 
