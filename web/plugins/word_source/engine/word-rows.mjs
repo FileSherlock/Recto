@@ -26,7 +26,8 @@ export const LABEL = /^([\u2022\u25e6\u25aa\u25a0\u25a1\u2023\u00b7\u2043o\u2013
 // them. Count them again against the letters' exact widths: on one line every
 // blank is as wide as every other, so its gaps are whole multiples of one
 // width, the font's own or the line's. (What follows a label is a tab, unless
-// it is as wide as the line's other blanks: then a word looks like a label.)
+// it is as wide as the line's other blanks: then a word looks like a label.
+// row.goesOn: the lines around say that it is one, goesOn in word-source.mjs.)
 // A line that shows no such width keeps the count it came with. Glyphs keep
 // the place they had in `was`.
 export function recount(row) {
@@ -40,7 +41,7 @@ function countBlanks(row, skip) {
     if (/\.{3}/.test(row.text.slice(a.i, a.i + 4))) break;           // leader dots: what follows is a tab's
     if (n < 1 || skip?.has(k)) continue;
     const own = designWidth(a.c, a.run), blank = designWidth(' ', a.run), gap = own && blank && { k, n, wide: (b.x - a.x - own * a.run.sizePt) / (blank * a.run.sizePt) };
-    if (gap && !gaps.length && !label && LABEL.test(row.text.slice(row.glyphs[0].i, a.i + 1))) label = gap; else if (gap) gaps.push(gap);
+    if (gap && !gaps.length && !label && !row.goesOn && LABEL.test(row.text.slice(row.glyphs[0].i, a.i + 1))) label = gap; else if (gap) gaps.push(gap);
   }
   const fits = unit => gaps.filter(g => { const m = g.wide / unit; return m > .5 && m < 5.5 && Math.abs(m - Math.round(m)) * unit < .13; }).length;
   let unit = 1;

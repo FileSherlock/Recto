@@ -310,7 +310,7 @@ function measure(row, writer, slack = EIGHTH) {
     m.label = lead;
     m.text = Math.abs(x - Math.round(x / QUARTER) * QUARTER) < 3 ? Math.round(x / QUARTER) * QUARTER : round(x);
     m.barText = true;
-  } else if (second != null && LIST.test(row.text.slice(first.i, second).trim())) {
+  } else if (second != null && !row.goesOn && LIST.test(row.text.slice(first.i, second).trim())) {
     // a gap the reader counted as two blanks: it is the label's tab
     if (writer && row.tabAt == null && next?.from !== second) return measure({ ...row, tabAt: second }, writer, slack);
     m.label = row.text.slice(first.i, second).trim();
@@ -357,6 +357,7 @@ function listStop(m, rows, slack) {
 }
 function measured(rows, writer, slack, edge = null, margin = 0) {
   const all = rows.filter(r => r.glyphs.length).toSorted((a, b) => a.y - b.y).map(r => measure(recount(r), writer, slack));
+  for (const [n, m] of all.entries()) if (m.label && goesOn(all[n - 1], m)) all[n] = measure(recount({ ...m.row, tabAt: undefined, goesOn: true }), writer, slack);
   // A filled line comes back only with the edge it fills (and a printed one
   // whole or not at all): ask those with the edge the page seems to have.
   if (writer && edge != null && WRITERS[writer].dpi) for (const m of all) if (!m.sure && Math.abs(m.end - edge) < 1.2) startsAt(m, writer, edge, { most: WRITERS[writer].pdf === 'word' ? 1 : 0, slack, margin });
@@ -367,17 +368,32 @@ function measured(rows, writer, slack, edge = null, margin = 0) {
   return all.map((m, n) => {
     if (m.barText && writer && m.row.bars.length === 1) listStop(m, all, slack);
     const g = m.row.glyphs, k = g.findIndex((q, j) => j && q.i > g[j - 1].i + 1), below = all[n + 1];
-    if (m.label || k < 1 || !LIST.test(m.row.text.slice(g[0].i, g[k].i).trim())) return m;
-    const hung = below && below.y - m.y < 40 && Math.abs(below.left - g[k].x) < .2 && g[k].x > m.left + 5;
+    if (m.label || k < 1 || !LIST.test(m.row.text.slice(g[0].i, g[k].i).trim()) || goesOn(all[n - 1], m)) return m;
+    const hung = below && !below.label && below.y - m.y < 40 && Math.abs(below.left - g[k].x) < .2 && g[k].x > m.left + 5;
     return hung || hangs.some(x => Math.abs(x - g[k].x) < .3) ? measure({ ...m.row, tabAt: g[k].i }, writer, slack) : m;
   });
+}
+// A sentence may end in "it." or "12." right at a line's start, and two blanks of
+// a stretched line are as wide as a label's tab. The line goes on with its
+// paragraph where the one above is filled, as no paragraph's last line is, and
+// where the gap is one or two of the line's own blanks. Filled: it ends at the
+// edge this one ends at too, and one of them is stretched (the other may be as long
+// as the column by chance), or its letters come back by that edge only (fills).
+function goesOn(above, m) {
+  const g = m.row.glyphs, bars = m.row.bars || [], k = g.findIndex((q, j) => j && q.i > g[j - 1].i + 1);
+  if (m.row.goesOn) return true;
+  const stretched = above && filled(above), level = above && Math.abs(above.end - m.end) < 1.2;
+  if (!above || m.bar || k < 1 || bars.some(([x0]) => x0 < g[k].x) || !(stretched ? above.fills || above.barEnd || m.barEnd || level : level && filled(m))) return false;
+  const gapAt = j => { const a = g[j - 1], b = g[j]; return b.x - a.x - width(a.c, a.run) - ((a.run.kern?.(a.c, ' ') || 0) + (b.run.kern?.(' ', b.c) || 0)) * a.run.sizePt; };
+  const own = g.flatMap((q, j) => (j > k && q.i === g[j - 1].i + 2 && !bars.some(([x0, x1]) => x1 > g[j - 1].x && x0 < q.x) ? [gapAt(j)] : []));
+  return own.length > 2 && [1, 2].some(n => Math.abs(gapAt(k) - n * median(own)) < .5);
 }
 // Where a filled line starts, by its letters: to a twip, not to a pixel.
 function startsAt(m, writer, edge, options) {
   const found = explainRow(m.row, writer, { ...options, end: edge });
   if (!found?.exact) return false;
   const at = s => startTwips(s, writer) / 20, [first, second] = found.stretches;
-  m.sure = true;
+  m.sure = m.fills = true;
   if (m.bar) return true;
   const left = at(first);
   if (m.start === m.left) m.start = left;
@@ -386,6 +402,7 @@ function startsAt(m, writer, edge, options) {
   return true;
 }
 function gapAfterLabel(row) {
+  if (row.goesOn) return null;
   if (row.tabAt != null) return row.tabAt;
   const k = row.glyphs.findIndex((g, j) => j && g.i > row.glyphs[j - 1].i + 1);
   if (k < 1) return null;
